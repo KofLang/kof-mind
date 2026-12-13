@@ -18,6 +18,10 @@ record MemoryEntry(
 
 record ScoredEntry(MemoryEntry entry, Double score)
 
+// Kof4j#1226 (medido): o STORE NÃO apaga arquivo no construtor — deleção no
+// mesmo frame que cria o diretório pode descartar escritas de terceiros.
+// O reset de sessão é explícito via MemoryStore.reset(dir), que delega a
+// deleção a um helper com o path já montado.
 class MemoryStore {
     List<MemoryEntry> items
     String path

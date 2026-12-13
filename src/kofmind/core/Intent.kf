@@ -214,3 +214,4 @@ test "classifica afirmação fato" {
     var i = classifyIntent(normalize(s), tokenize(normalize(s)))
     assert(i.name == "fact", "fact")
 }
+

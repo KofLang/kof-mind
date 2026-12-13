@@ -201,3 +201,20 @@ class EchoTestTool implements MindTool {
         return toolOk(v)
     }
 }
+
+test "discover por palavra 'wikipedia' encontra a ferramenta" {
+    var reg = ToolRegistry()
+    reg.register(WebSearchProbe())
+    var found = reg.discover("wikipedia")
+    assert(found.size == 1, "achou websearch")
+}
+
+class WebSearchProbe implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec("websearch", "pesquisa artigos na wikipedia em portugues", mapOf("query", "string"), "network")
+    }
+
+    ToolResult run(Map<String, String> params) {
+        return toolOk("- result")
+    }
+}

@@ -1,0 +1,36 @@
+package kofmind.runtime
+
+// Helpers de sistema de arquivos com contorno documentado de Kof4j#1226:
+// `File(<concat>).delete()` em statement de helper com Directory.createDirectories()
+// na mesma função pode descartar a escrita seguinte do chamador. Forma medida OK:
+// o helper recebe o path JÁ montado (String) e delega o delete a um helper
+// dedicado que recebe path.
+void deleteIfExists(String path) {
+    File(path).delete()
+}
+
+void delDirEntry(String dir, String name) {
+    File(dir + "/" + name).delete()
+}
+
+test "deleteIfExists remove arquivo existente" {
+    Directory("/tmp/km-fs").createDirectories()
+    File("/tmp/km-fs/a.txt").writeText("x")
+    deleteIfExists("/tmp/km-fs/a.txt")
+    assert(File("/tmp/km-fs/a.txt").exists() == false, "apagou")
+    deleteIfExists("/tmp/km-fs/nao-existe.txt")
+    assert(true, "no-op em ausente")
+}
+
+test "deleteIfExists dois turnos não afeta escrita de terceiros" {
+    Directory("/tmp/km-fs2").createDirectories()
+    File("/tmp/km-fs2/b.txt").writeText("linha\n")
+    deleteIfExists("/tmp/km-fs2/outro.txt")
+    File("/tmp/km-fs2/b.txt").appendText("linha2\n")
+    var raw = File("/tmp/km-fs2/b.txt").readText()
+    if (raw == null) {
+        assert(false, "leu")
+        return
+    }
+    assert(raw.contains("linha2"), "append preservado")
+}

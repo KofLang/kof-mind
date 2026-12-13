@@ -1,0 +1,331 @@
+package kofmind.core
+
+import kofmind.core.Text
+import kofmind.core.Intent
+import kofmind.core.Context
+import kofmind.core.Facts
+import kofmind.memory.MemoryStore
+import kofmind.memory.MemoryEntry
+import kofmind.memory.ScoredEntry
+import kofmind.tools.ToolRegistry
+import kofmind.tools.ToolResult
+import kofmind.tools.AuditLog
+
+// Motor de diálogo: interpreta a mensagem, consulta a memória, decide se
+// usa uma ferramenta e compõe a resposta em PT-BR. Toda decisão é explícita
+// (intenção + resultado de ferramenta), nunca resposta decorada.
+record Reply(String text, String intent, String toolUsed, Bool needsResearch)
+
+record LearnedFact(String subject, String predicate, Bool stored)
+
+class DialogueEngine {
+    MemoryStore memory
+    ToolRegistry tools
+    AuditLog audit
+    ConversationContext ctx
+    String name
+
+    constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
+        this.memory = memory
+        this.tools = tools
+        this.audit = audit
+        this.name = name
+        this.ctx = ConversationContext(name)
+    }
+
+    Reply respond(String userText) {
+        var normalized = normalize(userText)
+        var tokens = tokenize(normalized)
+        var resolved = resolveReference(normalized, tokens, this.ctx)
+        var intent = classifyIntent(resolved, tokenize(resolved))
+        this.ctx.addUser(userText)
+        if (intent.name.startsWith("act:") || intent.name == "research" || intent.name == "fact" || intent.name == "learn") {
+            var words = contentWords(tokenize(resolved))
+            if (words.size > 0) {
+                this.ctx.setTopic(joinWords(words))
+            }
+        }
+        var reply = dispatch(intent, userText, resolved)
+        this.ctx.addAssistant(reply.text)
+        return reply
+    }
+
+    Reply dispatch(Intent intent, String raw, String resolved) {
+        var name_ = intent.name
+        if (name_ == "greeting") {
+            return compose("greeting", "", false, greetBack())
+        }
+        if (name_ == "farewell") {
+            return compose("farewell", "", false, "Até logo! Fico com o que conversamos guardado.")
+        }
+        if (name_ == "thanks") {
+            return compose("thanks", "", false, "Por nada! Se precisar de mais alguma coisa, é só chamar.")
+        }
+        if (name_ == "identity") {
+            var msg = "Eu sou o Kof Mind, uma mente pensante escrita em Kof. Guardo o que me ensinam em memória persistente, uso ferramentas e pesquiso a Wikipédia em português quando preciso."
+            msg += " Já tenho " + String.valueOf(this.memory.count()) + " lembranças e " + String.valueOf(this.tools.all().size) + " ferramentas."
+            return compose("identity", "", false, msg)
+        }
+        if (name_ == "learn") {
+            return learn(raw)
+        }
+        if (name_ == "recall") {
+            return recall(raw)
+        }
+        if (name_ == "act:calculator") {
+            return useTool("calculator", "expression", intentText(intent), intent.name)
+        }
+        if (name_ == "act:filesystem" || name_ == "act:filesystem_list") {
+            var action = "read"
+            if (name_ == "act:filesystem_list") {
+                action = "list"
+            }
+            return useFileTool(action, lastContentWord(intent))
+        }
+        if (name_ == "act:filesystem_write") {
+            return compose("act:filesystem_write", "", false, "Para escrever arquivos me diga o caminho depois do verbo, ex.: 'escreva notas.txt'. Não vou inventar conteúdo.")
+        }
+        if (name_ == "research") {
+            return research(intentText(intent))
+        }
+        if (name_ == "ask") {
+            return answerQuestion(raw, intent)
+        }
+        if (name_ == "fact") {
+            return observeFact(raw, intent)
+        }
+        var hits = this.memory.search(resolved, 3)
+        if (hits.size > 0) {
+            return compose("statement", "", false, "Sobre isso, eu sei: " + hits[0].entry.text + ".")
+        }
+        return compose("unknown", "", false, "Não entendi bem. Posso lembrar fatos ('aprenda que...'), responder perguntas com o que sei, calcular e pesquisar na Wikipédia.")
+    }
+
+    String greetBack() {
+        var hourMsg = ""
+        long hour = (time.now() / 3600000) % 24
+        if (hour < 12) {
+            hourMsg = "Bom dia!"
+        } else if (hour < 18) {
+            hourMsg = "Boa tarde!"
+        } else {
+            hourMsg = "Boa noite!"
+        }
+        if (this.ctx.turnCount > 1) {
+            return hourMsg + " Em que posso ajudar?"
+        }
+        return hourMsg + " Eu sou o Kof Mind. O que você quer saber ou fazer?"
+    }
+
+    // "Aprenda que X é Y" -> fatos declarativos com origem 'user' e confiança média.
+    // NÃO vira conhecimento permanente automaticamente: confiança 0.6, marca user,
+    // e contradições são resolvidas na consolidação.
+    Reply learn(String raw) {
+        var normalized = stripLearnPrefix(normalize(raw))
+        var facts = extractFacts(normalized)
+        if (facts.size == 0) {
+            var text = stripLearnPrefix(normalized)
+            if (text.length() < 3) {
+                return compose("learn", "", false, "O que exatamente devo aprender? Ex.: 'aprenda que a capital da França é Paris'.")
+            }
+            var e = this.memory.remember("declarative", text, questionKeyFromAsk(text), "user", 0.6, "", false)
+            this.audit.logCall("memory", true, "learn:" + e.id)
+            return compose("learn", "memory", false, "Anotado. Vou lembrar: " + text + ".")
+        }
+        var msgs = ""
+        var count = 0
+        for (var f in facts) {
+            var text = f.subject + " é " + f.predicate
+            var stored = this.memory.remember("declarative", text, f.subject, "user", 0.6, f.predicate, false)
+            this.audit.logCall("memory", true, "learn:" + stored.id)
+            msgs += text + ". "
+            count = count + 1
+        }
+        return compose("learn", "memory", false, "Aprendi " + String.valueOf(count) + " fato(s): " + msgs + "Fonte: você (confiança 0.6).")
+    }
+
+    String stripLearnPrefix(String normalized) {
+        var prefixes = listOf("aprenda que ", "aprenda ", "lembre que ", "lembre ", "anote que ", "anote ", "grave que ", "grave ", "memorize que ", "memorize ")
+        for (var p in prefixes) {
+            if (normalized.startsWith(p)) {
+                return normalized.substring(p.length())
+            }
+        }
+        return normalized
+    }
+
+    Reply recall(String raw) {
+        var key = questionKeyFromAsk(normalize(raw))
+        var body = "recall"
+        var hits = this.memory.search(key, 5)
+        if (key.contains("o que eu") || key.length() < 3) {
+            var declarative = this.memory.byKind("declarative")
+            var all = ""
+            var i = 0
+            for (var e in declarative) {
+                if (i < 10) {
+                    all += "- " + e.text + " (" + e.source + ", " + String.valueOf(e.confidence) + ")\n"
+                }
+                i = i + 1
+            }
+            if (all.length() == 0) {
+                return compose("recall", "memory", false, "Eu ainda não guardo nenhum fato declarativo. Me ensine com 'aprenda que ...'.")
+            }
+            return compose("recall", "memory", false, "O que eu sei:\n" + all)
+        }
+        if (hits.size == 0) {
+            return composeR("recall", "memory", "Não achei nada sobre '" + key + ". Quer que eu pesquise na Wikipédia?", true)
+        }
+        var out = "O que guardei sobre '" + key + "':\n"
+        for (var h in hits) {
+            var e = h.entry
+            var kindText = "fato"
+            if (e.hypothesis) {
+                kindText = "hipótese"
+            }
+            out += "- " + e.text + " [" + kindText + ", fonte: " + e.source + ", confiança: " + String.valueOf(e.confidence) + "]\n"
+        }
+        return compose("recall", "memory", false, out)
+    }
+
+    Reply useTool(String toolName, String paramName, String value, String intentName) {
+        if (value.trim().length() == 0) {
+            return compose(intentName, toolName, false, "Faltou o que calcular. Ex.: 'calcule 2 + 3 * 4'.")
+        }
+        var params = mapOf(paramName, value)
+        var r = this.tools.execute(toolName, params)
+        this.audit.logCall(toolName, r.ok, r.output + r.error)
+        if (r.ok == false) {
+            return compose(intentName, toolName, false, "A ferramenta " + toolName + " falhou: " + r.error)
+        }
+        return compose(intentName, toolName, false, "Resultado: " + r.output + ".")
+    }
+
+    Reply useFileTool(String action, String path) {
+        if (path.length() == 0) {
+            return compose("act:filesystem", "filesystem", false, "Qual arquivo? Ex.: 'leia notas.txt'.")
+        }
+        var r = this.tools.execute("filesystem", mapOf("action", action, "path", path))
+        this.audit.logCall("filesystem", r.ok, r.output + r.error)
+        if (r.ok == false) {
+            return compose("act:filesystem", "filesystem", false, "Não consegui: " + r.error)
+        }
+        if (action == "list") {
+            return compose("act:filesystem_list", "filesystem", false, "Arquivos:\n" + r.output)
+        }
+        return compose("act:filesystem", "filesystem", false, "Conteúdo de " + path + ":\n" + r.output)
+    }
+
+    // Pesquisa real via ferramenta registrada (WebSearch), se disponível.
+    Reply research(String query) {
+        if (query.trim().length() == 0) {
+            return compose("research", "", false, "O que você quer que eu pesquise? Ex.: 'pesquise energia solar'.")
+        }
+        var tool = this.tools.find("websearch")
+        if (tool == null) {
+            return composeR("research", "", "A ferramenta de pesquisa não está registrada nesta sessão.", true)
+        }
+        var r = this.tools.execute("websearch", mapOf("query", query))
+        this.audit.logCall("websearch", r.ok, r.output + r.error)
+        if (r.ok == false) {
+            return compose("research", "websearch", false, "A pesquisa falhou: " + r.error)
+        }
+        return compose("research", "websearch", false, r.output)
+    }
+
+    Reply answerQuestion(String raw, Intent intent) {
+        var key = questionKeyFromAsk(normalize(raw))
+        var hits = this.memory.search(key, 3)
+        if (hits.size > 0) {
+            var best = hits[0].entry
+            var prefix = "Segundo o que sei"
+            if (best.hypothesis) {
+                prefix = "Tenho uma hipótese (não confirmada)"
+            }
+            return compose("ask", "memory", false, prefix + ": " + best.text + " (fonte: " + best.source + ").")
+        }
+        // tenta a ferramenta de pesquisa e responde com o primeiro trecho
+        var tool = this.tools.find("websearch")
+        if (tool != null) {
+            var r = this.tools.execute("websearch", mapOf("query", key))
+            this.audit.logCall("websearch", r.ok, r.output + r.error)
+            if (r.ok == false) {
+                return composeR("ask", "websearch", "Não sei responder e a pesquisa falhou: " + r.error, true)
+            }
+            var learned = autoLearnFromSearch(key, r.output)
+            var src = "Não encontrei na minha memória. Pesquisei na Wikipédia e encontrei:\n" + r.output
+            if (learned > 0) {
+                src += "\nGuardei " + String.valueOf(learned) + " conhecimento(s) novo(s) com fonte wikipedia (confiança 0.75)."
+            }
+            return compose("ask", "websearch", false, src)
+        }
+        return composeR("ask", "", "Não sei responder a isso e não tenho ferramenta de pesquisa.", true)
+    }
+
+    // Consolida em memória os primeiros resultados da busca, como CONHECIMENTO
+    // com procedência (fonte 'wikipedia', confiança 0.75, não é verdade absoluta).
+    Int autoLearnFromSearch(String query, String searchOutput) {
+        var stored = 0
+        for (var line in searchOutput.split("\n")) {
+            var t = line.trim()
+            if (stored < 3 && t.startsWith("- ") && t.contains(": ")) {
+                var colon = t.indexOf(": ")
+                var body = t.substring(colon + 2)
+                if (body.length() > 10) {
+                    this.memory.remember("semantic", body, query, "wikipedia", 0.75, "", false)
+                    stored = stored + 1
+                }
+            }
+        }
+        return stored
+    }
+
+    // Afirmação declarativa: guarda como FATO CANDIDATO, com origem 'user'
+    // e confiança moderada. Contradições são tratadas quando o usuário
+    // ensina explicitamente ou na consolidação.
+    Reply observeFact(String raw, Intent intent) {
+        var normalized = normalize(raw)
+        var facts = extractFacts(normalized)
+        if (facts.size > 0) {
+            var f = facts[0]
+            var text = f.subject + " é " + f.predicate
+            var e = this.memory.remember("declarative", text, f.subject, "user", 0.5, f.predicate, false)
+            this.audit.logCall("memory", true, "observe:" + e.id)
+            return compose("fact", "memory", false, "Entendi. Guardei como informação sua (confiança moderada): " + text + ". Se quiser confirmer, eu pesquiso.")
+        }
+        var hits = this.memory.search(normalized, 2)
+        if (hits.size > 0) {
+            return compose("fact", "", false, "Sobre isso, eu sei: " + hits[0].entry.text + ".")
+        }
+        return compose("statement", "", false, "Anotado mentalmente para esta conversa. Se quiser que eu guarde, diga 'aprenda que ...'.")
+    }
+
+    String intentText(Intent intent) {
+        var out = ""
+        var first = true
+        for (var t in intent.entities) {
+            if (first) {
+                first = false
+                out = t
+            } else {
+                out += " " + t
+            }
+        }
+        return out
+    }
+
+    String lastContentWord(Intent intent) {
+        if (intent.entities.size == 0) {
+            return ""
+        }
+        return intent.entities[intent.entities.size - 1]
+    }
+
+    Reply compose(String intentName, String tool, Bool needsResearch, String text) {
+        return Reply(text, intentName, tool, needsResearch)
+    }
+
+    Reply composeR(String intentName, String tool, String text, Bool needsResearch) {
+        return Reply(text, intentName, tool, needsResearch)
+    }
+}

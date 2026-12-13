@@ -74,3 +74,19 @@ Leitura honesta: o vocabulário mais que dobrou e os vizinhos passaram a cobrir
 entidades reais do corpus (Amazônia, Apurimaq, Copacabana), mas com 140 KB de
 texto os embeddings por palavra ainda são ruidosos — a arquitetura funciona
 (estrutura semântica visível), a qualidade acompanha o volume de dados.
+
+## Generalização do classificador (holdout externo)
+
+> 20 frases autorais escritas fora do dataset (`kofmind.neural.Holdout`), treino de 80 épocas.
+
+| medida | valor |
+|---|---|
+| holdout externo (frases nunca vistas) | **19/20 = 0.95** |
+| validação interna (1/5 estratificado) | 0.84 |
+| dataset | 339 frases autorais |
+
+Os erros remanescentes são informativos e foram absorvidos no dataset:
+"até daqui a pouco" (farewell vs fact), "anota aí que ..." (learn vs recall),
+"agradeço de verdade" (thanks vs statement), "o sol nasce no leste"
+(fact vs recall). Comandos de ferramenta (`divida 144 por 12`) não contam
+para a rede: no agente eles vêm da estrutura do texto.

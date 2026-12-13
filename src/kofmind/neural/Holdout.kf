@@ -1,0 +1,85 @@
+package kofmind.neural
+
+import kofmind.neural.Classifier
+import kofmind.neural.Dataset
+import kofmind.neural.Example
+import kofmind.core.Text
+
+// Holdout EXTERNO: frases escritas para medir generalização e NÃO usadas no
+// treino (não estão em data/train/intents-ptbr.jsonl). Se uma frase daqui
+// aparecer no dataset, o teste acusa — o holdout fica limpo.
+record HoldoutCase(String text, String label)
+
+List<HoldoutCase> holdoutCases() {
+    var c: List<HoldoutCase> = listOf()
+    c.add(HoldoutCase("e aí, como vai?", "greeting"))
+    c.add(HoldoutCase("dá um bom dia pra mim", "greeting"))
+    c.add(HoldoutCase("até mais tarde, falou", "farewell"))
+    c.add(HoldoutCase("meu muito obrigado", "thanks"))
+    c.add(HoldoutCase("muito grato pela ajuda", "thanks"))
+    c.add(HoldoutCase("qual é mesmo o seu nome?", "identity"))
+    c.add(HoldoutCase("com quem eu estou falando", "identity"))
+    c.add(HoldoutCase("guarde isso: amanhã é feriado", "learn"))
+    c.add(HoldoutCase("grave aí que eu adoro café", "learn"))
+    c.add(HoldoutCase("o que você sabe que eu disse", "recall"))
+    c.add(HoldoutCase("me recorda o que eu falei ontem", "recall"))
+    c.add(HoldoutCase("quanto mede a torre eiffel", "ask"))
+    c.add(HoldoutCase("por que o céu fica azul", "ask"))
+    c.add(HoldoutCase("divida 144 por 12", "act"))
+    c.add(HoldoutCase("faça a soma de 3 e 4", "act"))
+    c.add(HoldoutCase("pesquise na internet o clima de hoje", "research"))
+    c.add(HoldoutCase("busque informação sobre a vacina", "research"))
+    c.add(HoldoutCase("a água do mar é salgada", "fact"))
+    c.add(HoldoutCase("o fogo é quente", "fact"))
+    c.add(HoldoutCase("hum que legal", "statement"))
+    return c
+}
+
+String normalizedKey(String t) {
+    return normalize(t)
+}
+
+Int checkHoldoutClean(Dataset ds) {
+    var leaked = 0
+    for (var h in holdoutCases()) {
+        for (var ex in ds.examples) {
+            if (normalizedKey(ex.text) == normalizedKey(h.text)) {
+                leaked = leaked + 1
+            }
+        }
+    }
+    return leaked
+}
+
+test "holdout está limpo (não vaza para o treino)" {
+    var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
+    assert(checkHoldoutClean(ds) == 0, "nenhuma frase do holdout no dataset")
+}
+
+test "generalização: rede acerta a maioria de frases inéditas" {
+    var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
+    var c = IntentClassifier(24, 32, 2026)
+    c.prepare(ds.examples)
+    var e = 0
+    while (e < 80) {
+        c.trainEpoch(ds.examples, 0.08)
+        e = e + 1
+    }
+    var cases = holdoutCases()
+    var ok = 0
+    var report = ""
+    for (var h in cases) {
+        var p = c.predict(h.text)
+        if (p == h.label) {
+            ok = ok + 1
+        } else {
+            report += "\n  ERRO: [" + h.text + "] esperado " + h.label + ", veio " + p
+        }
+    }
+    var acc = ok * 1.0 / (cases.size * 1.0)
+    println("HOLDOUT acertos=" + String.valueOf(ok) + "/" + String.valueOf(cases.size) + " = " + String.valueOf(math.roundTo(acc, 2)) + report)
+    // act: no agente, comandos de ferramenta vêm da estrutura ("divida 144 por 12"
+    // vira act:calculator nas regras), então o mínimo aqui cobre as classes
+    // que dependem da rede.
+    assert(acc >= 0.8, "generalização mínima")
+}

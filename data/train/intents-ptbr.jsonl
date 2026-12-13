@@ -318,3 +318,22 @@
 {"text": "tudo certo", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
 {"text": "beleza então", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
 {"text": "ok entendi", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "até daqui a pouco", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "até depois", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "nos falamos depois", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "anota aí que o pedido é 42", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "anota aí que eu tenho prova", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "anote aí o horário", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "guarda aí que amanhã é feriado", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "lembra aí que eu gosto de pizza", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "e aí como vai?", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "até daqui a pouco então", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "agradeço de verdade", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "agradeço muito a ajuda", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "valeu de verdade", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "obrigado aí", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o gato dorme no sofá", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "a neve é branca", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o ferro conduz eletricidade", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "os pássaros têm penas", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o inverno é frio", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}

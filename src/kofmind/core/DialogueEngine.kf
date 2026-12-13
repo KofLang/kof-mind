@@ -7,6 +7,7 @@ import kofmind.core.Facts
 import kofmind.memory.MemoryStore
 import kofmind.memory.MemoryEntry
 import kofmind.memory.ScoredEntry
+import kofmind.memory.EpisodeStore
 import kofmind.tools.ToolRegistry
 import kofmind.tools.ToolResult
 import kofmind.tools.AuditLog
@@ -27,6 +28,8 @@ class DialogueEngine {
     String name
     // classificação neural opcional; sem ela, só as regras decidem
     NeuralIntentBridge neural
+    // memória episódica persistida no mesmo store
+    EpisodeStore episodes
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -35,6 +38,7 @@ class DialogueEngine {
         this.name = name
         this.ctx = ConversationContext(name)
         this.neural = NeuralIntentBridge(IntentClassifier(8, 8, 1), 0.55)
+        this.episodes = EpisodeStore(memory)
     }
 
     void useNeural(NeuralIntentBridge bridge) {
@@ -59,6 +63,7 @@ class DialogueEngine {
         }
         var reply = dispatch(intent, userText, resolved)
         this.ctx.addAssistant(reply.text)
+        this.episodes.recordTurn(userText, reply.text, reply.intent)
         return reply
     }
 
@@ -247,7 +252,7 @@ class DialogueEngine {
 
     Reply answerQuestion(String raw, Intent intent) {
         var key = questionKeyFromAsk(normalize(raw))
-        var hits = this.memory.search(key, 3)
+        var hits = this.episodes.recallWithPrecedence(key, 3)
         if (hits.size > 0) {
             var best = hits[0].entry
             var prefix = "Segundo o que sei"

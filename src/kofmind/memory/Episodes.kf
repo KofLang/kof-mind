@@ -1,0 +1,161 @@
+package kofmind.memory
+
+import kofmind.memory.MemoryStore
+import kofmind.memory.MemoryEntry
+import kofmind.memory.ScoredEntry
+
+// Memória episódica e conversacional PERSISTIDA no mesmo store (kind).
+// - episódica: cada turno (pergunta, resposta, intenção) com timestamp
+// - conversacional: resumo da sessão para recuperação em sessões futuras
+// Expiração: episódios mais antigos que maxAgeDays podem ser podados.
+// Precedência fato x hipótese: fatos (hypothesis=false) vencem na busca.
+
+class EpisodeStore {
+    MemoryStore memory
+
+    constructor(MemoryStore memory) {
+        this.memory = memory
+    }
+
+    // registra o turno — nunca vira conhecimento declarativo
+    MemoryEntry recordTurn(String userText, String assistantText, String intent) {
+        var text = "U: " + userText + " | A: " + assistantText
+        var topic = normalizeTopic(userText)
+        return this.memory.remember("episodic", text, topic, "session", 1.0, intent, false)
+    }
+
+    MemoryEntry recordSessionSummary(String summary) {
+        return this.memory.remember("conversational", summary, "sessao", "session", 0.9, "", false)
+    }
+
+    List<MemoryEntry> recentTurns(Int n) {
+        var eps = this.memory.byKind("episodic")
+        var out: List<MemoryEntry> = listOf()
+        var start = eps.size - n
+        if (start < 0) {
+            start = 0
+        }
+        var i = start
+        while (i < eps.size) {
+            out.add(eps[i])
+            i = i + 1
+        }
+        return out
+    }
+
+    // busca com precedência: fatos primeiro, hipóteses depois (mesma query)
+    List<ScoredEntry> recallWithPrecedence(String query, Int limit) {
+        var found = this.memory.search(query, limit * 3)
+        var facts: List<ScoredEntry> = listOf()
+        var hyps: List<ScoredEntry> = listOf()
+        for (var h in found) {
+            if (h.entry.hypothesis) {
+                hyps.add(h)
+            } else {
+                facts.add(h)
+            }
+        }
+        var out: List<ScoredEntry> = listOf()
+        for (var f in facts) {
+            if (out.size < limit) {
+                out.add(f)
+            }
+        }
+        for (var y in hyps) {
+            if (out.size < limit) {
+                out.add(y)
+            }
+        }
+        return out
+    }
+
+    // poda episódios/hipóteses mais antigos que maxAgeMs.
+    // Retorna quantos foram removidos.
+    Int expireOlderThan(Long maxAgeMs) {
+        var now = time.now()
+        var kept: List<MemoryEntry> = listOf()
+        var removed = 0
+        for (var e in this.memory.items) {
+            var age = now - e.ts
+            var isPrunable = (e.kind == "episodic" || e.hypothesis) && e.ts > 0
+            if (isPrunable && age > maxAgeMs) {
+                removed = removed + 1
+            } else {
+                kept.add(e)
+            }
+        }
+        this.memory.items = kept
+        if (removed > 0) {
+            this.memory.saveAll()
+        }
+        return removed
+    }
+}
+
+String normalizeTopic(String userText) {
+    return normalize(userText)
+}
+
+test "episódico e conversacional registram turnos" {
+    Directory("/tmp/km-ep").createDirectories()
+    File("/tmp/km-ep/memory.jsonl").delete()
+    var store2 = MemoryStore("/tmp/km-ep")
+    store2.load()
+    var eps = EpisodeStore(store2)
+    eps.recordTurn("oi", "Bom dia! Em que posso ajudar?", "greeting")
+    eps.recordTurn("aprenda que a lua é rocha", "Aprendi...", "learn")
+    eps.recordSessionSummary("usuário cumprimentou e ensinou um fato sobre a lua")
+    assert(store2.byKind("episodic").size == 2, "2 episódios")
+    assert(store2.byKind("conversational").size == 1, "1 resumo")
+    var recent = eps.recentTurns(1)
+    assert(recent.size == 1, "mais recente")
+    assert(recent[0].text.contains("lua"), "é o último turno")
+}
+
+String statFile(String path) {
+    var f = File(path)
+    if (f.exists()) {
+        var t = f.readText()
+        if (t == null) {
+            return "E?"
+        }
+        return "E:" + String.valueOf(t.split("\n").size)
+    }
+    return "GONE"
+}
+
+test "precedência: fato antes de hipótese" {
+    Directory("/tmp/km-ep2").createDirectories()
+    File("/tmp/km-ep2/memory.jsonl").delete()
+    var store = MemoryStore("/tmp/km-ep2")
+    store.load()
+    var e1 = store.remember("declarative", "a terra e esferica", "terra", "web", 0.75, "", true)
+    var e2 = store.remember("declarative", "a terra e esferica segundo o usuario", "terra", "user", 0.5, "", false)
+    var eps = EpisodeStore(store)
+    var r = eps.recallWithPrecedence("terra esferica", 3)
+    assert(r.size >= 1, "achou")
+    assert(r[0].entry.hypothesis == false, "fato primeiro")
+}
+
+test "expira só episódicos antigos" {
+    Directory("/tmp/km-ep3").createDirectories()
+    File("/tmp/km-ep3/memory.jsonl").delete()
+    var store = MemoryStore("/tmp/km-ep3")
+    store.load()
+    var oldTurn = store.remember("episodic", "turno velho", "velho", "session", 1.0, "", false)
+    var fact = store.remember("declarative", "fato permanente", "fato", "user", 0.8, "", false)
+    // força ts antigo no episódico (um dia atrás) recriando a entrada
+    var aged: List<MemoryEntry> = listOf()
+    for (var e in store.items) {
+        if (e.id == oldTurn.id) {
+            aged.add(MemoryEntry(e.id, e.kind, e.text, e.topic, e.source, e.confidence, time.now() - 86400000L * 3, e.entities, e.hypothesis))
+        } else {
+            aged.add(e)
+        }
+    }
+    store.items = aged
+    var eps = EpisodeStore(store)
+    var removed = eps.expireOlderThan(86400000L * 2)
+    assert(removed == 1, "um episódico expirou")
+    assert(store.byKind("declarative").size == 1, "fato permanece")
+}

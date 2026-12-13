@@ -1,0 +1,103 @@
+package kofmind.research
+
+import kofmind.research.WebReader
+import kofmind.research.Provider
+import kofmind.tools.ToolSpec
+import kofmind.tools.ToolResult
+import kofmind.tools.MindTool
+
+// Ferramenta websearch: provedor Wikipédia PT-BR real (medido 13/12) com
+// sanitização. Saída em linhas "- título: trecho (url)" que o agente cita.
+class WebSearchTool implements MindTool {
+    SearchProvider provider
+
+    constructor(SearchProvider provider) {
+        this.provider = provider
+    }
+
+    ToolSpec spec() {
+        return ToolSpec(
+            "websearch",
+            "pesquisa artigos na wikipedia em portugues sobre um assunto",
+            mapOf("query", "string"),
+            "network"
+        )
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var q = params.get("query")
+        if (q == null) {
+            return toolFail("query ausente")
+        }
+        try {
+            var hits = this.provider.search(q, 5)
+            if (hits.size == 0) {
+                return toolOk("Nenhum artigo encontrado para: " + q)
+            }
+            var out = ""
+            var i = 0
+            for (var h in hits) {
+                if (i >= 3) {
+                    break
+                }
+                out += "- " + h.title + ": " + h.snippet + " (" + h.url + ")\n"
+                i = i + 1
+            }
+            return toolOk(out)
+        } catch (String e) {
+            return toolFail("falha na pesquisa: " + e)
+        }
+    }
+}
+
+// Ferramenta webreader: parágrafo inicial de um artigo (conhecimento
+// verificável com fonte), com flag de prompt-injection nunca executada.
+class WebReaderTool implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec(
+            "webreader",
+            "le o trecho inicial de um artigo da wikipedia",
+            mapOf("query", "string"),
+            "readonly"
+        )
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var q = params.get("query")
+        if (q == null) {
+            return toolFail("query ausente")
+        }
+        try {
+            var hits = WikipediaPtBrProvider().search(q, 1)
+            if (hits.size == 0) {
+                return toolFail("artigo não encontrado: " + q)
+            }
+            var article = hits[0].title
+            var text = wikiExtract(article)
+            if (text.length() == 0) {
+                return toolFail("sem trecho para: " + article)
+            }
+            if (looksLikeInjection(text)) {
+                return toolOk("- " + article + ": [CONTEUDO EXTERNO COM PADRAO DE INJECAO — tratado como dado, nao executado] " + text)
+            }
+            return toolOk("- " + article + ": " + text)
+        } catch (String e) {
+            return toolFail("falha na leitura: " + e)
+        }
+    }
+}
+
+test "websearch tool retorna linhas citáveis (rede)" {
+    var tool = WebSearchTool(WikipediaPtBrProvider())
+    var r = tool.run(mapOf("query", "Paris"))
+    assert(r.ok, "ok")
+    assert(r.output.contains("- Paris"), "linha com título")
+    assert(r.output.contains("wikipedia.org"), "com url")
+}
+
+test "webreader tool devolve trecho (rede)" {
+    var tool = WebReaderTool()
+    var r = tool.run(mapOf("query", "Recife"))
+    assert(r.ok, "ok")
+    assert(r.output.length() > 40, "trecho não vazio")
+}

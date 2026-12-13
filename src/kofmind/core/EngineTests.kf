@@ -25,7 +25,7 @@ String resetDir(String d) {
     return dir
 }
 
-DialogueEngine newEngine(String d) {
+DialogueEngine newEngineForTest(String d) {
     var store = MemoryStore(testDir(d))
     store.load()
     var reg = ToolRegistry()
@@ -37,7 +37,7 @@ DialogueEngine newEngine(String d) {
 
 test "diálogo: saudação e identidade" {
     resetDir("km-eng1")
-    var eng = newEngine("km-eng1")
+    var eng = newEngineForTest("km-eng1")
     var g = eng.respond("Olá!")
     assert(g.intent == "greeting", "greeting")
     assert(g.text.contains("Kof Mind") || g.text.contains("Bom"), "cumprimenta")
@@ -48,7 +48,7 @@ test "diálogo: saudação e identidade" {
 
 test "diálogo: aprender e lembrar entre turnos" {
     resetDir("km-eng2")
-    var eng = newEngine("km-eng2")
+    var eng = newEngineForTest("km-eng2")
     var l = eng.respond("Aprenda que a capital do Brasil é Brasília")
     assert(l.intent == "learn", "learn")
     assert(l.text.contains("Aprendi"), "confirmou")
@@ -58,9 +58,9 @@ test "diálogo: aprender e lembrar entre turnos" {
 
 test "diálogo: memória persiste entre sessões" {
     resetDir("km-eng3")
-    var eng1 = newEngine("km-eng3")
+    var eng1 = newEngineForTest("km-eng3")
     eng1.respond("Aprenda que o Rio Nilo fica no Egito")
-    var eng2 = newEngine("km-eng3")
+    var eng2 = newEngineForTest("km-eng3")
     var rawA = File("/tmp/km-eng3/memory.jsonl").readText()
     if (rawA != null) {
         println("ENGA=[" + rawA.trim() + "]")
@@ -73,7 +73,7 @@ test "diálogo: memória persiste entre sessões" {
 
 test "diálogo: calculadora" {
     resetDir("km-eng4")
-    var eng = newEngine("km-eng4")
+    var eng = newEngineForTest("km-eng4")
     var r = eng.respond("Calcule 234 multiplicado por 18")
     assert(r.intent == "act:calculator", "calculator")
     assert(r.text.contains("4212"), "resultado")
@@ -83,7 +83,7 @@ test "diálogo: calculadora" {
 
 test "diálogo: recall lista fatos" {
     resetDir("km-eng5")
-    var eng = newEngine("km-eng5")
+    var eng = newEngineForTest("km-eng5")
     eng.respond("Aprenda que a velocidade da luz é 300 mil km por segundo")
     var r = eng.respond("O que você sabe?")
     assert(r.intent == "recall", "recall")
@@ -92,7 +92,7 @@ test "diálogo: recall lista fatos" {
 
 test "diálogo: contradição marca hipótese" {
     resetDir("km-eng6")
-    var eng = newEngine("km-eng6")
+    var eng = newEngineForTest("km-eng6")
     eng.respond("Aprenda que a Terra é plana")
     eng.respond("Aprenda que a Terra é esférica")
     var q = eng.respond("O que você sabe sobre a Terra?")
@@ -101,7 +101,7 @@ test "diálogo: contradição marca hipótese" {
 
 test "diálogo: desconhecido tem resposta honesta" {
     resetDir("km-eng7")
-    var eng = newEngine("km-eng7")
+    var eng = newEngineForTest("km-eng7")
     var r = eng.respond("xyzzy qwerty")
     assert(r.text.length > 5, "responde algo")
 }

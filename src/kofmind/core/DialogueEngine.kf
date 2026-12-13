@@ -135,7 +135,7 @@ class DialogueEngine {
         var msgs = ""
         var count = 0
         for (var f in facts) {
-            var text = f.subject + " é " + f.predicate
+            var text = factToSentence(f)
             var stored = this.memory.remember("declarative", text, f.subject, "user", 0.6, f.predicate, false)
             this.audit.logCall("memory", true, "learn:" + stored.id)
             msgs += text + ". "
@@ -288,7 +288,7 @@ class DialogueEngine {
         var facts = extractFacts(normalized)
         if (facts.size > 0) {
             var f = facts[0]
-            var text = f.subject + " é " + f.predicate
+            var text = factToSentence(f)
             var e = this.memory.remember("declarative", text, f.subject, "user", 0.5, f.predicate, false)
             this.audit.logCall("memory", true, "observe:" + e.id)
             return compose("fact", "memory", false, "Entendi. Guardei como informação sua (confiança moderada): " + text + ". Se quiser confirmer, eu pesquiso.")

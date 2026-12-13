@@ -1,0 +1,214 @@
+package kofmind.research
+
+// Provedor de LLM substituível. Gemini é OPCIONAL: sem chave, o provedor
+// reporta unavailable e o agente segue offline com memória + ferramentas.
+// Nenhuma dependência obrigatória; a interface permite Ollama, vLLM etc.
+
+record LlmAnswer(Bool available, String text, String provider, String sources)
+
+interface LlmProvider {
+    String name()
+    Bool available()
+    LlmAnswer ask(String prompt)
+}
+
+// Gemini via API REST (Generative Language): sem SDK, sem dependência.
+// Chave: config 'kofmind.gemini.key' ou env KOFMIND_GEMINI_KEY.
+// Com Google Search Grounding opt-in (config 'kofmind.gemini.grounding').
+class GeminiProvider implements LlmProvider {
+    String key
+    Bool grounding
+
+    constructor(String key, Bool grounding) {
+        this.key = key
+        this.grounding = grounding
+    }
+
+    String name() {
+        return "gemini"
+    }
+
+    Bool available() {
+        return this.key.length() > 0
+    }
+
+    LlmAnswer ask(String prompt) {
+        if (this.available() == false) {
+            return LlmAnswer(false, "", this.name(), "")
+        }
+        var model = config.str("kofmind.gemini.model", "gemini-2.0-flash")
+        var url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + this.key
+        var body = geminiBody(prompt, this.grounding)
+        try {
+            var raw = postJson(url, body)
+            return parseGemini(raw)
+        } catch (String e) {
+            return LlmAnswer(true, "erro do Gemini: " + e, this.name(), "")
+        }
+    }
+}
+
+String geminiBody(String prompt, Bool grounding) {
+    var escaped = escapeJson(prompt)
+    var text = "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"" + escaped + "\"}]}]"
+    if (grounding) {
+        text += ",\"tools\":[{\"google_search\":{}}]"
+    }
+    text += "}"
+    return text
+}
+
+String escapeJson(String s) {
+    var out = ""
+    for (var ch in s.toCharArray()) {
+        var code = ch as Int
+        if (code == 34) {
+            out += "\\\""
+        } else if (code == 92) {
+            out += "\\\\"
+        } else if (code == 10) {
+            out += "\\n"
+        } else if (code == 13) {
+            out += "\\r"
+        } else if (code == 9) {
+            out += "\\t"
+        } else {
+            out += String.valueOf(ch)
+        }
+    }
+    return out
+}
+
+String postJson(String url, String body) {
+    http.timeout(60000)
+    http.retry(1)
+    return http.post(url, body, "Content-Type: application/json")
+}
+
+LlmAnswer parseGemini(String raw) {
+    var texts = jsonStringList(raw, "text")
+    var text = ""
+    for (var t in texts) {
+        text += t
+    }
+    var uris = jsonStringList(raw, "uri")
+    var sources = ""
+    for (var u in uris) {
+        sources += u + "\n"
+    }
+    return LlmAnswer(true, text, "gemini", sources)
+}
+
+// coleta todos os valores string da chave numa varredura (sem reflexão)
+List<String> jsonStringList(String body, String key) {
+    var out: List<String> = listOf()
+    var marker = "\"" + key + "\":\""
+    var i = 0
+    while (true) {
+        var rest = body.substring(i)
+        var p = rest.indexOf(marker)
+        if (p < 0) {
+            return out
+        }
+        var start = i + p + marker.length()
+        var j = start
+        var n = body.length()
+        var acc = ""
+        while (j < n) {
+            var ch = body.charAt(j)
+            var isBackslash = ch == '\\'
+            var isQuote = (ch as Int) == 34
+            if (isBackslash && j + 1 < n) {
+                acc += unescapeChar(body.charAt(j + 1))
+                j = j + 2
+            } else if (isQuote) {
+                break
+            } else {
+                acc += String.valueOf(ch)
+                j = j + 1
+            }
+        }
+        out.add(acc)
+        i = j + 1
+    }
+}
+
+String unescapeChar(Char c) {
+    if (c == 'n') {
+        return "\n"
+    }
+    if (c == 't') {
+        return " "
+    }
+    if (c == 'r') {
+        return ""
+    }
+    return String.valueOf(c)
+}
+
+// Provedor honesto offline: nunca finge Inteligência.
+class OfflineProvider implements LlmProvider {
+    String name() {
+        return "offline"
+    }
+
+    Bool available() {
+        return false
+    }
+
+    LlmAnswer ask(String prompt) {
+        return LlmAnswer(false, "", "offline", "")
+    }
+}
+
+// Seleciona o provedor conforme config; sem chave -> offline (nunca erro).
+LlmProvider pickLlmProvider() {
+    // config.env devolve String? — ausência vira "" e o provedor offline
+    var key = ""
+    var fromConfig = config.str("kofmind.gemini.key", "")
+    if (fromConfig != null && fromConfig.length() > 0) {
+        key = fromConfig
+    }
+    if (key.length() == 0) {
+        var fromEnv = config.env("KOFMIND_GEMINI_KEY")
+        if (fromEnv != null) {
+            key = fromEnv
+        }
+    }
+    if (key.length() > 0) {
+        return GeminiProvider(key, config.bool("kofmind.gemini.grounding", false))
+    }
+    return OfflineProvider()
+}
+
+test "offline sem chave" {
+    var p = OfflineProvider()
+    assert(p.available() == false, "offline")
+    assert(p.ask("oi").available == false, "resposta honesta")
+}
+
+test "gemini sem chave reporta indisponível" {
+    var g = GeminiProvider("", false)
+    assert(g.available() == false, "sem chave")
+    var r = g.ask("oi")
+    assert(r.available == false, "não finge")
+}
+
+test "corpo gemini é json válido e escapa" {
+    var body = geminiBody("olá \"mundo\"\nlinha", true)
+    assert(body.contains("google_search"), "grounding ligado")
+    assert(body.contains("olá \\\"mundo\\\""), "aspas escapadas")
+    assert(body.contains("\\n"), "newline escapado")
+}
+
+test "parse da resposta gemini" {
+    var raw = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Paris é a capital.\"}]},\"groundingMetadata\":{\"groundingChunks\":[{\"web\":{\"uri\":\"https://pt.wikipedia.org/wiki/Paris\"}}]}}]}"
+    var r = parseGemini(raw)
+    assert(r.text == "Paris é a capital.", "texto")
+    assert(r.sources.contains("wikipedia.org"), "fontes")
+}
+
+test "seleção de provedor offline sem chave" {
+    var p = pickLlmProvider()
+    assert(p.name() == "offline", "offline por padrão")
+}

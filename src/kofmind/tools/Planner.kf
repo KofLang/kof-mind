@@ -1,0 +1,233 @@
+package kofmind.tools
+
+import kofmind.core.Text
+import kofmind.core.Intent
+import kofmind.core.Facts
+import kofmind.tools.ToolSpec
+import kofmind.tools.ToolRegistry
+
+// Planejador multi-etapas com máquina de estados explícita:
+// UNDERSTAND -> PLAN -> SELECT_TOOL -> VALIDATE -> EXECUTE -> OBSERVE
+//             -> (REPLAN -> SELECT_TOOL ... | RESPOND)
+// Cada etapa registra uma Observação; REPLAN é limitado (nunca loop infinito).
+// Permissões: ferramenta de risco write/network/exec exige concessão explícita.
+
+enum PlanState { UNDERSTAND, PLAN, SELECT_TOOL, VALIDATE, EXECUTE, OBSERVE, REPLAN, RESPOND, FAILED }
+
+record PlanStep(String tool, Map<String, String> params)
+
+record Observation(String step, String tool, Bool ok, String output, String error)
+
+record PlanOutcome(Bool ok, String answer, List<Observation> observations, List<PlanStep> executed, String failure)
+
+class Permissions {
+    List<String> granted
+    Bool confirmDestructive
+
+    constructor() {
+        granted = listOf("none", "readonly")
+        confirmDestructive = false
+    }
+
+    void grant(String risk) {
+        if (granted.contains(risk) == false) {
+            granted.add(risk)
+        }
+    }
+
+    Bool allows(String risk) {
+        if (risk == "none" || risk == "readonly") {
+            return true
+        }
+        return granted.contains(risk)
+    }
+}
+
+record ToolCall(String tool, String risk, Bool allowed)
+
+// ---- UNDERSTAND: extrai objetivo e tipo de tarefa ----
+record Goal(String kind, String query, List<String> operands)
+
+Goal understandGoal(String text) {
+    var normalized = normalize(text)
+    var intent = classifyIntent(normalized, tokenize(normalized))
+    var words = tokenize(normalized)
+    if (intent.name == "act:calculator") {
+        return Goal("calculate", joinTokens(words, 1, words.size), listOf())
+    }
+    if (intent.name == "research" || intent.name.startsWith("act:")) {
+        return Goal("research", joinTokens(words, 1, words.size), listOf())
+    }
+    return Goal("answer", normalized, listOf())
+}
+
+// ---- PLAN: escolhe a sequência de ferramentas para o objetivo ----
+List<PlanStep> planFor(Goal goal, ToolRegistry registry) {
+    var steps: List<PlanStep> = listOf()
+    if (goal.kind == "calculate") {
+        steps.add(PlanStep("calculator", mapOf("expression", goal.query)))
+        return steps
+    }
+    if (goal.kind == "research") {
+        steps.add(PlanStep("websearch", mapOf("query", goal.query)))
+        return steps
+    }
+    // answer: calculator se parecer conta, senão websearch
+    if (looksLikeArithmetic(goal.query)) {
+        steps.add(PlanStep("calculator", mapOf("expression", goal.query)))
+    } else if (registry.find("websearch") != null) {
+        steps.add(PlanStep("websearch", mapOf("query", goal.query)))
+    }
+    return steps
+}
+
+Bool looksLikeArithmetic(String s) {
+    var q = s.toLowerCase()
+    if (q.contains("soma") || q.contains("calcule") || q.contains("multiplique")
+        || q.contains("divida") || q.contains("quanto e ")) {
+        return true
+    }
+    return q.contains("+") || q.contains("*")
+}
+
+// ---- SELECT_TOOL + permissão ----
+ToolCall selectTool(PlanStep step, ToolRegistry registry, Permissions perms) {
+    var tool = registry.find(step.tool)
+    if (tool == null) {
+        return ToolCall(step.tool, "unknown", false)
+    }
+    var risk = tool.spec().risk
+    return ToolCall(step.tool, risk, perms.allows(risk))
+}
+
+// ---- VALIDATE: schema e tipo de parâmetro ----
+String validateStep(PlanStep step, ToolRegistry registry) {
+    var tool = registry.find(step.tool)
+    if (tool == null) {
+        return "ferramenta desconhecida: " + step.tool
+    }
+    return validateParams(tool, step.params)
+}
+
+// ---- O maestro da máquina de estados ----
+class Planner {
+    ToolRegistry registry
+    Permissions perms
+    AuditLog audit
+    Int maxReplans
+    List<Observation> observations
+    List<PlanStep> executed
+    PlanState state
+
+    constructor(ToolRegistry registry, Permissions perms, AuditLog audit) {
+        this.registry = registry
+        this.perms = perms
+        this.audit = audit
+        this.maxReplans = 2
+        this.observations = listOf()
+        this.executed = listOf()
+        this.state = PlanState.UNDERSTAND
+    }
+
+    PlanOutcome run(String request) {
+        this.observations = listOf()
+        this.executed = listOf()
+        this.state = PlanState.UNDERSTAND
+        var goal = understandGoal(request)
+        if (goal.kind == "answer" && goal.query.length() == 0) {
+            this.state = PlanState.FAILED
+            return finish(false, "Entrada vazia.")
+        }
+        this.state = PlanState.PLAN
+        var steps = planFor(goal, this.registry)
+        if (steps.size == 0) {
+            this.state = PlanState.FAILED
+            return finish(false, "Nenhum plano para: " + goal.query)
+        }
+        var replans = 0
+        var index = 0
+        while (index < steps.size) {
+            var step = steps[index]
+            this.state = PlanState.SELECT_TOOL
+            var call = selectTool(step, this.registry, this.perms)
+            if (call.allowed == false) {
+                this.state = PlanState.FAILED
+                return finish(false, "Permissão negada para a ferramenta '" + step.tool + "' (risco: " + call.risk + ").")
+            }
+            this.state = PlanState.VALIDATE
+            this.observations.add(Observation("validate", step.tool, true, "", ""))
+            var err = validateStep(step, this.registry)
+            if (err.length() > 0) {
+                this.state = PlanState.FAILED
+                return finish(false, "Validação falhou: " + err)
+            }
+            this.state = PlanState.EXECUTE
+            var res = this.registry.execute(step.tool, step.params)
+            this.executed.add(step)
+            this.audit.logCall(step.tool, res.ok, res.output + res.error)
+            this.state = PlanState.OBSERVE
+            var out = ""
+            if (res.ok) {
+                out = res.output
+            }
+            this.observations.add(Observation("observe", step.tool, res.ok, out, res.error))
+            if (res.ok == false) {
+                this.state = PlanState.REPLAN
+                replans = replans + 1
+                if (replans > this.maxReplans) {
+                    this.state = PlanState.FAILED
+                    return finish(false, "Falhou após " + String.valueOf(replans) + " replanejamentos: " + res.error)
+                }
+                // replanejamento: tenta a próxima ferramenta de pesquisa se foi a atual
+                var alt = alternateSteps(steps, step)
+                if (alt.size > 0) {
+                    steps = alt
+                    index = 0
+                    continue
+                }
+                return finish(false, "Falhou: " + res.error)
+            }
+            index = index + 1
+        }
+        this.state = PlanState.RESPOND
+        return finish(true, composeAnswer(goal, this.observations))
+    }
+
+    List<PlanStep> alternateSteps(List<PlanStep> steps, PlanStep failed) {
+        var out: List<PlanStep> = listOf()
+        if (failed.tool != "webreader" && this.registry.find("webreader") != null) {
+            out.add(PlanStep("webreader", mapOf("query", failed.params.get("query"))))
+        }
+        return out
+    }
+
+    String composeAnswer(Goal goal, List<Observation> obs) {
+        var ok = 0
+        var text = ""
+        for (var o in obs) {
+            if (o.output.length() > 0) {
+                ok = ok + 1
+                text += o.output
+            }
+        }
+        if (ok == 0) {
+            return "Não encontrei resultados para: " + goal.query
+        }
+        return text
+    }
+
+    PlanOutcome finish(Bool ok, String answer) {
+        var fail = ""
+        if (ok == false) {
+            fail = answer
+        }
+        return PlanOutcome(ok, answer, this.observations, this.executed, fail)
+    }
+}
+
+// ---- helpers usados acima ----
+List<String> planTokens(String normalized) {
+    return tokenize(normalized)
+}
+
+

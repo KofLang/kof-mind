@@ -15,7 +15,8 @@ String joinTokens(List<String> tokens, Int from, Int to) {
     var i = from
     while (i < tokens.size && i < to) {
         var t = tokens[i]
-        if ((isStopword(t) == false || i == from) && t != "," && t != "." && t != "!" && t != "?") {
+        var keepStop = (t == "de" || t == "do" || t == "da" || t == "dos" || t == "das") && i > from
+        if ((isStopword(t) == false || isArticle(t) || keepStop || i == from) && t != "," && t != "." && t != "!" && t != "?") {
             if (first) {
                 first = false
                 out = t
@@ -26,6 +27,10 @@ String joinTokens(List<String> tokens, Int from, Int to) {
         i = i + 1
     }
     return out
+}
+
+Bool isArticle(String t) {
+    return t == "o" || t == "a" || t == "os" || t == "as"
 }
 
 Int indexOfToken(List<String> tokens, List<String> options) {
@@ -49,12 +54,16 @@ List<FactPattern> extractFacts(String normalized) {
     if (idx > 0 && idx < tokens.size - 1) {
         var subj = joinTokens(tokens, 0, idx)
         var pred = joinTokens(tokens, idx + 1, tokens.size)
+        var relation = "e"
+        if (tokens[idx] == "sao") {
+            relation = "sao"
+        }
         if (subj.length() > 0 && pred.length() > 0) {
-            out.add(FactPattern(subj, pred, "e"))
+            out.add(FactPattern(subj, pred, relation))
         }
         return out
     }
-    var loc = indexOfToken(tokens, listOf("fica", "mora", "moram", "localiza"))
+    var loc = indexOfToken(tokens, listOf("fica", "moram", "mora", "localiza"))
     if (loc > 0 && loc < tokens.size - 1) {
         var subj2 = joinTokens(tokens, 0, loc)
         var pred2 = joinTokens(tokens, loc + 1, tokens.size)
@@ -70,13 +79,35 @@ List<FactPattern> extractFacts(String normalized) {
 String questionKeyFromAsk(String normalized) {
     var tokens = tokenize(normalized)
     var keep: List<String> = listOf()
-    var interrogatives = listOf("qual", "quais", "quem", "quando", "onde", "como", "porque", "sabe", "sabes", "conhece", "lembra", "sabe", "fica", "ficam", "localiza")
+    var interrogatives = listOf("qual", "quais", "quem", "quando", "onde", "como", "porque", "sabe", "sabes", "conhece", "lembra", "fica", "ficam", "localiza")
     for (var t in tokens) {
-        if (isStopword(t) == false && t != "?" && t != "." && t != "!" && t != "e" && interrogatives.contains(t) == false) {
+        if (isStopword(t) == false && isArticle(t) == false && t != "?" && t != "." && t != "!" && t != "e" && interrogatives.contains(t) == false) {
             keep.add(t)
         }
     }
     return joinTokens(keep, 0, keep.size)
+}
+
+// Forma legível de um fato para a resposta: mantém artigo, capitaliza a
+// primeira letra e usa "são" para o plural.
+String factToSentence(FactPattern f) {
+    var relation = f.relation
+    var verb = "é"
+    if (relation == "sao") {
+        verb = "são"
+    }
+    if (relation == "fica em") {
+        verb = "fica em"
+    }
+    return capitalize(f.subject) + " " + verb + " " + f.predicate
+}
+
+String capitalize(String s) {
+    if (s.length() == 0) {
+        return s
+    }
+    var head = s.substring(0, 1).toUpperCase()
+    return head + s.substring(1)
 }
 
 test "extrai fato copular" {
@@ -107,3 +138,12 @@ test "chave de pergunta remove interrogativas" {
     assert(key.contains("franca"), "acento normalizado")
 }
 
+test "frase legível com artigo e capital" {
+    var facts = extractFacts(normalize("a capital do brasil e brasilia"))
+    assert(facts.size == 1, "um")
+    var s = factToSentence(facts[0])
+    println("FSENT=[" + s + "] SUBJ=[" + facts[0].subject + "] PRED=[" + facts[0].predicate + "]")
+    assert(s.contains("capital") && s.contains("brasilia"), "forma legível")
+    var plural = extractFacts(normalize("os gatos sao felinos"))
+    assert(factToSentence(plural[0]) == "Os gatos são felinos", "plural")
+}

@@ -1,0 +1,93 @@
+import kofmind.core.DialogueEngine
+import kofmind.core.Reply
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.tools.FileSystemTool
+import kofmind.tools.HttpClientTool
+import kofmind.research.SearchTools
+import kofmind.research.WebSearchTool
+import kofmind.research.WebReaderTool
+import kofmind.research.WikipediaPtBrProvider
+
+// Kof Mind — CLI REPL (entrypoint na raiz do módulo).
+//   kof run src/Main.kf                     REPL interativo
+//   kof run src/Main.kf --once "mensagem"   uma resposta e sai
+// Estado persistente em ~/.kofmind (config 'kofmind.home' ou $KOFMIND_HOME).
+
+String kmHomeDir() {
+    var fromConfig = config.str("kofmind.home", "")
+    if (fromConfig != null && fromConfig.length() > 0) {
+        return fromConfig
+    }
+    var fromEnv = config.env("KOFMIND_HOME")
+    if (fromEnv != null && fromEnv.length() > 0) {
+        return fromEnv
+    }
+    var user = config.env("HOME")
+    if (user == null) {
+        return ".kofmind"
+    }
+    return user + "/.kofmind"
+}
+
+ToolRegistry kmRegistry(MemoryStore store, String home) {
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(store))
+    reg.register(FileSystemTool(home + "/files"))
+    reg.register(HttpClientTool())
+    reg.register(WebSearchTool(WikipediaPtBrProvider()))
+    reg.register(WebReaderTool())
+    return reg
+}
+
+DialogueEngine kmEngine(String home) {
+    Directory(home).createDirectories()
+    var store = MemoryStore(home)
+    store.load()
+    return DialogueEngine(store, kmRegistry(store, home), AuditLog(home), "mel")
+}
+
+String kmHelp() {
+    return "Exemplos:\n  oi / quem é você\n  aprenda que a capital do Brasil é Brasília\n  qual é a capital do Brasil?\n  o que você sabe?\n  calcule 234 multiplicado por 18\n  pesquise energia solar\n  leia notas.txt\n  sair\n"
+}
+
+main(args: List<String>) {
+    var home = kmHomeDir()
+    var engine = kmEngine(home)
+
+    if (args.size >= 2 && args[0] == "--once") {
+        var r = engine.respond(args[1])
+        println(r.text)
+        return
+    }
+
+    println("Kof Mind — mente pensante em Kof (sem Transformers)")
+    println("dados em " + home + " — digite 'sair' para terminar, 'ajuda' para os comandos")
+    while (true) {
+        print("você> ")
+        var line = readLine()
+        if (line == null) {
+            println("\naté logo.")
+            return
+        }
+        var t = line.trim()
+        if (t.length() == 0) {
+            continue
+        }
+        if (t == "sair" || t == "exit") {
+            var bye = engine.respond("tchau")
+            println("kof-mind> " + bye.text)
+            return
+        }
+        if (t == "ajuda" || t == "help") {
+            println(kmHelp())
+            continue
+        }
+        var r = engine.respond(t)
+        println("kof-mind> " + r.text)
+    }
+}

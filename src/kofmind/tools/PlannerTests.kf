@@ -1,0 +1,106 @@
+package kofmind.tools
+
+import kofmind.tools.Planner
+import kofmind.tools.Permissions
+import kofmind.tools.PlanState
+import kofmind.tools.PlanOutcome
+import kofmind.tools.ToolRegistry
+import kofmind.tools.CalculatorTool
+import kofmind.tools.AuditLog
+
+ToolRegistry planRegistry() {
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(FakeSearchTool())
+    reg.register(FakeReaderTool())
+    reg.register(DestructiveTool())
+    return reg
+}
+
+Planner planPlanner() {
+    var perms = Permissions()
+    perms.grant("network")
+    return Planner(planRegistry(), perms, AuditLog("/tmp/km-planner"))
+}
+
+test "planner percorre os estados até RESPOND" {
+    var p = planPlanner()
+    var out = p.run("calcule 2 + 3 * 4")
+    assert(out.ok, "ok")
+    assert(out.answer.contains("14"), "resultado")
+    assert(p.state == PlanState.RESPOND, "terminou em RESPOND")
+    assert(out.executed.size == 1, "uma ferramenta")
+    assert(out.executed[0].tool == "calculator", "calculator")
+}
+
+test "planner valida parâmetro ausente" {
+    var p = planPlanner()
+    var out = p.run("pesquise")
+    assert(out.ok == false, "falhou")
+    assert(out.failure.contains("Validação") || out.failure.contains("vazio"), "mensagem")
+    assert(p.state == PlanState.FAILED, "FAILED")
+}
+
+test "planner respeita permissão de ferramenta write" {
+    var p = Planner(planRegistry(), Permissions(), AuditLog("/tmp/km-planner"))
+    var call = selectTool(PlanStep("destructive", mapOf("x", "1")), planRegistry(), p.perms)
+    assert(call.allowed == false, "negado sem grant")
+    p.perms.grant("exec")
+    var call2 = selectTool(PlanStep("destructive", mapOf("x", "1")), planRegistry(), p.perms)
+    assert(call2.allowed, "liberado com grant")
+}
+
+test "planner replaneja de busca para leitura" {
+    var perms = Permissions()
+    perms.grant("network")
+    var p = Planner(planRegistry(), perms, AuditLog("/tmp/km-planner"))
+    var out = p.run("pesquise capital da franca")
+    assert(out.ok, "ok via replan")
+    var fb = false
+    for (var o in out.observations) {
+        if (o.tool == "webreader" && o.ok) {
+            fb = true
+        }
+    }
+    assert(fb, "webreader executou na observação")
+    assert(out.executed.size == 2, "duas tentativas")
+}
+
+test "planner understandGoal classifica" {
+    var g = understandGoal("calcule 10 vezes 3")
+    assert(g.kind == "calculate", "calculate")
+    var g2 = understandGoal("pesquise a lua")
+    assert(g2.kind == "research", "research")
+    var g3 = understandGoal("bom dia")
+    assert(g3.kind == "answer", "answer")
+}
+
+class FakeSearchTool implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec("websearch", "pesquisa artigos na wikipedia", mapOf("query", "string"), "network")
+    }
+
+    ToolResult run(Map<String, String> params) {
+        return toolFail("serviço indisponível")
+    }
+}
+
+class FakeReaderTool implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec("webreader", "le um artigo de pagina", mapOf("query", "string"), "readonly")
+    }
+
+    ToolResult run(Map<String, String> params) {
+        return toolOk("- Artigos sobre " + params.get("query"))
+    }
+}
+
+class DestructiveTool implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec("destructive", "apaga algo do sistema", mapOf("x", "string"), "exec")
+    }
+
+    ToolResult run(Map<String, String> params) {
+        return toolOk("feito")
+    }
+}

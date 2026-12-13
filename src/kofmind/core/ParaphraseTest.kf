@@ -1,0 +1,44 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+DialogueEngine paraEngine(String d) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(store))
+    return DialogueEngine(store, reg, AuditLog(dir), "mel")
+}
+
+test "menção à entidade na pergunta encontra o fato (G1)" {
+    var eng = paraEngine("km-para1")
+    eng.respond("aprenda que a capital do Paraná é Curitiba")
+    var r = eng.respond("Onde fica Curitiba?")
+    println("P1=" + r.text)
+    assert(r.text.contains("parana"), "responde pela entidade")
+}
+
+test "entidade não confunde sujeitos diferentes" {
+    var eng = paraEngine("km-para2")
+    eng.respond("aprenda que a capital da França é Paris")
+    var r = eng.respond("Onde fica Tóquio?")
+    println("P2=" + r.text)
+    assert(r.text.contains("paris") == false, "não responde Paris para Tóquio")
+}
+
+test "pergunta pelo sujeito continua funcionando" {
+    var eng = paraEngine("km-para3")
+    eng.respond("aprenda que a capital do Brasil é Brasília")
+    var r = eng.respond("Qual é a capital do Brasil?")
+    assert(r.text.contains("brasilia"), "direção original preservada")
+}

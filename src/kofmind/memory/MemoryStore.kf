@@ -138,7 +138,15 @@ class MemoryStore {
         var qTokens = tokenize(q)
         var scored: List<ScoredEntry> = listOf()
         for (var e in this.items) {
-            var s = overlapScore(qTokens, tokenize(normalize(e.text + " " + e.topic + " " + e.entities)))
+            var doc = tokenize(normalize(e.text + " " + e.topic + " " + e.entities))
+            var jac = overlapScore(qTokens, doc)
+            var cont = containmentScore(qTokens, doc)
+            // assimétrico: fração da PERGUNTA coberta pelo documento vale mais
+            // que Jaccard simétrico (perguntas são curtas por natureza)
+            var s = jac
+            if (cont * 0.75 > s) {
+                s = cont * 0.75
+            }
             if (s > 0.0) {
                 scored.add(ScoredEntry(e, s * e.confidence))
             }
@@ -223,6 +231,27 @@ class MemoryStore {
         var report: Map<String, String> = mapOf("dropped", String.valueOf(dropped), "downgraded", String.valueOf(downgraded), "total", String.valueOf(this.items.size))
         return report
     }
+}
+
+// Contenção: |interseção| / |pergunta| — quantos tokens da pergunta o
+// documento cobre. 1.0 = pergunta inteira contida no documento.
+Double containmentScore(List<String> q, List<String> d) {
+    var uniq: List<String> = listOf()
+    for (var t in q) {
+        if (uniq.contains(t) == false) {
+            uniq.add(t)
+        }
+    }
+    if (uniq.size == 0) {
+        return 0.0
+    }
+    var hit = 0
+    for (var t in uniq) {
+        if (d.contains(t)) {
+            hit = hit + 1
+        }
+    }
+    return hit * 1.0 / (uniq.size * 1.0)
 }
 
 // Jaccard ponderado: |interseção| / |união| sobre conjuntos de tokens

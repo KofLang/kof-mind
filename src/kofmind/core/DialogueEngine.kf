@@ -407,6 +407,25 @@ class DialogueEngine {
         return null
     }
 
+    // direção inversa: todos os tokens de CONTEÚDO da pergunta aparecem no
+    // documento (texto+tópico+entidades). É o caso "Onde fica Curitiba?" —
+    // a entidade sozinha cobre a pergunta inteira. Exige ao menos 1 token de
+    // conteúdo (senão "ele" casaria com tudo).
+    Bool queryCovered(String key, MemoryEntry e) {
+        var q = tokenize(normalize(key))
+        var doc = tokenize(normalize(e.text + " " + e.topic + " " + e.entities))
+        var content = 0
+        for (var w in q) {
+            if (isStopword(w) == false && isArticle(w) == false && isNumberToken(w) == false) {
+                content = content + 1
+                if (doc.contains(w) == false) {
+                    return false
+                }
+            }
+        }
+        return content >= 1
+    }
+
     // melhor entrada cujo tópico a pergunta cobre. Preferência: declarativo
     // (ensinado pelo usuário) antes de semântico (adquirido por pesquisa).
     ScoredEntry? bestCovered(List<ScoredEntry> hits, String onlyKind, String key) {
@@ -431,7 +450,7 @@ class DialogueEngine {
                 if (k == "declarative") {
                     minRatio = 0.5
                 }
-                covers = subjectCovers(key, h.entry) || mostlyCovers(key, h.entry, minRatio)
+                covers = subjectCovers(key, h.entry) || mostlyCovers(key, h.entry, minRatio) || queryCovered(key, h.entry)
 
             }
             if (kindOk && rank > pickScore && covers) {

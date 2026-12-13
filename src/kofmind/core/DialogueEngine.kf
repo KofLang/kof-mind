@@ -112,8 +112,9 @@ class DialogueEngine {
             return observeFact(raw, intent)
         }
         var hits = this.memory.search(resolved, 3)
-        if (hits.size > 0) {
-            return compose("statement", "", false, "Sobre isso, eu sei: " + hits[0].entry.text + ".")
+        var known = firstDeclarative(hits)
+        if (known != null) {
+            return compose("statement", "", false, "Sobre isso, eu sei: " + known.text + ".")
         }
         return compose("unknown", "", false, "Não entendi bem. Posso lembrar fatos ('aprenda que...'), responder perguntas com o que sei, calcular e pesquisar na Wikipédia.")
     }
@@ -253,13 +254,20 @@ class DialogueEngine {
     Reply answerQuestion(String raw, Intent intent) {
         var key = questionKeyFromAsk(normalize(raw))
         var hits = this.episodes.recallWithPrecedence(key, 3)
-        if (hits.size > 0) {
-            var best = hits[0].entry
+        // fatos ensinados explicitamente (declarative) têm prioridade sobre
+        // conhecimento adquirido por pesquisa (semantic, confiança menor)
+        var bestFact = bestCovered(hits, "", key)
+        if (bestFact != null && bestFact.entry.kind == "declarative") {
+            return compose("ask", "memory", false, "Segundo o que sei: " + bestFact.entry.text + " (fonte: " + bestFact.entry.source + ").")
+        }
+        var bestAny = bestCovered(hits, "", key)
+        if (bestAny != null) {
+            var e = bestAny.entry
             var prefix = "Segundo o que sei"
-            if (best.hypothesis) {
+            if (e.hypothesis) {
                 prefix = "Tenho uma hipótese (não confirmada)"
             }
-            return compose("ask", "memory", false, prefix + ": " + best.text + " (fonte: " + best.source + ").")
+            return compose("ask", "memory", false, prefix + ": " + e.text + " (fonte: " + e.source + ").")
         }
         // tenta a ferramenta de pesquisa e responde com o primeiro trecho
         var tool = this.tools.find("websearch")
@@ -277,6 +285,127 @@ class DialogueEngine {
             return compose("ask", "websearch", false, src)
         }
         return composeR("ask", "", "Não sei responder a isso e não tenho ferramenta de pesquisa.", true)
+    }
+
+    // só conhecimento declarativo/semântico responde perguntas — o episódico
+    // (transcrição de turnos) nunca é tratado como resposta.
+    MemoryEntry? firstDeclarative(List<ScoredEntry> hits) {
+        for (var h in hits) {
+            var k = h.entry.kind
+            if ((k == "declarative" || k == "semantic") && h.score >= 0.34) {
+                return h.entry
+            }
+        }
+        return null
+    }
+
+    // melhor entrada cujo tópico a pergunta cobre. Preferência: declarativo
+    // (ensinado pelo usuário) antes de semântico (adquirido por pesquisa).
+    ScoredEntry? bestCovered(List<ScoredEntry> hits, String onlyKind, String key) {
+        var pick: List<ScoredEntry> = listOf()
+        var pickScore = -1.0
+        for (var h in hits) {
+            var k = h.entry.kind
+            var kindOk = (k == "declarative" || k == "semantic")
+            if (onlyKind.length() > 0) {
+                kindOk = (k == onlyKind)
+            }
+            var rank = h.score
+            if (k == "declarative") {
+                rank = rank + 1.0
+            }
+            // declarações podem ter tópico longo ("X nasce em Y"): vale o
+            // tópico contido na pergunta OU a pergunta conter a maioria do tópico
+            var covers = false
+            if (kindOk) {
+                // declarações longas ("X nasce em Y") entram com 50% do tópico
+                var minRatio = 0.7
+                if (k == "declarative") {
+                    minRatio = 0.5
+                }
+                covers = subjectCovers(key, h.entry) || mostlyCovers(key, h.entry, minRatio)
+
+            }
+            if (kindOk && rank > pickScore && covers) {
+                pick = listOf(h)
+                pickScore = rank
+            }
+        }
+        if (pick.size == 0) {
+            return null
+        }
+        return pick[0]
+    }
+
+    // aceita o candidato só quando a pergunta cobre o tópico inteiro
+    MemoryEntry? coverCandidate(String key, MemoryEntry? candidate) {
+        if (candidate != null && subjectCovers(key, candidate)) {
+            return candidate
+        }
+        return null
+    }
+
+    // fallback por sujeito: aceita declarativo com qualquer score > 0
+    MemoryEntry? firstDeclarativeAnyScore(List<ScoredEntry> hits) {
+        for (var h in hits) {
+            var k = h.entry.kind
+            if ((k == "declarative" || k == "semantic") && h.score > 0.0) {
+                return h.entry
+            }
+        }
+        return null
+    }
+
+    // a pergunta contém pelo menos minRatio dos tokens de conteúdo do tópico
+    Bool mostlyCovers(String key, MemoryEntry e, Double minRatio) {
+        var t = tokenize(normalize(e.topic))
+        var q = tokenize(normalize(key))
+        var content = 0
+        var hit = 0
+        for (var w in t) {
+            if (isStopword(w) == false && isArticle(w) == false) {
+                content = content + 1
+                if (q.contains(w)) {
+                    hit = hit + 1
+                }
+            }
+        }
+        if (content == 0) {
+            return false
+        }
+        return (hit * 1.0 / (content * 1.0)) >= minRatio
+    }
+
+    // primeiro token de conteúdo da pergunta (o sujeito provável)
+    String primarySubject(String key) {
+        var toks = tokenize(key)
+        if (toks.size == 0) {
+            return key
+        }
+        return toks[0]
+    }
+
+    // cobertura do sujeito: a pergunta precisa compartilhar ao menos 2 tokens
+    // de conteúdo com o tópico do fato (evita "capital do Japão" casar com
+    // "capital da França" só pelo token 'capital')
+    Bool subjectCovers(String key, MemoryEntry e) {
+        // o tópico já é o sujeito normalizado do fato; a cobertura exige que
+        // TODOS os tokens de conteúdo do tópico apareçam na pergunta — assim
+        // "capital do Japão" não casa com o fato "capital da França".
+        var t = tokenize(normalize(e.topic))
+        var q = tokenize(normalize(key))
+        var missing = 0
+        var content = 0
+        for (var w in t) {
+            if (isStopword(w) == false && isArticle(w) == false) {
+                content = content + 1
+                if (q.contains(w) == false) {
+                    missing = missing + 1
+                }
+            }
+        }
+        // tópico só com artigos/stopwords não prova cobertura
+        return content > 0 && missing == 0
     }
 
     // Consolida em memória os primeiros resultados da busca, como CONHECIMENTO
@@ -311,8 +440,9 @@ class DialogueEngine {
             return compose("fact", "memory", false, "Entendi. Guardei como informação sua (confiança moderada): " + text + ". Se quiser confirmer, eu pesquiso.")
         }
         var hits = this.memory.search(normalized, 2)
-        if (hits.size > 0) {
-            return compose("fact", "", false, "Sobre isso, eu sei: " + hits[0].entry.text + ".")
+        var known2 = firstDeclarative(hits)
+        if (known2 != null) {
+            return compose("fact", "", false, "Sobre isso, eu sei: " + known2.text + ".")
         }
         return compose("statement", "", false, "Anotado mentalmente para esta conversa. Se quiser que eu guarde, diga 'aprenda que ...'.")
     }

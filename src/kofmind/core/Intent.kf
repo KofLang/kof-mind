@@ -18,6 +18,7 @@ Bool isStopword(String w) {
         "e", "se", "que", "é", "eh", "são", "foi", "ser",
         "eu", "voce", "você", "ele", "ela", "eles", "elas", "nos", "a gente",
         "me", "te", "mim", "para", "por", "pelo", "pela", "com", "sem",
+        "nasce", "nasceu", "nascem", "corta", "tem", "vai", "vem", "gira", "viaja",
         "mas", "ou", "também", "já", "so", "só", "não", "nao",
         "muito", "pouco", "mais", "menos", "bem", "mal",
         "este", "esta", "este", "esse", "essa", "aquele", "aquela",

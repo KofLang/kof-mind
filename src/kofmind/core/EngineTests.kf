@@ -105,3 +105,11 @@ test "diálogo: desconhecido tem resposta honesta" {
     var r = eng.respond("xyzzy qwerty")
     assert(r.text.length > 5, "responde algo")
 }
+
+test "diálogo: pergunta com verbo conjugado não vira fato" {
+    resetDir("km-eng8")
+    var eng = newEngineForTest("km-eng8")
+    var r = eng.respond("Onde fica o rio São Francisco?")
+    println("ENG8=" + r.intent)
+    assert(r.intent != "fact", "não é fato")
+}

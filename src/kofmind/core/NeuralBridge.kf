@@ -39,7 +39,13 @@ class NeuralIntentBridge {
             return Decision(ruled, "regras+estrutura", 1.0)
         }
         if (pred.confidence >= this.threshold && isNeuralLabel(pred.label)) {
-            return Decision(IntentOf(pred.label, ruled.entities, pred.confidence, normalized), "neural", pred.confidence)
+            var name = pred.label
+            // fact/statement não respondem uma PERGUNTA: forma interrogativa
+            // manda na estrutura (resposta ruim evitada)
+            if (ruled.name == "ask") {
+                name = "ask"
+            }
+            return Decision(IntentOf(name, ruled.entities, pred.confidence, normalized), "neural", pred.confidence)
         }
         return Decision(ruled, "regras", pred.confidence)
     }
@@ -53,7 +59,7 @@ record Decision(Intent intent, String source, Double confidence)
 
 Bool isNeuralLabel(String label) {
     return label == "greeting" || label == "farewell" || label == "thanks" || label == "identity"
-        || label == "ask" || label == "fact" || label == "statement" || label == "unknown"
+        || label == "ask" || label == "fact"
 }
 
 Intent IntentOf(String name, List<String> entities, Double confidence, String raw) {
@@ -91,6 +97,13 @@ test "ponte: comandos de ferramenta sempre vêm da estrutura" {
     assert(d.source == "regras+estrutura", "fonte estrutural")
     var r = bridge.classify("pesquise sobre o Brasil")
     assert(r.intent.name == "research", "research")
+}
+
+test "ponte: pergunta desconhecida continua ask" {
+    var bridge = trainBridge("data/train/intents-ptbr.jsonl")
+    var d = bridge.classify("qual é a capital do Japão?")
+    println("PONTE-JP: " + d.intent.name + " via " + d.source)
+    assert(d.intent.name == "ask", "ask")
 }
 
 test "ponte: report" {

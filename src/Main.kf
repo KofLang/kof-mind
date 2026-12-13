@@ -69,6 +69,18 @@ main(args: List<String>) {
     var home = kmHomeDir()
     var engine = kmEngine(home)
 
+    if (args.size >= 2 && args[0] == "--debug") {
+        var d = engine.neural.classify(args[1])
+        println("DBG intent=" + d.intent.name + " src=" + d.source)
+        var key = questionKeyFromAsk(normalize(args[1]))
+        println("DBG key=[" + key + "] subj=" + engine.primarySubject(key))
+        var hh = engine.episodes.recallWithPrecedence(key, 3)
+        for (var it in hh) {
+            println("DBG hit kind=" + it.entry.kind + " score=" + String.valueOf(it.score) + " topic=[" + it.entry.topic + "]")
+        }
+        return
+    }
+
     if (args.size >= 1 && args[0] == "--bench") {
         print(runBench("."))
         return

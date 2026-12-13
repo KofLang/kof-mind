@@ -1,0 +1,82 @@
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.core.NeuralIntentBridge
+
+// Benchmark do Kof Mind: mede latência de resposta (motor sem rede),
+// latência da rede neural de intenções e custo de memória do processo.
+//   kof profile src/Bench.kf        (CPU/RSS/GC)
+//   kof run src/Bench.kf            (saída legível)
+
+DialogueEngine benchEngine(String dir) {
+    Directory(dir).createDirectories()
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(store))
+    return DialogueEngine(store, reg, AuditLog(dir), "bench")
+}
+
+main() {
+    var dir = "/tmp/km-bench"
+    var engine = benchEngine(dir)
+
+    // aquecimento (JIT) + treino da rede
+    var t0 = time.now()
+    var bridge = trainBridge("data/train/intents-ptbr.jsonl")
+    var tTrain = time.now() - t0
+
+    var turns = listOf(
+        "oi",
+        "aprenda que a capital do Brasil é Brasília",
+        "qual é a capital do Brasil?",
+        "calcule 234 multiplicado por 18",
+        "o que você sabe?",
+        "quem é você?",
+        "obrigado",
+        "tchau"
+    )
+
+    // aquecimento
+    for (var t in turns) {
+        engine.respond(t)
+    }
+
+    var n = 50
+    var t1 = time.now()
+    var i = 0
+    while (i < n) {
+        for (var t in turns) {
+            engine.respond(t)
+        }
+        i = i + 1
+    }
+    var tEngine = time.now() - t1
+    var engineCalls = n * turns.size
+
+    var samples = listOf("olá", "tchau", "obrigado", "qual a capital", "quem é você", "bom dia", "a lua é rocha")
+    var t2 = time.now()
+    var j = 0
+    while (j < 500) {
+        for (var s in samples) {
+            bridge.classify(s)
+        }
+        j = j + 1
+    }
+    var tNeural = time.now() - t2
+    var neuralCalls = 500 * samples.size
+
+    println("BENCH treino_rede_ms=" + String.valueOf(tTrain))
+    println("BENCH params_rede=" + String.valueOf(bridge.model.paramCount()))
+    println("BENCH motor_ms_medio=" + decimal((tEngine * 1.0) / engineCalls))
+    println("BENCH neural_ms_medio=" + decimal((tNeural * 1.0) / neuralCalls))
+    println("BENCH memoria_entradas=" + String.valueOf(engine.memory.count()))
+}
+
+String decimal(Double x) {
+    return String.valueOf(math.roundTo(x, 3))
+}

@@ -12,6 +12,7 @@ import kofmind.research.WebSearchTool
 import kofmind.research.WebReaderTool
 import kofmind.research.WikipediaPtBrProvider
 import kofmind.core.NeuralIntentBridge
+import kofmind.bench.Bench
 
 // Kof Mind — CLI REPL (entrypoint na raiz do módulo).
 //   kof run src/Main.kf                     REPL interativo
@@ -67,6 +68,11 @@ String kmHelp() {
 main(args: List<String>) {
     var home = kmHomeDir()
     var engine = kmEngine(home)
+
+    if (args.size >= 1 && args[0] == "--bench") {
+        print(runBench("."))
+        return
+    }
 
     if (args.size >= 1 && args[0] == "--neural") {
         println(engine.neural.modelReport())

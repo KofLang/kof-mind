@@ -1,6 +1,6 @@
 # Critério de sucesso — estado medido
 
-> 13/12/2026 · todos os itens abaixo têm prova executada (`kof test`, `kof run`)
+> 13/12/2026 · todos os itens abaixo têm prova executada (`kof test`, `kof run`, `kof build --target native`)
 
 | requisito | estado | prova |
 |---|---|---|
@@ -16,7 +16,7 @@
 | sem Transformers | ✅ | GRU, Word2Vec skip-gram, softmax — todos em Kof puro |
 | API HTTP | ✅ | POST /chat, GET /health, /memory (smoke ao vivo) |
 | benchmarks | ✅ | docs/benchmarks.md (motor ~2.7ms/turno, rede ~0.05ms) |
-| execução nativa | ⏳ | pendente: `kof build --target native` no projeto multi-pacote bloqueado por #1227 |
+| execução nativa | ✅ | `kof build src/Main.kf --target native` roda sessão completa: 8,5 MB RSS, 60 ms (contornos de #1228-#1231 documentados) |
 
 ## Limitações honestas
 

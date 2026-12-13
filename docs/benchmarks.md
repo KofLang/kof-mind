@@ -60,3 +60,17 @@ interpretação de pesos custa ~45 s no nativo (no JVM: ~1,3 s).
 - #1229 — `List.join` chamado de pacote de lib não linka (contornado: concat manual).
 - #1230 — `readLine()` devolve null no nativo (contornado: sessão por arquivo `in.txt`).
 - #1231 — `main(args)` recebe lista vazia no nativo (mesmo contorno).
+
+## Word2Vec no corpus real (CC BY-SA)
+
+> medido 13/12/2026 · `data/corpus` (29 artigos, ~140 KB) · skip-gram, dim 32, janela 3, 4 negativos
+
+| corpus | vocabulário | loss | vizinhos de "rio" | vizinhos de "sol" |
+|---|---|---|---|---|
+| 12 artigos | 562 | 1.335 | profundidade, amazonas, afluentes | calor, campo, carbono |
+| 29 artigos | 1.205 | 1.279 | negro, apurimaque, copacabana | calor, disponível |
+
+Leitura honesta: o vocabulário mais que dobrou e os vizinhos passaram a cobrir
+entidades reais do corpus (Amazônia, Apurimaq, Copacabana), mas com 140 KB de
+texto os embeddings por palavra ainda são ruidosos — a arquitetura funciona
+(estrutura semântica visível), a qualidade acompanha o volume de dados.

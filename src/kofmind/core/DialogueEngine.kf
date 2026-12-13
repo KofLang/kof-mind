@@ -138,6 +138,39 @@ class DialogueEngine {
     // "Aprenda que X é Y" -> fatos declarativos com origem 'user' e confiança média.
     // NÃO vira conhecimento permanente automaticamente: confiança 0.6, marca user,
     // e contradições são resolvidas na consolidação.
+    // Contradição explícita: já existe um fato declarativo de mesma PERGUNTA
+    // (sujeito) com PREDICADO diferente. O antigo não é apagado: vira hipótese
+    // (procedência preservada); o novo é o fato corrente.
+    MemoryEntry? findContradiction(String subject, String predicate) {
+        var subj = joinTokens(tokenize(normalize(subject)), 0, tokenize(normalize(subject)).size)
+        var pred = normalize(predicate)
+        for (var e in this.memory.items) {
+            if (e.kind == "declarative" && e.hypothesis == false) {
+                // MemoryEntry não tem sujeito/predicado próprios: o tópico é o
+                // sujeito normalizado e entities guarda o predicado.
+                var eSubj = joinTokens(tokenize(normalize(e.topic)), 0, tokenize(normalize(e.topic)).size)
+                if (eSubj == subj && normalize(e.entities) != pred) {
+                    return e
+                }
+            }
+        }
+        return null
+    }
+
+    // marca como hipótese o fato contraditado, com a origem anotada
+    void demoteToHypothesis(MemoryEntry old) {
+        var kept: List<MemoryEntry> = listOf()
+        for (var e in this.memory.items) {
+            if (e.id == old.id) {
+                kept.add(MemoryEntry(e.id, e.kind, e.text, e.topic, e.source, e.confidence * 0.5, e.ts, e.entities, true))
+            } else {
+                kept.add(e)
+            }
+        }
+        this.memory.items = kept
+        this.memory.saveAll()
+    }
+
     Reply learn(String raw) {
         var normalized = stripLearnPrefix(normalize(raw))
         var facts = extractFacts(normalized)
@@ -152,14 +185,24 @@ class DialogueEngine {
         }
         var msgs = ""
         var count = 0
+        var contradicted = ""
         for (var f in facts) {
             var text = factToSentence(f)
-            var stored = this.memory.remember("declarative", text, f.subject, "user", 0.6, f.predicate, false)
+            var old = findContradiction(f.subject, f.predicate)
+            if (old != null) {
+                contradicted = old.text
+                demoteToHypothesis(old)
+            }
+            var stored = this.memory.remember("declarative", text, f.subject, "user", 0.85, f.predicate, false)
             this.audit.logCall("memory", true, "learn:" + stored.id)
             msgs += text + ". "
             count = count + 1
         }
-        return compose("learn", "memory", false, "Aprendi " + String.valueOf(count) + " fato(s): " + msgs + "Fonte: você (confiança 0.6).")
+        var notice = ""
+        if (contradicted.length() > 0) {
+            notice = " Isso contradiz o que eu sabia antes ('" + contradicted + "'), que passei para hipótese não confirmada. "
+        }
+        return compose("learn", "memory", false, "Aprendi " + String.valueOf(count) + " fato(s): " + msgs + notice + "Fonte: você (confiança 0.85).")
     }
 
     String stripLearnPrefix(String normalized) {
@@ -435,6 +478,13 @@ class DialogueEngine {
         if (facts.size > 0) {
             var f = facts[0]
             var text = factToSentence(f)
+            var old = findContradiction(f.subject, f.predicate)
+            if (old != null) {
+                demoteToHypothesis(old)
+                var e2 = this.memory.remember("declarative", text, f.subject, "user", 0.85, f.predicate, false)
+                this.audit.logCall("memory", true, "observe:" + e2.id)
+                return compose("fact", "memory", false, "Entendi. Isso contradiz o que eu sabia ('" + old.text + "'); guardei o novo como fato (confiança 0.85) e o antigo como hipótese: " + text + ".")
+            }
             var e = this.memory.remember("declarative", text, f.subject, "user", 0.5, f.predicate, false)
             this.audit.logCall("memory", true, "observe:" + e.id)
             return compose("fact", "memory", false, "Entendi. Guardei como informação sua (confiança moderada): " + text + ". Se quiser confirmer, eu pesquiso.")

@@ -1,0 +1,71 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.memory.MemoryEntry
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+DialogueEngine contradictionEngine(String d) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(store))
+    return DialogueEngine(store, reg, AuditLog(dir), "mel")
+}
+
+// mesma pergunta + mesmo sujeito + predicado DIFERENTE = contradição explícita
+test "contradição: avisa que troca o fato antigo" {
+    var eng = contradictionEngine("km-contra1")
+    eng.respond("Aprenda que a capital da França é Paris")
+    var r = eng.respond("Aprenda que a capital da França é Lyon")
+    println("CONTRA-REPLY=" + r.text)
+    assert(r.text.contains("contradi") || r.text.contains("antes") || r.text.contains("substitu"), "avisa a troca")
+}
+
+test "contradição: a resposta passa a ser o fato novo" {
+    var eng = contradictionEngine("km-contra2")
+    eng.respond("Aprenda que a capital da França é Paris")
+    eng.respond("Aprenda que a capital da França é Lyon")
+    var q = eng.respond("Qual é a capital da França?")
+    println("CONTRA-Q=" + q.text)
+    assert(q.text.contains("lyon"), "usa o fato mais recente")
+    assert(q.text.contains("paris") == false, "não repete o antigo")
+}
+
+test "contradição: fato antigo é marcado como hipótese (não apagado)" {
+    var eng = contradictionEngine("km-contra3")
+    eng.respond("Aprenda que a capital da França é Paris")
+    eng.respond("Aprenda que a capital da França é Lyon")
+    var dup = false
+    for (var e in eng.memory.items) {
+        if (e.kind == "declarative" && e.text.contains("paris") && e.hypothesis) {
+            dup = true
+        }
+    }
+    assert(dup, "Paris virou hipótese com procedência preservada")
+}
+
+test "sem contradição: dois fatos diferentes convivem" {
+    var eng = contradictionEngine("km-contra4")
+    eng.respond("Aprenda que a capital da França é Paris")
+    var r = eng.respond("Aprenda que a capital da Alemanha é Berlim")
+    assert(r.text.contains("Aprendi"), "fato novo aceito")
+    var q = eng.respond("Qual é a capital da Alemanha?")
+    assert(q.text.contains("berlim"), "Alemanha ok")
+}
+
+test "contradição: expressão afirmativa também detecta" {
+    var eng = contradictionEngine("km-contra5")
+    eng.respond("A capital da Itália é Roma")
+    var r = eng.respond("A capital da Itália é Milão")
+    println("CONTRA5=" + r.text)
+    assert(r.text.contains("contradi") || r.text.contains("substitu") || r.text.contains("antes"), "detecta no fato afirmado")
+}

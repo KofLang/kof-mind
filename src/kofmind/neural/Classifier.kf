@@ -1,0 +1,222 @@
+package kofmind.neural
+
+import kofmind.neural.Vec
+import kofmind.neural.Vocab
+import kofmind.neural.Gru
+import kofmind.core.Text
+
+// Classificador de intenções treinável: média ponderada dos embeddings de
+// subpalavra -> GRU -> camada densa -> softmax. Treino SGD com contexto
+// (média), sem retreinar tudo a cada diálogo: o bom senso é que os pesos
+// melhoram por lote de exemplos rotulados, guardados em dataset.
+
+record Example(String text, String label)
+
+record Score(String label, Double confidence)
+
+record Prediction(String label, Double confidence, List<Score> all)
+
+class IntentClassifier {
+    Vocab vocab
+    Int embDim
+    Int hidden
+    List<String> labels
+    List<List<Double>> embedding
+    Gru gru
+    List<List<Double>> wOut
+    List<Double> bOut
+    Int seed
+    Int minCount
+    Int maxSubs
+
+    constructor(Int embDim, Int hidden, Int seed) {
+        this.vocab = Vocab()
+        this.embDim = embDim
+        this.hidden = hidden
+        this.labels = listOf()
+        this.embedding = listOf()
+        this.gru = Gru(embDim, hidden, seed + 1)
+        this.wOut = listOf()
+        this.bOut = listOf()
+        this.seed = seed
+        this.minCount = 1
+        this.maxSubs = 2000
+    }
+
+    // passa 1: vocabulário e rótulos
+    void prepare(List<Example> examples) {
+        this.vocab = Vocab()
+        this.labels = listOf()
+        for (var ex in examples) {
+            for (var w in kofmindFixTokens(ex.text)) {
+                this.vocab.observe(w)
+            }
+            if (this.labels.contains(ex.label) == false) {
+                this.labels.add(ex.label)
+            }
+        }
+        this.vocab.build(this.minCount, this.maxSubs)
+        this.initPesos()
+    }
+
+    void initPesos() {
+        var rng = Rng(this.seed)
+        var v = this.vocab.size()
+        this.embedding = randomMat(rng, v, this.embDim, 0.1)
+        this.gru = Gru(this.embDim, this.hidden, this.seed + 1)
+        this.wOut = randomMat(rng, this.labels.size, this.hidden, math.sqrt(6.0 / (this.hidden + this.labels.size)))
+        this.bOut = zeros(this.labels.size)
+    }
+
+    List<List<Double>> inputsFor(String text) {
+        var ids = this.vocab.encode(text)
+        var xs: List<List<Double>> = listOf()
+        for (var id in ids) {
+            xs.add(this.embedding[id])
+        }
+        // sequência vazia: vetor zero único
+        if (xs.size == 0) {
+            xs.add(zeros(this.embDim))
+        }
+        return xs
+    }
+
+    // forward completo: esconde a logits e probabilidades
+    Prediction forward(String text) {
+        var h = this.gru.forward(this.inputsFor(text))
+        var logits: List<Double> = listOf()
+        var i = 0
+        while (i < this.labels.size) {
+            logits.add(dot(this.wOut[i], h) + this.bOut[i])
+            i = i + 1
+        }
+        var probs = softmax(logits)
+        var best = 0
+        var bi = 0
+        while (bi < probs.size) {
+            if (probs[bi] > probs[best]) {
+                best = bi
+            }
+            bi = bi + 1
+        }
+        var scored: List<Score> = listOf()
+        var j = 0
+        while (j < this.labels.size) {
+            scored.add(Score(this.labels[j], probs[j]))
+            j = j + 1
+        }
+        return Prediction(this.labels[best], probs[best], scored)
+    }
+
+    String predict(String text) {
+        return this.forward(text).label
+    }
+
+    // Treino supervisionado simples: losses por exemplo com atualização de
+    // saída e de embeddings por gradiente da média dos embeddings
+    // (backprop da GRU completa fica para o próximo incremento — mensurado).
+    Double trainEpoch(List<Example> examples, Double lr) {
+        var totalLoss = 0.0
+        var ok = 0
+        for (var ex in examples) {
+            var pred = this.forward(ex.text)
+            var y = this.labels.indexOf(ex.label)
+            var p = pred.all[y].confidence
+            if (p < 1e-9) {
+                p = 1e-9
+            }
+            totalLoss = totalLoss + (-logSafe(p))
+            if (pred.label == ex.label) {
+                ok = ok + 1
+            }
+            // gradiente do softmax: p - 1 para a classe certa, p para as outras
+            var h = this.gru.forward(this.inputsFor(ex.text))
+            var gradH = zeros(this.hidden)
+            var i = 0
+            while (i < this.labels.size) {
+                var g = pred.all[i].confidence
+                if (i == y) {
+                    g = g - 1.0
+                }
+                // wOut[i] -= lr * g * h ; bOut[i] -= lr * g ; gradH += g * wOut[i]
+                var j = 0
+                while (j < this.hidden) {
+                    this.wOut[i].set(j, this.wOut[i][j] - lr * g * h[j])
+                    gradH.set(j, gradH[j] + g * this.wOut[i][j])
+                    j = j + 1
+                }
+                this.bOut.set(i, this.bOut[i] - lr * g)
+                i = i + 1
+            }
+            // embeddings: desce gradH projetado (aproximação da média)
+            var ids = this.vocab.encode(ex.text)
+            var scale = lr / (ids.size * 1.0)
+            for (var id in ids) {
+                var row = this.embedding[id]
+                var j2 = 0
+                while (j2 < this.embDim && j2 < this.hidden) {
+                    row.set(j2, row[j2] - scale * gradH[j2])
+                    j2 = j2 + 1
+                }
+            }
+        }
+        return totalLoss / (examples.size * 1.0)
+    }
+
+    // avaliação: taxa de acerto
+    Double accuracy(List<Example> examples) {
+        if (examples.size == 0) {
+            return 0.0
+        }
+        var ok = 0
+        for (var ex in examples) {
+            if (this.predict(ex.text) == ex.label) {
+                ok = ok + 1
+            }
+        }
+        return ok * 1.0 / (examples.size * 1.0)
+    }
+
+    Int paramCount() {
+        var p = this.vocab.size() * this.embDim
+        p += this.gru.paramCount()
+        p += this.labels.size * this.hidden + this.labels.size
+        return p
+    }
+}
+
+List<String> kofmindFixTokens(String text) {
+    return tokenize(normalize(text))
+}
+
+List<Double> softmax(List<Double> logits) {
+    var mx = -1e300
+    for (var l in logits) {
+        if (l > mx) {
+            mx = l
+        }
+    }
+    var out: List<Double> = listOf()
+    var sum = 0.0
+    for (var l in logits) {
+        var e = math.exp(l - mx)
+        out.add(e)
+        sum = sum + e
+    }
+    if (sum <= 0.0) {
+        sum = 1.0
+    }
+    var i = 0
+    while (i < out.size) {
+        out.set(i, out[i] / sum)
+        i = i + 1
+    }
+    return out
+}
+
+Double logSafe(Double x) {
+    if (x <= 0.0) {
+        return -700.0
+    }
+    return math.log(x)
+}

@@ -1,0 +1,24 @@
+# Manifesto do dataset kof-mind
+
+Toda amostra carrega `fonte` e `licenca`. Proibido: conteúdo sem licença,
+dados pessoais, conteúdo de login.
+
+## intents-ptbr.jsonl
+
+| campo | significado |
+|---|---|
+| text | frase em português brasileiro |
+| label | intent: greeting farewell thanks identity learn recall ask act research fact statement unknown |
+
+- **Origem:** escrita nesta linha (autoral), 13/12/2026.
+- **Licença:** GPL-3.0 (mesma do repositório).
+- **Uso:** treino do classificador de intenções (mind-neural) e testes.
+
+## wikipedia-ptbr-*.txt
+
+- **Origem:** extratos da API pública da Wikipédia em português
+  (`action=query&prop=extracts&explaintext=1&exintro=1`), consultados em
+  13/12/2026, com User-Agent identificável.
+- **Licença:** CC BY-SA 4.0 + GFDL (texto da Wikipédia).
+- **Uso:** corpus real para o modelo de linguagem (skip-gram/GRU) e testes
+  de leitura. Atribuição: Wikimedia Foundation / contribuidores da Wikipédia.

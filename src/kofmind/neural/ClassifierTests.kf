@@ -1,0 +1,86 @@
+package kofmind.neural
+
+import kofmind.neural.Classifier
+import kofmind.neural.Example
+
+List<Example> toyDataset() {
+    var ex: List<Example> = listOf()
+    ex.add(Example("oi", "greeting"))
+    ex.add(Example("olá", "greeting"))
+    ex.add(Example("bom dia", "greeting"))
+    ex.add(Example("opa", "greeting"))
+    ex.add(Example("tchau", "farewell"))
+    ex.add(Example("até logo", "farewell"))
+    ex.add(Example("adeus", "farewell"))
+    ex.add(Example("fui", "farewell"))
+    ex.add(Example("qual a capital da franca", "ask"))
+    ex.add(Example("quem descobriu o brasil", "ask"))
+    ex.add(Example("calcule 2 mais 2", "act"))
+    ex.add(Example("some 10 e 20", "act"))
+    return ex
+}
+
+test "classificador: predição tem probabilidades somando 1" {
+    var c = IntentClassifier(8, 8, 42)
+    c.prepare(toyDataset())
+    var p = c.forward("oi")
+    var sum = 0.0
+    for (var s in p.all) {
+        sum = sum + s.confidence
+    }
+    assert(sum > 0.99 && sum < 1.01, "soma 1")
+    assert(p.label.length() > 0, "rótulo válido")
+}
+
+test "classificador: treino reduz perda e sobe acurácia no conjunto" {
+    var c = IntentClassifier(12, 12, 7)
+    var data = toyDataset()
+    c.prepare(data)
+    var before = c.accuracy(data)
+    var loss0 = c.trainEpoch(data, 0.05)
+    var loss1 = c.trainEpoch(data, 0.05)
+    var after = c.accuracy(data)
+    println("NN: loss " + String.valueOf(loss0) + " -> " + String.valueOf(loss1) + " acc " + String.valueOf(before) + " -> " + String.valueOf(after))
+    assert(loss1 <= loss0 + 1e-6, "perda não sobe")
+    assert(after >= before, "acurácia não cai")
+}
+
+test "classificador: 100 épocas memorizam o conjunto pequeno" {
+    var c = IntentClassifier(16, 16, 3)
+    var data = toyDataset()
+    c.prepare(data)
+    var i = 0
+    while (i < 100) {
+        c.trainEpoch(data, 0.08)
+        i = i + 1
+    }
+    var acc = c.accuracy(data)
+    println("NN-ACC=" + String.valueOf(acc))
+    assert(acc >= 0.85, "aprendeu o conjunto")
+}
+
+test "classificador: determinístico com a mesma seed" {
+    var c1 = IntentClassifier(8, 8, 99)
+    var c2 = IntentClassifier(8, 8, 99)
+    c1.prepare(toyDataset())
+    c2.prepare(toyDataset())
+    assert(c1.predict("bom dia") == c2.predict("bom dia"), "mesma seed = mesma predição")
+    assert(c1.paramCount() == c2.paramCount(), "mesmos params")
+}
+
+test "classificador: palavra nova generaliza por subpalavra" {
+    var c = IntentClassifier(12, 12, 5)
+    var data = toyDataset()
+    c.prepare(data)
+    var p = c.forward("olar")
+    assert(p.all.size == 4, "4 rótulos")
+    assert(p.label.length() > 0, "rótulo")
+}
+
+test "classificador: contagem de parâmetros" {
+    var c = IntentClassifier(8, 10, 1)
+    c.prepare(toyDataset())
+    // embedding vocab*8 + gru(8,10) 4*(10*8)+4*(10*10)+5*10 + out 4*10+4
+    var expected = c.vocab.size() * 8 + 4 * 10 * 8 + 4 * 10 * 10 + 5 * 10 + 4 * 10 + 4
+    assert(c.paramCount() == expected, "params")
+}

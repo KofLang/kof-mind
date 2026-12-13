@@ -1,0 +1,191 @@
+package kofmind.neural
+
+import kofmind.neural.Vec
+import kofmind.neural.Vocab
+import kofmind.core.Text
+
+// Word2Vec skip-gram com negative sampling:
+//   para cada palavra central w com contexto c, maximiza σ(v_c · u_w) e
+//   minimiza σ(v_k · u_w) para k sorteados da distribuição de ruído.
+// Vetores de entrada e de saída separados (família CBOW/skip-gram clássica).
+// Treino reproduzível (PRNG xorshift com seed).
+
+record WordSim(String a, String b, Double cosine)
+
+class Word2VecModel {
+    Vocab vocab
+    Int dim
+    List<List<Double>> inVec
+    List<List<Double>> outVec
+    List<Int> noise
+    Int seed
+
+    constructor(Int dim, Int seed) {
+        this.vocab = Vocab()
+        this.dim = dim
+        this.inVec = listOf()
+        this.outVec = listOf()
+        this.noise = listOf()
+        this.seed = seed
+    }
+
+    void prepare(List<String> corpus) {
+        var all: List<String> = listOf()
+        for (var doc in corpus) {
+            for (var w in tokenize(normalize(doc))) {
+                this.vocab.observe(w)
+                all.add(w)
+            }
+        }
+        this.vocab.build(2, 0)
+        var rng = Rng(this.seed)
+        var v = this.vocab.size()
+        this.inVec = randomMat(rng, v, this.dim, 0.05)
+        this.outVec = randomMat(rng, v, this.dim, 0.05)
+        this.noise = buildNoise()
+    }
+
+    // distribuição de ruído simplificada: unigramas por posição (sem tabela
+    // de 10^8 como no artigo; aceita-se o viés de tokens repetícios)
+    List<Int> buildNoise() {
+        var out: List<Int> = listOf()
+        var ids: List<Int> = listOf()
+        var n = this.vocab.size()
+        var i = 2
+        while (i < n) {
+            ids.add(i)
+            i = i + 1
+        }
+        return ids
+    }
+
+    Int randomNoise(Rng rng) {
+        if (this.noise.size() == 0) {
+            return 1
+        }
+        return this.noise[rng.index(this.noise.size())]
+    }
+
+    List<Double> vectorOf(String word) {
+        return this.inVec[this.vocab.idOf(normalize(word))]
+    }
+
+    List<Double> outVectorOf(String word) {
+        return this.outVec[this.vocab.idOf(normalize(word))]
+    }
+
+    Double similarity(String a, String b) {
+        return cosine(vectorOf(a), vectorOf(b))
+    }
+
+    // treino: janela simétrica, K negativos por par (w, c)
+    Double train(List<String> corpus, Int epochs, Double lr, Int window, Int negatives) {
+        var rng = Rng(this.seed + 7)
+        var totalLoss = 0.0
+        var pairs = 0
+        var e = 0
+        while (e < epochs) {
+            for (var doc in corpus) {
+                var ids = this.vocab.encode(doc)
+                var pos = 0
+                while (pos < ids.size) {
+                    var w = ids[pos]
+                    var k = 1
+                    while (k <= window) {
+                        if (pos + k < ids.size) {
+                            totalLoss += trainPair(w, ids[pos + k], lr, rng, negatives)
+                            pairs += 1
+                        }
+                        if (pos - k >= 0) {
+                            totalLoss += trainPair(w, ids[pos - k], lr, rng, negatives)
+                            pairs += 1
+                        }
+                        k = k + 1
+                    }
+                    pos = pos + 1
+                }
+            }
+            e = e + 1
+        }
+        if (pairs == 0) {
+            return 0.0
+        }
+        return totalLoss / pairs
+    }
+
+    Double trainPair(Int center, Int context, Double lr, Rng rng, Int negatives) {
+        var loss = 0.0
+        // positivo
+        loss += updatePair(center, context, lr, 1.0)
+        var n = 0
+        while (n < negatives) {
+            var neg = this.randomNoise(rng)
+            if (neg != context) {
+                loss += updatePair(center, neg, lr, 0.0)
+            }
+            n = n + 1
+        }
+        return loss
+    }
+
+    // p = σ(u_c · v_w); atualiza v_w e u_c
+    Double updatePair(Int center, Int context, Double lr, Double target) {
+        var v = this.inVec[center]
+        var u = this.outVec[context]
+        var dotv = dot(u, v)
+        var p = sigmoid(dotv)
+        var g = (target - p) * lr
+        var j = 0
+        while (j < this.dim) {
+            var vj = v[j]
+            var uj = u[j]
+            v.set(j, vj + g * uj)
+            u.set(j, uj + g * vj)
+            j = j + 1
+        }
+        var loss = 0.0
+        if (target > 0.5) {
+            loss = -wordLogSafe(p)
+        } else {
+            loss = -wordLogSafe(1.0 - p)
+        }
+        return loss
+    }
+
+    // vizinhos mais próximos por cosseno
+    List<WordSim> neighbors(String word, Int top) {
+        var scored: List<WordSim> = listOf()
+        var target = vectorOf(word)
+        var i = 2
+        while (i < this.vocab.size()) {
+            var term = this.vocab.terms[i]
+            if (term != normalize(word)) {
+                scored.add(WordSim(word, term, cosine(target, this.inVec[i])))
+            }
+            i = i + 1
+        }
+        var sorted = scored.sorted((a: WordSim, b: WordSim) -> {
+            if (a.cosine > b.cosine) { return -1 }
+            if (a.cosine < b.cosine) { return 1 }
+            return 0
+        })
+        var out: List<WordSim> = listOf()
+        var j = 0
+        while (j < sorted.size && j < top) {
+            out.add(sorted[j])
+            j = j + 1
+        }
+        return out
+    }
+
+    Int paramCount() {
+        return this.vocab.size() * this.dim * 2
+    }
+}
+
+Double wordLogSafe(Double x) {
+    if (x < 1e-12) {
+        return -27.0
+    }
+    return math.log(x)
+}

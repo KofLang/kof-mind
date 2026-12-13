@@ -1,0 +1,61 @@
+package kofmind.neural
+
+import kofmind.neural.Word2VecModel
+import kofmind.neural.WordSim
+
+List<String> toyCorpus() {
+    var c: List<String> = listOf()
+    c.add("o gato come o rato. o gato dorme. o gato mia.")
+    c.add("o cachorro come a ração. o cachorro late. o cachorro dorme.")
+    c.add("o rato come o queijo. o rato corre.")
+    var i = 0
+    while (i < 6) {
+        c.add("o gato come o rato. o gato dorme. o gato mia.")
+        c.add("o cachorro come a ração. o cachorro late. o cachorro dorme.")
+        i = i + 1
+    }
+    return c
+}
+
+test "w2v: treina e não piora a similaridade de si mesmo" {
+    var m = Word2VecModel(16, 11)
+    m.prepare(toyCorpus())
+    var loss0 = m.train(toyCorpus(), 5, 0.05, 2, 2)
+    println("W2V loss=" + String.valueOf(loss0) + " params=" + String.valueOf(m.paramCount()))
+    assert(m.similarity("gato", "gato") > 0.99, "si mesmo ~1")
+}
+
+test "w2v: vizinhos colocam animal juntos" {
+    var corpus = toyCorpus()
+    var m = Word2VecModel(24, 5)
+    m.prepare(corpus)
+    m.train(corpus, 40, 0.08, 2, 3)
+    var nbs = m.neighbors("gato", 3)
+    println("W2V vizinhos de gato: " + formatSims(nbs))
+    var hasAnimal = false
+    for (var n in nbs) {
+        if (n.b == "rato" || n.b == "cachorro" || n.b == "come" || n.b == "mia") {
+            hasAnimal = true
+        }
+    }
+    assert(hasAnimal, "vizinhos do mesmo contexto")
+}
+
+test "w2v: determinístico" {
+    var corpus = toyCorpus()
+    var m1 = Word2VecModel(8, 3)
+    var m2 = Word2VecModel(8, 3)
+    m1.prepare(corpus)
+    m2.prepare(corpus)
+    var l1 = m1.train(corpus, 3, 0.05, 2, 2)
+    var l2 = m2.train(corpus, 3, 0.05, 2, 2)
+    assert(l1 == l2, "mesma seed, mesmo loss")
+}
+
+String formatSims(List<WordSim> nbs) {
+    var out = ""
+    for (var n in nbs) {
+        out += n.b + "(" + String.valueOf(math.roundTo(n.cosine, 2)) + ") "
+    }
+    return out
+}

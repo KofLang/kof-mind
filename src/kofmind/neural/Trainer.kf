@@ -1,0 +1,56 @@
+package kofmind.neural
+
+import kofmind.neural.Classifier
+import kofmind.neural.Dataset
+import kofmind.neural.Split
+import kofmind.neural.Example
+
+// Treino reproduzível: seed fixa, mesmo dataset, mesmo número de épocas.
+record TrainingReport(Int epochs, Double finalTrainLoss, Double trainAccuracy, Double devAccuracy, Int paramCount, String snapshotPath)
+
+TrainingReport trainIntentModel(String datasetPath, Int embDim, Int hidden, Int epochs, Double lr, Int seed) {
+    var ds = loadIntentDataset(datasetPath)
+    var split = splitDataset(ds.examples, 5)
+    var c = IntentClassifier(embDim, hidden, seed)
+    c.prepare(ds.examples)
+    var loss = 0.0
+    var e = 0
+    while (e < epochs) {
+        loss = c.trainEpoch(split.train, lr)
+        e = e + 1
+    }
+    var trainAcc = c.accuracy(split.train)
+    var devAcc = c.accuracy(split.dev)
+    return TrainingReport(epochs, loss, trainAcc, devAcc, c.paramCount(), "")
+}
+
+// Monta a representação de modelo pronto para o REPL: classificador treinado
+// in-memory e a predição exposta.
+class TrainedMind {
+    IntentClassifier classifier
+    String report
+
+    constructor(IntentClassifier classifier, String report) {
+        this.classifier = classifier
+        this.report = report
+    }
+
+    Prediction classify(String text) {
+        return this.classifier.forward(text)
+    }
+}
+
+TrainedMind trainMind(String datasetPath, Int embDim, Int hidden, Int epochs, Double lr, Int seed) {
+    var ds = loadIntentDataset(datasetPath)
+    var c = IntentClassifier(embDim, hidden, seed)
+    c.prepare(ds.examples)
+    var loss = 0.0
+    var e = 0
+    while (e < epochs) {
+        loss = c.trainEpoch(ds.examples, lr)
+        e = e + 1
+    }
+    var acc = c.accuracy(ds.examples)
+    var report = "params=" + String.valueOf(c.paramCount()) + " loss_final=" + String.valueOf(loss) + " acerto_treino=" + String.valueOf(acc)
+    return TrainedMind(c, report)
+}

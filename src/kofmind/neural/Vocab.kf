@@ -1,0 +1,161 @@
+package kofmind.neural
+
+import kofmind.core.Text
+import kofmind.neural.Vec
+
+// Vocabulário com palavras + subpalavras (prefixos de 3 a 5 caracteres):
+// dá robustez a palavras novas por composição morfológica parcial.
+// id 0 = PAD, id 1 = UNK (desconhecida).
+class Vocab {
+    List<String> terms
+    Map<String, Int> index
+    Map<String, Int> counts
+
+    constructor() {
+        this.terms = listOf("<pad>", "<unk>")
+        this.index = mapOf("<pad>", 0)
+        this.index.put("<unk>", 1)
+        this.counts = mapOf()
+    }
+
+    void observe(String term) {
+        var c = this.counts.get(term)
+        if (c == null) {
+            this.counts.put(term, 1)
+        } else {
+            this.counts.put(term, c + 1)
+        }
+    }
+
+    // Monta o vocabulário: palavras com freq >= minCount, depois prefixos
+    // das palavras para dar subpalavras (maxSubs no total).
+    void build(Int minCount, Int maxSubs) {
+        var words: List<String> = listOf()
+        var wCounts: List<Int> = listOf()
+        for (var t in termList()) {
+            var c = this.counts.get(t)
+            if (c != null && c >= minCount) {
+                var id = this.index.get(t)
+                if (id == null) {
+                    this.index.put(t, this.terms.size)
+                    this.terms.add(t)
+                }
+                words.add(t)
+                wCounts.add(c)
+            }
+        }
+        // subpalavras por prefixo (3..5) das palavras mais frequentes
+        var subs = 0
+        var w = 0
+        while (w < words.size && subs < maxSubs) {
+            var word = words[w]
+            var len = word.length()
+            var k = 3
+            while (k <= 5 && k < len && subs < maxSubs) {
+                var sub = word.substring(0, k) + "*"
+                var id2 = this.index.get(sub)
+                if (id2 == null) {
+                    this.index.put(sub, this.terms.size)
+                    this.terms.add(sub)
+                    subs = subs + 1
+                }
+                k = k + 1
+            }
+            w = w + 1
+        }
+    }
+
+    List<String> termList() {
+        var out: List<String> = listOf()
+        var enc = json.encode(this.counts)
+        var i = 1
+        var n = enc.length()
+        while (i < n) {
+            if (enc.charAt(i) == '"') {
+                i = i + 1
+                var start = i
+                while (i < n && enc.charAt(i) != '"') {
+                    i = i + 1
+                }
+                out.add(enc.substring(start, i))
+                while (i < n && enc.charAt(i) != ':') {
+                    i = i + 1
+                }
+                i = i + 1
+            }
+            i = i + 1
+        }
+        return out
+    }
+
+    Int size() {
+        return this.terms.size
+    }
+
+    Int idOf(String term) {
+        var id = this.index.get(term)
+        if (id == null) {
+            return 1
+        }
+        return id
+    }
+
+    // Tokens de um texto: palavra normalizada OU subpalavra de prefixo quando
+    // a palavra é desconhecida. Lista de ids.
+    List<Int> encode(String text) {
+        var out: List<Int> = listOf()
+        var tokens = tokenize(normalize(text))
+        for (var t in tokens) {
+            var isPunct = t == "?" || t == "." || t == "!" || t == "," || t == ";" || t == ":"
+            if (isPunct) {
+                continue
+            }
+            var id = this.index.get(t)
+            if (id != null) {
+                out.add(id)
+                continue
+            }
+            // subpalavras: prefixos conhecidos
+            var matched = false
+            var k = 5
+            while (k >= 3 && matched == false) {
+                if (t.length() > k) {
+                    var sub = t.substring(0, k) + "*"
+                    var sid = this.index.get(sub)
+                    if (sid != null) {
+                        out.add(sid)
+                        matched = true
+                    }
+                }
+                k = k - 1
+            }
+            if (matched == false) {
+                out.add(1)
+            }
+        }
+        return out
+    }
+
+    String saveJson() {
+        return json.encode(this.terms.join("\n"))
+    }
+}
+
+test "vocabulário com subpalavras" {
+    var v = Vocab()
+    var texts = listOf("qual e a capital", "quem e voce", "qual capital", "quando foi a copa")
+    for (var t in texts) {
+        for (var w in tokenize(normalize(t))) {
+            v.observe(w)
+        }
+    }
+    v.build(1, 20)
+    var ids = v.encode("qual a capital")
+    assert(ids.size == 3, "3 ids")
+    assert(ids[0] == v.idOf("qual"), "palavra conhecida")
+    // palavra desconhecida com prefixo conhecido -> subpalavra, não UNK
+    var ids2 = v.encode("qualquer coisa")
+    assert(ids2[0] != 1, "prefixo qual* casa")
+    var ids3 = v.encode("zzzz qqqq")
+    assert(ids3[0] == 1 && ids3[1] == 1, "sem prefixo vira UNK")
+}

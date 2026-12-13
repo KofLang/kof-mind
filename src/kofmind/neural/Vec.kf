@@ -1,0 +1,163 @@
+package kofmind.neural
+
+// Álgebra de vetores declarados (List<Double>), sem dependência externa.
+// Convenções: dot, norm, cosine, addInPlace, scaleUnit/RMS e PRNG xorshift
+// determinístico (treino reproduzível a partir de uma seed).
+
+Double dot(List<Double> a, List<Double> b) {
+    var s = 0.0
+    var i = 0
+    var n = a.size
+    if (b.size < n) {
+        n = b.size
+    }
+    while (i < n) {
+        s = s + a[i] * b[i]
+        i = i + 1
+    }
+    return s
+}
+
+Double norm(List<Double> a) {
+    return math.sqrt(dot(a, a))
+}
+
+Double cosine(List<Double> a, List<Double> b) {
+    var na = norm(a)
+    var nb = norm(b)
+    if (na == 0.0 || nb == 0.0) {
+        return 0.0
+    }
+    return dot(a, b) / (na * nb)
+}
+
+List<Double> vec(Double x, Double y, Double z) {
+    var v: List<Double> = listOf()
+    v.add(x)
+    v.add(y)
+    v.add(z)
+    return v
+}
+
+List<Double> zeros(Int n) {
+    var v: List<Double> = listOf()
+    var i = 0
+    while (i < n) {
+        v.add(0.0)
+        i = i + 1
+    }
+    return v
+}
+
+List<Double> scaled(List<Double> a, Double k) {
+    var v: List<Double> = listOf()
+    for (var x in a) {
+        v.add(x * k)
+    }
+    return v
+}
+
+void addInPlace(List<Double> a, List<Double> b) {
+    var i = 0
+    while (i < a.size && i < b.size) {
+        a.set(i, a[i] + b[i])
+        i = i + 1
+    }
+}
+
+// RMS normalizado: mantém a escala do vetor sob controle no treino.
+List<Double> rmsDivided(List<Double> a) {
+    var r = norm(a) / math.sqrt(String.valueOf(a.size).length() * 1.0)
+    if (r < 1e-9) {
+        return a
+    }
+    return scaled(a, 1.0 / r)
+}
+
+// Sigmóide estável
+Double sigmoid(Double x) {
+    if (x < -30.0) {
+        return 0.0
+    }
+    if (x > 30.0) {
+        return 1.0
+    }
+    return 1.0 / (1.0 + math.exp(-x))
+}
+
+// PRNG xorshift32 reproduzível
+class Rng {
+    Int state
+
+    constructor(Int seed) {
+        var s = seed
+        if (s == 0) {
+            s = 123456789
+        }
+        this.state = s
+    }
+
+    Int nextInt() {
+        var x: Int = this.state
+        x = x ^ (x << 13)
+        x = x ^ (x >> 17)
+        x = x ^ (x << 5)
+        this.state = x
+        return x
+    }
+
+    // uniforme em [-bound, bound]
+    Double uniform(Double bound) {
+        var u = (this.nextInt() & 2147483647) * 1.0 / 2147483647.0
+        return (u * 2.0 - 1.0) * bound
+    }
+
+    Int index(Int n) {
+        var u = this.nextInt() & 2147483647
+        return u % n
+    }
+}
+
+List<Double> randomVec(Rng rng, Int n, Double bound) {
+    var v: List<Double> = listOf()
+    var i = 0
+    while (i < n) {
+        v.add(rng.uniform(bound))
+        i = i + 1
+    }
+    return v
+}
+
+test "dot, norm, cosine" {
+    var a = vec(1.0, 2.0, 2.0)
+    assert(dot(a, a) == 9.0, "dot")
+    assert(norm(a) == 3.0, "norm")
+    assert(cosine(a, a) > 0.999, "cosseno de si = 1")
+    var b = vec(-1.0, -2.0, -2.0)
+    assert(cosine(a, b) < -0.999, "oposto = -1")
+    assert(cosine(vec(0.0, 0.0, 0.0), a) == 0.0, "zero")
+}
+
+test "scaled e addInPlace" {
+    var a = vec(1.0, 1.0, 1.0)
+    var s = scaled(a, 2.5)
+    assert(s[0] == 2.5, "escala")
+    addInPlace(a, s)
+    assert(a[0] == 3.5, "soma in place")
+}
+
+test "sigmoid estável" {
+    assert(sigmoid(0.0) > 0.49 && sigmoid(0.0) < 0.51, "meio")
+    assert(sigmoid(-100.0) == 0.0, "baixo")
+    assert(sigmoid(100.0) == 1.0, "alto")
+}
+
+test "rng reproduzível" {
+    var r1 = Rng(42)
+    var r2 = Rng(42)
+    assert(r1.nextInt() == r2.nextInt(), "mesma seed, mesma sequência")
+    var r3 = Rng(43)
+    assert(Rng(42).nextInt() != r3.nextInt(), "seeds diferentes divergem")
+    var u = r1.uniform(0.5)
+    assert(u >= -0.5 && u <= 0.5, "uniforme no intervalo")
+}

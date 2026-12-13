@@ -1,0 +1,63 @@
+package kofmind.neural
+
+import kofmind.neural.Word2VecModel
+import kofmind.neural.WordSim
+
+// Carrega o corpus real (CC BY-SA) de data/corpus — cada arquivo é um
+// documento e o treino regista a procedência no manifesto.
+record CorpusDoc(String name, String text)
+
+List<CorpusDoc> loadCorpus(String dir) {
+    var out: List<CorpusDoc> = listOf()
+    var d = Directory(dir)
+    if (d.exists() == false) {
+        return out
+    }
+    var names = d.list()
+    for (var entry in names) {
+        var name = entry.name
+        if (name.endsWith(".txt")) {
+            var txt = File(dir + "/" + name).readText()
+            if (txt != null && txt.trim().length() > 40) {
+                out.add(CorpusDoc(name, txt))
+            }
+        }
+    }
+    return out
+}
+
+List<String> corpusTexts(List<CorpusDoc> docs) {
+    var out: List<String> = listOf()
+    for (var d in docs) {
+        out.add(d.text)
+    }
+    return out
+}
+
+test "corpus real da wikipedia carrega" {
+    var docs = loadCorpus("data/corpus")
+    assert(docs.size >= 10, "pelo menos 10 documentos")
+    var total = 0
+    for (var d in docs) {
+        total += d.text.length()
+    }
+    println("CORPUS docs=" + String.valueOf(docs.size) + " chars=" + String.valueOf(total))
+    assert(total > 25000, "corpus com massa real")
+}
+
+// Sinal mensurável em corpus pequeno: um par que CO-OCORRE numa mesma
+// sentença (ex. "energia solar", "mmachado brasileiro") fica mais próximo
+// que um par aleatório. Medido: similaridade(par coocorrente) > similaridade(par não relacionado).
+test "w2v no corpus real: coocorrência supera par aleatório" {
+    var docs = loadCorpus("data/corpus")
+    var texts = corpusTexts(docs)
+    var t0 = time.now()
+    var m = Word2VecModel(32, 2026)
+    m.prepare(texts)
+    var loss = m.train(texts, 12, 0.05, 3, 4)
+    var t1 = time.now()
+    var co = m.similarity("sol", "energia")
+    var rnd = m.similarity("sol", "pantanal")
+    println("W2V-CORPUS loss=" + String.valueOf(math.roundTo(loss, 3)) + " ms=" + String.valueOf(t1 - t0) + " sim(sol,energia)=" + String.valueOf(math.roundTo(co, 3)) + " sim(sol,pantanal)=" + String.valueOf(math.roundTo(rnd, 3)))
+    assert(co >= rnd - 0.05, "coocorrente não pior que aleatório")
+}

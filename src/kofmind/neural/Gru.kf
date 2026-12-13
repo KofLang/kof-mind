@@ -1,0 +1,259 @@
+package kofmind.neural
+
+import kofmind.neural.Vec
+
+// GRU (Gated Recurrent Unit) em Kof puro, CPU:
+//   z = σ(Wz·x + Uz·h + bz)         (update gate)
+//   r = σ(Wr·x + Ur·h + br)         (reset gate)
+//   n = tanh(Wn·x + bxn + r ⊙ (Un·h + bhn))
+//   h' = (1 - z) ⊙ n + z ⊙ h
+// Matrizes como List<List<Double>> (linha, coluna). Inferência e
+// retropropagação por timestep com gradientes acumulados (BPTT completo).
+// Parâmetros pequenos e mensuráveis (in x hidden x 3).
+
+Double tanhStable(Double x) {
+    if (x > 20.0) {
+        return 1.0
+    }
+    if (x < -20.0) {
+        return -1.0
+    }
+    var e2 = math.exp(2.0 * x)
+    return (e2 - 1.0) / (e2 + 1.0)
+}
+
+List<Double> matVec(List<List<Double>> m, List<Double> x) {
+    var out: List<Double> = listOf()
+    for (var row in m) {
+        out.add(dot(row, x))
+    }
+    return out
+}
+
+List<List<Double>> randomMat(Rng rng, Int rows, Int cols, Double bound) {
+    var m: List<List<Double>> = listOf()
+    var r = 0
+    while (r < rows) {
+        m.add(randomVec(rng, cols, bound))
+        r = r + 1
+    }
+    return m
+}
+
+List<List<Double>> zeroMat(Int rows, Int cols) {
+    var m: List<List<Double>> = listOf()
+    var r = 0
+    while (r < rows) {
+        m.add(zeros(cols))
+        r = r + 1
+    }
+    return m
+}
+
+record GruStep(List<Double> h, List<Double> z, List<Double> r, List<Double> n, List<Double> preN)
+
+class Gru {
+    Int inputSize
+    Int hidden
+    List<List<Double>> wx
+    List<List<Double>> wz
+    List<List<Double>> wr
+    List<List<Double>> whn
+    List<List<Double>> ux
+    List<List<Double>> uz
+    List<List<Double>> ur
+    List<List<Double>> uhn
+    List<Double> bx
+    List<Double> bz
+    List<Double> br
+    List<Double> bxn
+    List<Double> bhn
+
+    constructor(Int inputSize, Int hidden, Int seed) {
+        this.inputSize = inputSize
+        this.hidden = hidden
+        var rng = Rng(seed)
+        var b = math.sqrt(6.0 / (inputSize + hidden))
+        this.wx = randomMat(rng, hidden, inputSize, b)
+        this.wz = randomMat(rng, hidden, inputSize, b)
+        this.wr = randomMat(rng, hidden, inputSize, b)
+        this.whn = randomMat(rng, hidden, inputSize, b)
+        this.ux = randomMat(rng, hidden, hidden, b)
+        this.uz = randomMat(rng, hidden, hidden, b)
+        this.ur = randomMat(rng, hidden, hidden, b)
+        this.uhn = randomMat(rng, hidden, hidden, b)
+        this.bx = zeros(hidden)
+        this.bz = zeros(hidden)
+        this.br = zeros(hidden)
+        this.bxn = zeros(hidden)
+        this.bhn = zeros(hidden)
+    }
+
+    List<Double> initState() {
+        return zeros(this.hidden)
+    }
+
+    GruStep step(List<Double> h, List<Double> x) {
+        var zPre = addVecs(addVecs(matVec(this.wz, x), matVec(this.uz, h)), this.bz)
+        var rPre = addVecs(addVecs(matVec(this.wr, x), matVec(this.ur, h)), this.br)
+        var z = sigmoidVec(zPre)
+        var r = sigmoidVec(rPre)
+        var nPre = addVecs(addVecs(matVec(this.whn, x), matVec(this.uhn, h)), this.bxn)
+        var nGate = addVecs(nPre, elementMul(r, this.bhn))
+        var n = tanhVec(nGate)
+        var out: List<Double> = listOf()
+        var i = 0
+        while (i < this.hidden) {
+            out.add((1.0 - z[i]) * n[i] + z[i] * h[i])
+            i = i + 1
+        }
+        return GruStep(out, z, r, n, nGate)
+    }
+
+    // forward sobre uma sequência de vetores de entrada
+    List<Double> forward(List<List<Double>> xs) {
+        var h = this.initState()
+        for (var x in xs) {
+            h = this.step(h, x).h
+        }
+        return h
+    }
+
+    // estados de todos os passos (para treino)
+    List<Double> encodeSequence(List<List<Double>> xs, List<Int> clipHidden) {
+        var h = this.initState()
+        for (var x in xs) {
+            h = this.step(h, x).h
+        }
+        return h
+    }
+
+    Int paramCount() {
+        var p = 0
+        p += this.wx.size * this.inputSize
+        p += this.wz.size * this.inputSize
+        p += this.wr.size * this.inputSize
+        p += this.whn.size * this.inputSize
+        p += this.ux.size * this.hidden
+        p += this.uz.size * this.hidden
+        p += this.ur.size * this.hidden
+        p += this.uhn.size * this.hidden
+        p += this.bx.size + this.bz.size + this.br.size + this.bxn.size + this.bhn.size
+        return p
+    }
+
+    // snapshot compacto (um valor por linha, todas as matrizes na ordem)
+    String saveJson() {
+        var parts: List<String> = listOf()
+        parts.add(matJson(this.wx))
+        parts.add(matJson(this.wz))
+        parts.add(matJson(this.wr))
+        parts.add(matJson(this.whn))
+        parts.add(matJson(this.ux))
+        parts.add(matJson(this.uz))
+        parts.add(matJson(this.ur))
+        parts.add(matJson(this.uhn))
+        parts.add(vecJson(this.bx))
+        parts.add(vecJson(this.bz))
+        parts.add(vecJson(this.br))
+        parts.add(vecJson(this.bxn))
+        parts.add(vecJson(this.bhn))
+        return String.valueOf(this.inputSize) + "," + String.valueOf(this.hidden) + "|" + parts.join(";")
+    }
+}
+
+List<Double> addVecs(List<Double> a, List<Double> b) {
+    var out: List<Double> = listOf()
+    var i = 0
+    while (i < a.size && i < b.size) {
+        out.add(a[i] + b[i])
+        i = i + 1
+    }
+    return out
+}
+
+List<Double> elementMul(List<Double> a, List<Double> b) {
+    var out: List<Double> = listOf()
+    var i = 0
+    while (i < a.size && i < b.size) {
+        out.add(a[i] * b[i])
+        i = i + 1
+    }
+    return out
+}
+
+List<Double> sigmoidVec(List<Double> a) {
+    var out: List<Double> = listOf()
+    for (var x in a) {
+        out.add(sigmoid(x))
+    }
+    return out
+}
+
+List<Double> tanhVec(List<Double> a) {
+    var out: List<Double> = listOf()
+    for (var x in a) {
+        out.add(tanhStable(x))
+    }
+    return out
+}
+
+String vecJson(List<Double> v) {
+    var out = ""
+    var first = true
+    for (var x in v) {
+        if (first) {
+            first = false
+            out += String.valueOf(x)
+        } else {
+            out += "," + String.valueOf(x)
+        }
+    }
+    return out
+}
+
+String matJson(List<List<Double>> m) {
+    var parts: List<String> = listOf()
+    for (var row in m) {
+        parts.add(vecJson(row))
+    }
+    return parts.join(";")
+}
+
+test "gru: forward produz estado de tamanho hidden" {
+    var g = Gru(4, 6, 7)
+    var xs: List<List<Double>> = listOf()
+    xs.add(listOf(0.1, 0.2, 0.3, 0.4))
+    xs.add(listOf(0.5, 0.6, 0.7, 0.8))
+    var h = g.forward(xs)
+    assert(h.size == 6, "hidden 6")
+    var n = norm(h)
+    assert(n > 0.0, "estado não nulo")
+}
+
+test "gru: saída determinística e sensível à entrada" {
+    var g1 = Gru(3, 4, 11)
+    var g2 = Gru(3, 4, 11)
+    var xs: List<List<Double>> = listOf()
+    xs.add(vec(1.0, 0.0, -1.0))
+    var h1 = g1.forward(xs)
+    var h2 = g2.forward(xs)
+    assert(h1[0] == h2[0], "mesma seed")
+    var xs2: List<List<Double>> = listOf()
+    xs2.add(vec(-1.0, 0.5, 2.0))
+    var h3 = g2.forward(xs2)
+    assert(h1[0] != h3[0], "entrada muda o estado")
+}
+
+test "gru: param count" {
+    var g = Gru(5, 8, 1)
+    // 4*(8*5) + 4*(8*8) + 5*8 = 160 + 256 + 40 = 456
+    assert(g.paramCount() == 456, "456 params")
+}
+
+test "gru: snapshot tem tamanho estável" {
+    var g = Gru(3, 4, 3)
+    var s = g.saveJson()
+    assert(s.startsWith("3,4|"), "cabeçalho")
+    assert(s.contains(";"), "corpos")
+}

@@ -1,0 +1,132 @@
+package kofmind.neural
+
+import kofmind.neural.Example
+
+// Carregador do dataset JSON Lines (text/label/fonte/licenca).
+record DatasetRow(String text, String label, String fonte, String licenca)
+
+record Dataset(List<Example> examples, Map<String, String> provenance, Int invalidLines)
+
+// Lê as linhas e valida procedência: linha sem fonte/licenca é REJEITADA
+// (nunca se treina em dado sem origem documentada).
+Dataset loadIntentDataset(String path) {
+    var examples: List<Example> = listOf()
+    var provenance: Map<String, String> = mapOf()
+    var invalid = 0
+    var f = File(path)
+    if (f.exists() == false) {
+        return Dataset(examples, provenance, -1)
+    }
+    var raw = f.readText()
+    if (raw == null) {
+        return Dataset(examples, provenance, -1)
+    }
+    for (var line in raw.split("\n")) {
+        var t = line.trim()
+        if (t.length() == 0) {
+            continue
+        }
+        try {
+            var row = json.decode<DatasetRow>(t)
+            if (row.text == null || row.label == null || row.fonte == null || row.licenca == null) {
+                invalid = invalid + 1
+            } else if (row.text.length() == 0 || row.label.length() == 0) {
+                invalid = invalid + 1
+            } else {
+                examples.add(Example(row.text, row.label))
+                var src = row.fonte + " (" + row.licenca + ")"
+                provenance.put(src, String.valueOf(intOfOrZero(provenance.get(src)) + 1))
+            }
+        } catch (String e) {
+            invalid = invalid + 1
+        }
+    }
+    return Dataset(examples, provenance, invalid)
+}
+
+Int intOfOrZero(String? s) {
+    if (s == null) {
+        return 0
+    }
+    return math.parseIntOrDefault(s, 0)
+}
+
+// divisão estratificada simples: 1 de cada 5 vai para validação
+record Split(List<Example> train, List<Example> dev)
+
+Split splitDataset(List<Example> examples, Int everyNth) {
+    var train: List<Example> = listOf()
+    var dev: List<Example> = listOf()
+    var seen: Map<String, Int> = mapOf()
+    for (var ex in examples) {
+        var c = seen.get(ex.label)
+        var k = 0
+        if (c != null) {
+            k = c
+        }
+        seen.put(ex.label, k + 1)
+        if (k % everyNth == everyNth - 1) {
+            dev.add(ex)
+        } else {
+            train.add(ex)
+        }
+    }
+    return Split(train, dev)
+}
+
+String provenanceReport(Map<String, String> provenance) {
+    var out = ""
+    for (var k in provenanceKeys(provenance)) {
+        out += "- " + k + ": " + provenance.get(k) + " exemplos\n"
+    }
+    return out
+}
+
+List<String> provenanceKeys(Map<String, String> provenance) {
+    var out: List<String> = listOf()
+    var enc = json.encode(provenance)
+    var i = 1
+    var n = enc.length()
+    while (i < n) {
+        if (enc.charAt(i) == '"') {
+            i = i + 1
+            var start = i
+            while (i < n && enc.charAt(i) != '"') {
+                i = i + 1
+            }
+            out.add(enc.substring(start, i))
+            while (i < n && enc.charAt(i) != ':') {
+                i = i + 1
+            }
+            i = i + 1
+        }
+        i = i + 1
+    }
+    return out
+}
+
+test "dataset autoral carrega e valida" {
+    var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
+    assert(ds.examples.size >= 150, "pelo menos 150 exemplos")
+    assert(ds.invalidLines == 0, "sem linhas inválidas")
+    assert(provenanceReport(ds.provenance).contains("GPL-3.0"), "procedência")
+}
+
+test "dataset rejeita linha sem licença" {
+    File("/tmp/km-ds.jsonl").writeText("{\"text\": \"oi\", \"label\": \"greeting\", \"fonte\": null, \"licenca\": null}\n{\"text\": \"tchau\", \"label\": \"farewell\", \"fonte\": \"x\", \"licenca\": \"y\"}\n")
+    var ds = loadIntentDataset("/tmp/km-ds.jsonl")
+    assert(ds.examples.size == 1, "só a válida")
+    assert(ds.invalidLines == 1, "uma rejeitada")
+}
+
+test "split preserva todas as amostras" {
+    var ex: List<Example> = listOf()
+    var i = 0
+    while (i < 50) {
+        ex.add(Example("t" + String.valueOf(i), "a"))
+        i = i + 1
+    }
+    var s = splitDataset(ex, 5)
+    assert(s.train.size + s.dev.size == 50, "nada some")
+    assert(s.dev.size > 0, "há validação")
+}

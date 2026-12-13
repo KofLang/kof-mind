@@ -10,6 +10,7 @@ import kofmind.memory.ScoredEntry
 import kofmind.tools.ToolRegistry
 import kofmind.tools.ToolResult
 import kofmind.tools.AuditLog
+import kofmind.neural.Classifier
 
 // Motor de diálogo: interpreta a mensagem, consulta a memória, decide se
 // usa uma ferramenta e compõe a resposta em PT-BR. Toda decisão é explícita
@@ -24,6 +25,8 @@ class DialogueEngine {
     AuditLog audit
     ConversationContext ctx
     String name
+    // classificação neural opcional; sem ela, só as regras decidem
+    NeuralIntentBridge neural
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -31,13 +34,22 @@ class DialogueEngine {
         this.audit = audit
         this.name = name
         this.ctx = ConversationContext(name)
+        this.neural = NeuralIntentBridge(IntentClassifier(8, 8, 1), 0.55)
+    }
+
+    void useNeural(NeuralIntentBridge bridge) {
+        this.neural = bridge
+    }
+
+    String intentSource(String text) {
+        return this.neural.classify(text).source
     }
 
     Reply respond(String userText) {
         var normalized = normalize(userText)
         var tokens = tokenize(normalized)
         var resolved = resolveReference(normalized, tokens, this.ctx)
-        var intent = classifyIntent(resolved, tokenize(resolved))
+        var intent = this.neural.classify(resolved).intent
         this.ctx.addUser(userText)
         if (intent.name.startsWith("act:") || intent.name == "research" || intent.name == "fact" || intent.name == "learn") {
             var words = contentWords(tokenize(resolved))

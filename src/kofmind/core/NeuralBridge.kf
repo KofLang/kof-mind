@@ -1,0 +1,100 @@
+package kofmind.core
+
+import kofmind.core.Intent
+import kofmind.core.Text
+import kofmind.neural.Classifier
+import kofmind.neural.TrainedMind
+import kofmind.neural.Dataset
+
+// Ponte neural: o classificador treinável decide a intenção quando está
+// confiante; abaixo do limiar cai nas regras audíveis (sem resposta falsa).
+// Os rótulos do dataset são os nomes de intenção do núcleo.
+class NeuralIntentBridge {
+    IntentClassifier model
+    Double threshold
+    Bool ready
+
+    constructor(IntentClassifier model, Double threshold) {
+        this.model = model
+        this.threshold = threshold
+        this.ready = model.labels.size() >= 2
+    }
+
+    bool isReady() {
+        return this.ready
+    }
+
+    // devolve a intenção final + de onde veio a decisão
+    Decision classify(String text) {
+        var normalized = normalize(text)
+        var tokens = tokenize(normalized)
+        var ruled = classifyIntent(normalized, tokens)
+        if (this.ready == false) {
+            return Decision(ruled, "regras", 1.0)
+        }
+        var pred = this.model.forward(text)
+        // intenções que dependem de ferramenta (act:*) e research vêm do texto
+        // estrutural; a rede confirma as classes curtas.
+        if (ruled.name.startsWith("act:") || ruled.name == "research" || ruled.name == "learn" || ruled.name == "recall") {
+            return Decision(ruled, "regras+estrutura", 1.0)
+        }
+        if (pred.confidence >= this.threshold && isNeuralLabel(pred.label)) {
+            return Decision(IntentOf(pred.label, ruled.entities, pred.confidence, normalized), "neural", pred.confidence)
+        }
+        return Decision(ruled, "regras", pred.confidence)
+    }
+
+    String modelReport() {
+        return "neural=" + String.valueOf(this.ready) + " labels=" + String.valueOf(this.model.labels.size()) + " params=" + String.valueOf(this.model.paramCount()) + " limiar=" + String.valueOf(this.threshold)
+    }
+}
+
+record Decision(Intent intent, String source, Double confidence)
+
+Bool isNeuralLabel(String label) {
+    return label == "greeting" || label == "farewell" || label == "thanks" || label == "identity"
+        || label == "ask" || label == "fact" || label == "statement" || label == "unknown"
+}
+
+Intent IntentOf(String name, List<String> entities, Double confidence, String raw) {
+    return Intent(name, entities, confidence, raw)
+}
+
+// treina a partir do dataset do repositório (caminho relativo à raiz do módulo)
+NeuralIntentBridge trainBridge(String datasetPath) {
+    var mind = trainMind(datasetPath, 24, 32, 80, 0.08, 2026)
+    return NeuralIntentBridge(mind.classifier, 0.55)
+}
+
+test "ponte: regras quando o modelo não está pronto" {
+    var empty = IntentClassifier(8, 8, 1)
+    var bridge = NeuralIntentBridge(empty, 0.55)
+    assert(bridge.isReady() == false, "vazio")
+    var d = bridge.classify("Oi!")
+    assert(d.intent.name == "greeting", "regra")
+    assert(d.source == "regras", "fonte")
+}
+
+test "ponte: neural confirma greeting após treino" {
+    var bridge = trainBridge("data/train/intents-ptbr.jsonl")
+    assert(bridge.isReady(), "treinado")
+    var d = bridge.classify("olá, tudo bem?")
+    println("PONTE: " + d.intent.name + " via " + d.source + " (" + String.valueOf(math.roundTo(d.confidence, 2)) + ")")
+    assert(d.intent.name == "greeting", "classe correta")
+    assert(d.source == "neural", "veio da rede")
+}
+
+test "ponte: comandos de ferramenta sempre vêm da estrutura" {
+    var bridge = trainBridge("data/train/intents-ptbr.jsonl")
+    var d = bridge.classify("calcule 12 * 8")
+    assert(d.intent.name == "act:calculator", "estrutura")
+    assert(d.source == "regras+estrutura", "fonte estrutural")
+    var r = bridge.classify("pesquise sobre o Brasil")
+    assert(r.intent.name == "research", "research")
+}
+
+test "ponte: report" {
+    var bridge = trainBridge("data/train/intents-ptbr.jsonl")
+    println("PONTE-REPORT: " + bridge.modelReport())
+    assert(bridge.modelReport().contains("neural=true"), "pronto")
+}

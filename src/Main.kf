@@ -11,6 +11,7 @@ import kofmind.research.SearchTools
 import kofmind.research.WebSearchTool
 import kofmind.research.WebReaderTool
 import kofmind.research.WikipediaPtBrProvider
+import kofmind.core.NeuralIntentBridge
 
 // Kof Mind — CLI REPL (entrypoint na raiz do módulo).
 //   kof run src/Main.kf                     REPL interativo
@@ -48,7 +49,15 @@ DialogueEngine kmEngine(String home) {
     Directory(home).createDirectories()
     var store = MemoryStore(home)
     store.load()
-    return DialogueEngine(store, kmRegistry(store, home), AuditLog(home), "mel")
+    var engine = DialogueEngine(store, kmRegistry(store, home), AuditLog(home), "mel")
+    // rede neural de intenções: treina do dataset autoral no boot (~1s).
+    // Se o dataset não estiver disponível, o motor fica só nas regras.
+    try {
+        engine.useNeural(trainBridge("data/train/intents-ptbr.jsonl"))
+    } catch (String e) {
+        log.warn("rede neural indisponível, usando regras: " + e)
+    }
+    return engine
 }
 
 String kmHelp() {
@@ -58,6 +67,16 @@ String kmHelp() {
 main(args: List<String>) {
     var home = kmHomeDir()
     var engine = kmEngine(home)
+
+    if (args.size >= 1 && args[0] == "--neural") {
+        println(engine.neural.modelReport())
+        var samples = listOf("oi", "tchau", "obrigado", "quem é você", "qual a capital do franca", "a água ferve a 100 graus", "calcule 2 + 2")
+        for (var t in samples) {
+            var d = engine.neural.classify(t)
+            println("  [" + t + "] -> " + d.intent.name + " (" + d.source + ", " + String.valueOf(math.roundTo(d.confidence, 2)) + ")")
+        }
+        return
+    }
 
     if (args.size >= 2 && args[0] == "--once") {
         var r = engine.respond(args[1])

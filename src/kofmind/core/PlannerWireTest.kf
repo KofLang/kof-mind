@@ -1,0 +1,42 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.FileSystemTool
+import kofmind.runtime.Fs
+
+DialogueEngine wireEngine(String d) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(FileSystemTool(dir + "/fs"))
+    return DialogueEngine(store, reg, AuditLog(dir), "mel")
+}
+
+test "tarefa encadeada sem permissão recusa com honestidade" {
+    var eng = wireEngine("km-wire1")
+    var r = eng.respond("calcule 2 + 2 e depois salve no arquivo resultado.txt")
+    println("WIRE1=" + r.text)
+    assert(r.text.contains("Permissão") || r.text.contains("permissão"), "recusa honesta")
+}
+
+test "tarefa encadeada com permissão concedida executa os dois passos" {
+    var eng = wireEngine("km-wire2")
+    eng.grant("write")
+    var r = eng.respond("calcule 2 + 2 e depois salve no arquivo resultado.txt")
+    println("WIRE2=" + r.text)
+    assert(r.text.contains("4"), "resultado do cálculo na resposta")
+    var raw = File("/tmp/km-wire2/fs/resultado.txt").readText()
+    if (raw == null) {
+        assert(false, "arquivo gravado")
+        return
+    }
+    assert(raw.contains("4"), "arquivo contém o resultado")
+}

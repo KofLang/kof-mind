@@ -106,11 +106,16 @@ class ToolRegistry {
     }
 }
 
-// Validação de parâmetros obrigatórios (v1): todo campo do schema é obrigatório.
+// Validação: campos cujo tipo contém "opcional" podem faltar; os demais
+// são obrigatórios.
 String validateParams(MindTool tool, Map<String, String> params) {
     var schema = tool.spec().inputSchema
     var keys = schemaKeys(schema)
     for (var k in keys) {
+        var type = schema.get(k)
+        if (type != null && type.contains("opcional")) {
+            continue
+        }
         var v = params.get(k)
         if (v == null || v.trim().length() == 0) {
             return "parametro obrigatorio ausente: " + k + " (ferramenta " + tool.spec().name + ")"

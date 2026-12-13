@@ -1,0 +1,57 @@
+package kofmind.tools
+
+import kofmind.tools.Planner
+import kofmind.tools.Permissions
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.FileSystemTool
+import kofmind.runtime.Fs
+
+// Tarefas encadeadas (prompt original): "calcule X e salve no arquivo Y"
+// deve EXECUTAR os dois passos, passando o resultado do anterior para o
+// próximo (placeholder {resultado}).
+
+ToolRegistry chainRegistry() {
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(FileSystemTool("/tmp/km-chain"))
+    return reg
+}
+
+Planner chainPlanner() {
+    var perms = Permissions()
+    perms.grant("write")
+    return Planner(chainRegistry(), perms, AuditLog("/tmp/km-chain"))
+}
+
+test "encadeia cálculo e escrita em arquivo" {
+    Directory("/tmp/km-chain").createDirectories()
+    deleteIfExists("/tmp/km-chain/resultado.txt")
+    var p = chainPlanner()
+    var out = p.run("calcule 2 + 2 e depois salve no arquivo resultado.txt")
+    println("CHAIN1 ok=" + String.valueOf(out.ok) + " exec=" + String.valueOf(out.executed.size))
+    assert(out.ok, "sucesso")
+    assert(out.executed.size == 2, "dois passos executados")
+    var raw = File("/tmp/km-chain/resultado.txt").readText()
+    if (raw == null) {
+        assert(false, "arquivo existe com conteúdo")
+        return
+    }
+    assert(raw.contains("4"), "conteúdo é o resultado do cálculo")
+}
+
+test "encadeia cálculo e soma do resultado" {
+    var p = chainPlanner()
+    var out = p.run("calcule 3 * 7 e depois calcule {resultado} + 1")
+    assert(out.ok, "sucesso")
+    assert(out.answer.contains("22"), "segundo passo usa o resultado do primeiro")
+}
+
+test "tarefa única continua funcionando" {
+    var p = chainPlanner()
+    var out = p.run("calcule 10 - 4")
+    assert(out.ok, "ok")
+    assert(out.answer.contains("6"), "resultado")
+    assert(out.executed.size == 1, "um passo")
+}

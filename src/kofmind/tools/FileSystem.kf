@@ -17,7 +17,7 @@ class FileSystemTool implements MindTool {
         return ToolSpec(
             "filesystem",
             "leitura e escrita de arquivos dentro do diretorio permitido, listar diretorios",
-            mapOf("action", "read write append list exists delete size", "path", "string", "content", "string", "confirm", "string"),
+            mapOf("action", "read write append list exists delete size", "path", "string", "content", "string opcional", "confirm", "string opcional"),
             "write"
         )
     }

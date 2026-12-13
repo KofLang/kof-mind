@@ -176,7 +176,15 @@ main(args: List<String>) {
             if (fm.length() == 0) {
                 continue
             }
-            if (fm == "sair" || fm == "exit") {
+            if (fm.startsWith("/permitir")) {
+            var pw = fm.split(" ")
+            if (pw.size >= 2) {
+                engine.grant(pw[1])
+                println("kof-mind> Permissão concedida: " + pw[1] + " (nesta sessão).")
+            }
+            continue
+        }
+        if (fm == "sair" || fm == "exit") {
                 var byeF = engine.respond("tchau")
                 println("kof-mind> " + byeF.text)
                 return
@@ -195,6 +203,18 @@ main(args: List<String>) {
         }
         if (t == "ajuda" || t == "help") {
             println(kmHelp())
+        } else if (t.startsWith("/permitir")) {
+            var risk = ""
+            var pw = t.split(" ")
+            if (pw.size >= 2) {
+                risk = pw[1]
+            }
+            if (risk.length() == 0) {
+                println("uso: /permitir write|network|exec")
+            } else {
+                engine.grant(risk)
+                println("kof-mind> Permissão concedida: " + risk + " (nesta sessão).")
+            }
         } else if (t.length() > 0) {
             var r = engine.respond(t)
             println("kof-mind> " + r.text)

@@ -62,6 +62,86 @@ Goal understandGoal(String text) {
 }
 
 // ---- PLAN: escolhe a sequência de ferramentas para o objetivo ----
+// "calcule X e depois salve no arquivo Y" -> duas tarefas encadeadas.
+// Conectores medidos: "e depois", "depois", "entao", "e salve", "e escreva",
+// "e calcule", "e pesquise".
+List<String> splitTasks(String normalized) {
+    var connectors = listOf(" e depois ", " depois ", " entao ", " e salve ", " e escreva ", " e calcule ", " e pesquise ", " e busque ")
+    var tasks: List<String> = listOf()
+    var rest = normalized
+    while (true) {
+        var cut = -1
+        var cutLen = 0
+        var after = ""
+        for (var c in connectors) {
+            var p = rest.indexOf(c)
+            if (p > 0 && (cut < 0 || p < cut)) {
+                cut = p
+                cutLen = c.length()
+                after = c.trim()
+            }
+        }
+        if (cut < 0) {
+            tasks.add(rest)
+            return tasks
+        }
+        tasks.add(rest.substring(0, cut))
+        var tail = rest.substring(cut + cutLen)
+        // conectores que já carregam o verbo (" e salve ") viram tarefa própria
+        if (after == "salve" || after == "escreva" || after == "calcule" || after == "pesquise" || after == "busque") {
+            tail = after + " " + tail
+        }
+        rest = tail
+    }
+}
+
+// escolhe a ferramenta de uma tarefa; {resultado} liga o passo anterior
+PlanStep stepForTask(String task, ToolRegistry registry, Bool hasPrev) {
+    var t = task.trim()
+    var words = tokenize(t)
+    if (t.contains("salve") || t.contains("escreva") || t.contains("grave no arquivo") || t.contains("salve no arquivo")) {
+        var path = ""
+        var i = 0
+        while (i < words.size) {
+            if (words[i] == "arquivo" && i + 1 < words.size) {
+                path = words[i + 1]
+            }
+            i = i + 1
+        }
+        var content = "{resultado}"
+        if (hasPrev == false) {
+            content = ""
+        }
+        return PlanStep("filesystem", mapOf("action", "write", "path", path, "content", content))
+    }
+    if (t.contains("calcule") || t.contains("some") || t.contains("multiplique") || t.contains("divida") || looksLikeArithmetic(t)) {
+        var expr = stripVerb(t, listOf("calcule", "some", "multiplique", "divida"))
+        return PlanStep("calculator", mapOf("expression", expr))
+    }
+    if (t.contains("pesquise") || t.contains("busque") || t.contains("procure")) {
+        var q = stripVerb(t, listOf("pesquise", "busque", "procure", "na", "internet", "web"))
+        return PlanStep("websearch", mapOf("query", q))
+    }
+    if (registry.find("websearch") != null) {
+        return PlanStep("websearch", mapOf("query", t))
+    }
+    return PlanStep("calculator", mapOf("expression", t))
+}
+
+String stripVerb(String t, List<String> verbs) {
+    var words = tokenize(t)
+    var out: List<String> = listOf()
+    var dropped = false
+    for (var w in words) {
+        if (dropped == false && verbs.contains(w)) {
+            continue
+        }
+        dropped = true
+        out.add(w)
+    }
+    return joinTokens(out, 0, out.size)
+}
+
 List<PlanStep> planFor(Goal goal, ToolRegistry registry) {
     var steps: List<PlanStep> = listOf()
     if (goal.kind == "calculate") {
@@ -139,7 +219,17 @@ class Planner {
             return finish(false, "Entrada vazia.")
         }
         this.state = PlanState.PLAN
-        var steps = planFor(goal, this.registry)
+        var tasks = splitTasks(normalize(request))
+        var steps: List<PlanStep> = listOf()
+        if (tasks.size > 1) {
+            var ti = 0
+            for (var t in tasks) {
+                steps.add(stepForTask(t, this.registry, ti > 0))
+                ti = ti + 1
+            }
+        } else {
+            steps = planFor(goal, this.registry)
+        }
         if (steps.size == 0) {
             this.state = PlanState.FAILED
             return finish(false, "Nenhum plano para: " + goal.query)
@@ -162,7 +252,8 @@ class Planner {
                 return finish(false, "Validação falhou: " + err)
             }
             this.state = PlanState.EXECUTE
-            var res = this.registry.execute(step.tool, step.params)
+            var params = fillResult(step.params, lastOutput())
+            var res = this.registry.execute(step.tool, params)
             this.executed.add(step)
             this.audit.logCall(step.tool, res.ok, res.output + res.error)
             this.state = PlanState.OBSERVE
@@ -193,6 +284,48 @@ class Planner {
         return finish(true, composeAnswer(goal, this.observations))
     }
 
+    String lastOutput() {
+        var out = ""
+        for (var o in this.observations) {
+            if (o.ok && o.output.length() > 0) {
+                out = o.output
+            }
+        }
+        return out.trim()
+    }
+
+    // substitui {resultado} nos parâmetros pelo output do passo anterior
+    Map<String, String> fillResult(Map<String, String> params, String prev) {
+        var out = mapOf()
+        var keys = listOf("expression", "query", "path", "content", "action")
+        for (var k in keys) {
+            var v = params.get(k)
+            if (v != null) {
+                out.put(k, replaceAll(v, "{resultado}", prev))
+            }
+        }
+        return out
+    }
+
+    String replaceAll(String s, String find, String repl) {
+        if (find.length() == 0) {
+            return s
+        }
+        var out = ""
+        var i = 0
+        var n = s.length()
+        while (i < n) {
+            if (s.substring(i).startsWith(find)) {
+                out += repl
+                i = i + find.length()
+            } else {
+                out += String.valueOf(s.charAt(i))
+                i = i + 1
+            }
+        }
+        return out
+    }
+
     List<PlanStep> alternateSteps(List<PlanStep> steps, PlanStep failed) {
         var out: List<PlanStep> = listOf()
         if (failed.tool != "webreader" && this.registry.find("webreader") != null) {
@@ -206,8 +339,11 @@ class Planner {
         var text = ""
         for (var o in obs) {
             if (o.output.length() > 0) {
-                ok = ok + 1
+                if (text.length() > 0) {
+                    text += " | "
+                }
                 text += o.output
+                ok = ok + 1
             }
         }
         if (ok == 0) {

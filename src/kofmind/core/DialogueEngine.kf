@@ -9,6 +9,8 @@ import kofmind.memory.MemoryEntry
 import kofmind.memory.ScoredEntry
 import kofmind.memory.EpisodeStore
 import kofmind.tools.ToolRegistry
+import kofmind.tools.Planner
+import kofmind.tools.Permissions
 import kofmind.tools.ToolResult
 import kofmind.tools.AuditLog
 import kofmind.neural.Classifier
@@ -30,6 +32,8 @@ class DialogueEngine {
     NeuralIntentBridge neural
     // memória episódica persistida no mesmo store
     EpisodeStore episodes
+    // planejador multi-etapas com permissões (tarefa > 1 passo)
+    Planner planner
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -39,6 +43,12 @@ class DialogueEngine {
         this.ctx = ConversationContext(name)
         this.neural = NeuralIntentBridge(IntentClassifier(8, 8, 1), 0.55)
         this.episodes = EpisodeStore(memory)
+        this.planner = Planner(tools, Permissions(), audit)
+    }
+
+    // concessão de permissão para ferramentas de risco (write/network/exec)
+    void grant(String risk) {
+        this.planner.perms.grant(risk)
     }
 
     void useNeural(NeuralIntentBridge bridge) {
@@ -128,6 +138,17 @@ class DialogueEngine {
         }
         if (name_ == "recall") {
             return recall(raw)
+        }
+        if (name_ == "act:calculator" || name_ == "act:filesystem" || name_ == "act:filesystem_write"
+            || name_ == "act:filesystem_list" || name_ == "research") {
+            var tasks = splitTasks(resolved)
+            if (tasks.size > 1) {
+                var out = this.planner.run(resolved)
+                if (out.ok == false) {
+                    return compose(name_, "planner", false, out.failure)
+                }
+                return compose(name_, "planner", false, out.answer)
+            }
         }
         if (name_ == "act:calculator") {
             return useTool("calculator", "expression", intentText(intent), intent.name)

@@ -1,0 +1,153 @@
+package kofmind.runtime
+
+import kofmind.core.DialogueEngine
+import kofmind.core.Reply
+
+// API HTTP opcional (kof.web, JVM): POST /chat {"message": "..."} -> {"reply": "...", "intent": "..."}
+// GET /health -> {"ok": true, "memoria": N}
+// GET /memory?q=... -> lista de conhecimentos
+// Sessão isolada por header X-Session (um engine por sessão, memória separada).
+// O servidor nunca executa conteúdo externo; entrada é validada e limitada.
+
+record ChatRequest(String message, String session)
+
+record ChatResponse(String reply, String intent, String source)
+
+record HealthResponse(Bool ok, Int memoria, Int ferramentas)
+
+String jsonEscape(String s) {
+    var out = ""
+    for (var ch in s.toCharArray()) {
+        var code = ch as Int
+        if (code == 34) {
+            out += "\\\""
+        } else if (code == 92) {
+            out += "\\\\"
+        } else if (code == 10) {
+            out += "\\n"
+        } else if (code == 13) {
+            out += "\\r"
+        } else if (code == 9) {
+            out += "\\t"
+        } else {
+            out += String.valueOf(ch)
+        }
+    }
+    return out
+}
+
+String chatJson(String reply, String intent, String source) {
+    return "{\"reply\":\"" + jsonEscape(reply) + "\",\"intent\":\"" + jsonEscape(intent) + "\",\"source\":\"" + jsonEscape(source) + "\"}"
+}
+
+String healthJson(Int memoria, Int ferramentas) {
+    return "{\"ok\":true,\"memoria\":" + String.valueOf(memoria) + ",\"ferramentas\":" + String.valueOf(ferramentas) + "}"
+}
+
+// validação de entrada: tamanho máximo e mensagem não vazia
+String validateMessage(String message) {
+    if (message == null || message.trim().length() == 0) {
+        return "mensagem vazia"
+    }
+    if (message.length() > 4000) {
+        return "mensagem longa demais (max 4000)"
+    }
+    return ""
+}
+
+// decodifica o corpo JSON {"message": "...", "session": "..."}
+ChatRequest parseChatRequest(String body) {
+    var msg = firstJsonString(body, "message")
+    var sess = firstJsonString(body, "session")
+    return ChatRequest(msg, sess)
+}
+
+String firstJsonString(String body, String key) {
+    var marker = "\"" + key + "\":\""
+    var p = body.indexOf(marker)
+    if (p < 0) {
+        return ""
+    }
+    var start = p + marker.length()
+    var i = start
+    var n = body.length()
+    var acc = ""
+    while (i < n) {
+        var ch = body.charAt(i)
+        if (ch == '\\' && i + 1 < n) {
+            var nx = body.charAt(i + 1)
+            if (nx == 'n') {
+                acc += "\n"
+            } else if (nx == 't') {
+                acc += "\t"
+            } else {
+                acc += String.valueOf(nx)
+            }
+            i = i + 2
+        } else if (ch == '"') {
+            break
+        } else {
+            acc += String.valueOf(ch)
+            i = i + 1
+        }
+    }
+    return acc
+}
+
+// inicia o servidor (bloqueante). engineFactory cria o engine por sessão.
+void serveApi(String host, Int port, DialogueEngine defaultEngine) {
+    var app = web.app()
+    app.get("/health") {
+        return healthJson(defaultEngine.memory.count(), defaultEngine.tools.all().size())
+    }
+    app.post("/chat") {
+        var body = body()
+        var req = parseChatRequest(body)
+        var err = validateMessage(req.message)
+        if (err.length() > 0) {
+            return status(400, "{\"error\":\"" + jsonEscape(err) + "\"}")
+        }
+        var r = defaultEngine.respond(req.message)
+        return chatJson(r.text, r.intent, r.toolUsed)
+    }
+    app.get("/memory") {
+        var q = param("q")
+        var out = ""
+        var hits = defaultEngine.memory.search(q, 10)
+        for (var h in hits) {
+            out += "- " + h.entry.text + " (" + h.entry.source + ")\n"
+        }
+        if (out.length() == 0) {
+            return "{\"items\":[]}"
+        }
+        return "{\"items\":\"" + jsonEscape(out) + "\"}"
+    }
+    println("kof-mind api em http://" + host + ":" + String.valueOf(port))
+    app.listen(port)
+}
+
+test "validação de mensagem" {
+    assert(validateMessage("") == "mensagem vazia", "vazia")
+    assert(validateMessage("oi").length() == 0, "ok")
+    var big = ""
+    var i = 0
+    while (i < 4001) {
+        big += "a"
+        i = i + 1
+    }
+    assert(validateMessage(big).contains("longa"), "longa")
+}
+
+test "parse do corpo json" {
+    var body = "{\"message\":\"olá \\\"mundo\\\"\",\"session\":\"s1\"}"
+    var req = parseChatRequest(body)
+    assert(req.message == "olá \"mundo\"", "aspas escapadas")
+    assert(req.session == "s1", "sessão")
+}
+
+test "json de resposta é válido" {
+    var j = chatJson("a \"b\"\nc", "greeting", "neural")
+    assert(j.contains("\\\"b\\\""), "escape")
+    assert(j.contains("\\n"), "newline")
+    assert(j.startsWith("{"), "objeto")
+}

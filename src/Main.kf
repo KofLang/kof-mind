@@ -13,6 +13,7 @@ import kofmind.research.WebReaderTool
 import kofmind.research.WikipediaPtBrProvider
 import kofmind.core.NeuralIntentBridge
 import kofmind.bench.Bench
+import kofmind.runtime.HttpApi
 
 // Kof Mind — CLI REPL (entrypoint na raiz do módulo).
 //   kof run src/Main.kf                     REPL interativo
@@ -68,6 +69,15 @@ String kmHelp() {
 main(args: List<String>) {
     var home = kmHomeDir()
     var engine = kmEngine(home)
+
+    if (args.size >= 1 && args[0] == "--serve") {
+        var port = 8787
+        if (args.size >= 2) {
+            port = math.parseIntOrDefault(args[1], 8787)
+        }
+        serveApi("127.0.0.1", port, engine)
+        return
+    }
 
     if (args.size >= 2 && args[0] == "--debug") {
         var d = engine.neural.classify(args[1])

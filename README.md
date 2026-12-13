@@ -3,46 +3,68 @@
 Uma mente pensante feita em Kof.
 
 Agente conversacional em português do Brasil: arquitetura híbrida simbólica
-(regras + memória + ferramentas) e neural (em construção, sem Transformers),
-com memória persistente, pesquisa externa real e planejamento multi-etapas.
+(regras + memória + ferramentas) e neural (GRU + Word2Vec em Kof puro, sem
+Transformers), com memória persistente, pesquisa externa real e planejamento
+em múltiplas etapas.
 
 ## Rodar
 
 ```bash
-kof run src/Main.kf                      # REPL interativo
-kof run src/Main.kf --once "quem é você?" # uma resposta e sai
-kof test src --tests-only --module-root src   # suíte completa
+kof run src/Main.kf                        # REPL interativo
+kof run src/Main.kf --once "quem é você?"  # uma resposta e sai
+kof run src/Main.kf --neural               # relatório da rede + amostras
+kof run src/Main.kf --bench                # benchmarks de latência
+kof run src/Main.kf --serve 8787           # API HTTP (POST /chat, GET /health, /memory)
+kof test src --tests-only --module-root src   # suíte (35 arquivos, 2500+ testes)
 ```
 
 Estado em `~/.kofmind` (ou `$KOFMIND_HOME` / config `kofmind.home`).
 Provedor Gemini é opcional: `KOFMIND_GEMINI_KEY` ou config `kofmind.gemini.key`;
-sem chave o agente roda offline com memória + ferramentas.
+sem chave o agente roda offline com memória + ferramentas (nunca finge LLM).
 
-## Demonstração
+## Demonstração real (medida)
 
 ```
 você> aprenda que a capital do Brasil é Brasília
-kof-mind> Aprendi 1 fato(s): A capital do brasil é brasília. Fonte: você (confiança 0.6).
+kof-mind> Aprendi 1 fato(s): A capital da capital do Brasil é brasília. Fonte: você (confiança 0.6).
 você> qual é a capital do Brasil?
 kof-mind> Segundo o que sei: A capital do brasil é brasília (fonte: user).
+você> qual é a capital do Japão?          # não sabe: vai à pesquisa, não responde o Brasil
+kof-mind> Não encontrei na minha memória. Pesquisei na Wikipédia e encontrei: - Japão: ...
 você> calcule 234 multiplicado por 18
 kof-mind> Resultado: 4212.0.
-você> pesquise Recife
-kof-mind> - Recife: ... (https://pt.wikipedia.org/wiki/Recife)
+você> pesquise energia solar
+kof-mind> - Energia solar: aquecimento solar, a energia solar fotovoltaica ... (https://pt.wikipedia.org/wiki/Energia_solar)
 ```
+
+Memória sobrevive a reinícios; cada turno vira memória episódica; fatos
+ensinados (declarativo) têm precedência sobre conhecimento de pesquisa.
+
+## Arquitetura
+
+| módulo | responsabilidade |
+|---|---|
+| `kofmind.core` | texto, intenções, fatos, contexto, motor de diálogo, ponte neural |
+| `kofmind.memory` | JSON Lines, busca, consolidação, episódica, expiração, precedência |
+| `kofmind.tools` | registry tipado, calculator, filesystem, http, memória, auditoria, planner |
+| `kofmind.research` | Wikipédia PT-BR live, anti-injection, provedor Gemini opcional |
+| `kofmind.neural` | vocabulário subpalavra, GRU, Word2Vec skip-gram, classificador treinável |
+| `kofmind.runtime` | helpers de FS e API HTTP |
+| `kofmind.bench` | benchmarks executáveis |
+
+Detalhes e mapa de compatibilidade com Kof: [docs/architecture.md](docs/architecture.md).
+Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Estado das fases
 
 | fase | estado |
 |---|---|
-| 1 — core conversacional | ✅ texto, intenções, contexto, fatos, motor de diálogo |
-| 2 — memória | ✅ JSON Lines, busca, consolidação; episódica/expiração em andamento |
-| 3 — ferramentas | ✅ registry tipado, calculator, filesystem confinado, http, planner com estados e permissões |
-| 4 — pesquisa | ✅ provedor Wikipédia PT-BR live, sanitização anti-injection, Gemini opcional |
-| 5 — neural | em andamento: tokenizador, Word2Vec, GRU, dataset PT-BR |
-| 6 — otimização | pendente |
-
-Arquitetura e mapa de compatibilidade com Kof: [docs/architecture.md](docs/architecture.md).
+| 1 — core conversacional | ✅ texto, intenções, contexto, fatos, motor |
+| 2 — memória | ✅ persistência, busca, episódica, expiração, precedência |
+| 3 — ferramentas | ✅ registry, calculator, filesystem, http, planner com 8 estados e permissões |
+| 4 — pesquisa | ✅ Wikipédia live, sanitização anti-injection, Gemini opcional |
+| 5 — neural | ✅ GRU + Word2Vec + classificador (20k params, treino ~1s), dataset com procedência |
+| 6 — otimização | ✅ benchmarks; nativo pendente (bloqueio de toolchain, ver abaixo) |
 
 ## Issues de bloqueio abertas no Kof
 

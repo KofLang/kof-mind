@@ -1,0 +1,258 @@
+package kofmind.tools
+
+import kofmind.tools.ToolSpec
+import kofmind.core.Text
+
+// ---------- Calculator: parser de expressões (v1) ----------
+// Suporta: + - * / % ^ ( ) e funções sqrt abs min max.
+// Precendência: ^ > * / % > + - ; ^ associativo à direita.
+class CalculatorTool implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec("calculator", "calcula expressoes matematicas com + - * / % ^ e funcoes sqrt abs min max",
+            mapOf("expression", "string"), "none")
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var expr = params.get("expression")
+        if (expr == null) {
+            return toolFail("parametro expression ausente")
+        }
+        // "234 multiplicado por 18" -> "234*18"
+        var cleaned = wordsToOps(expr)
+        var r = evalExpr(cleaned)
+        if (r.error.length() > 0) {
+            return toolFail(r.error)
+        }
+        return toolOk(String.valueOf(r.value))
+    }
+}
+
+record EvalResult(Double value, String error)
+
+EvalResult evalExpr(String s) {
+    try {
+        var tokens = lexExpr(s)
+        var pos = listOf(0)
+        var v = parseAddSub(tokens, pos)
+        if (pos[0] < tokens.size) {
+            return EvalResult(0.0, "token inesperado: " + tokens[pos[0]])
+        }
+        return EvalResult(v, "")
+    } catch (String e) {
+        return EvalResult(0.0, e)
+    }
+}
+
+String wordsToOps(String expr) {
+    var lower = expr.toLowerCase().trim()
+    var out = ""
+    var words = lower.split(" ")
+    var i = 0
+    while (i < words.size) {
+        var w = words[i]
+        if (w == "multiplicado") {
+            // "234 multiplicado por 18" => "234*18"
+            out += "*"
+        } else if (w == "vezes" || w == "x") {
+            out += "*"
+        } else if (w == "dividido") {
+            out += "/"
+        } else if (w == "por" && i > 0 && words[i - 1] == "multiplicado") {
+            // parte de "multiplicado por" — não emite operador
+        } else if (w == "por" && i > 0 && words[i - 1] == "dividido") {
+            // parte de "dividido por" — não emite operador
+        } else if (w == "mais") {
+            out += "+"
+        } else if (w == "menos") {
+            out += "-"
+        } else {
+            out += w
+        }
+        i = i + 1
+    }
+    // remove espaços mas mantém funções (sqrt(...) ok sem espaço)
+    var noSpace = ""
+    for (var ch in out.toCharArray()) {
+        if (ch != ' ') {
+            noSpace += ch
+        }
+    }
+    return noSpace
+}
+
+List<String> lexExpr(String s) {
+    var tokens: List<String> = listOf()
+    var i = 0
+    var n = s.length()
+    while (i < n) {
+        var ch = s.charAt(i)
+        if (ch >= '0' && ch <= '9' || ch == '.') {
+            var start = i
+            while (i < n && (s.charAt(i) >= '0' && s.charAt(i) <= '9' || s.charAt(i) == '.')) {
+                i = i + 1
+            }
+            tokens.add(s.substring(start, i))
+        } else if (ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '%' || ch == '^' || ch == '(' || ch == ')' || ch == ',') {
+            tokens.add(String.valueOf(ch))
+            i = i + 1
+        } else if (ch >= 'a' && ch <= 'z') {
+            var start = i
+            while (i < n && s.charAt(i) >= 'a' && s.charAt(i) <= 'z') {
+                i = i + 1
+            }
+            tokens.add(s.substring(start, i))
+        } else {
+            throw "caractere inválido na expressão: " + String.valueOf(ch)
+        }
+    }
+    return tokens
+}
+
+Double parseAddSub(List<String> tokens, List<Int> pos) {
+    var v = parseMulDiv(tokens, pos)
+    while (pos[0] < tokens.size && (tokens[pos[0]] == "+" || tokens[pos[0]] == "-")) {
+        var op = tokens[pos[0]]
+        pos.set(0, pos[0] + 1)
+        var rhs = parseMulDiv(tokens, pos)
+        if (op == "+") {
+            v = v + rhs
+        } else {
+            v = v - rhs
+        }
+    }
+    return v
+}
+
+Double parseMulDiv(List<String> tokens, List<Int> pos) {
+    var v = parsePow(tokens, pos)
+    while (pos[0] < tokens.size && (tokens[pos[0]] == "*" || tokens[pos[0]] == "/" || tokens[pos[0]] == "%")) {
+        var op = tokens[pos[0]]
+        pos.set(0, pos[0] + 1)
+        var rhs = parsePow(tokens, pos)
+        if (op == "*") {
+            v = v * rhs
+        } else if (op == "/") {
+            if (rhs == 0.0) {
+                throw "divisão por zero"
+            }
+            v = v / rhs
+        } else {
+            v = v % rhs
+        }
+    }
+    return v
+}
+
+Double parsePow(List<String> tokens, List<Int> pos) {
+    var v = parseAtom(tokens, pos)
+    if (pos[0] < tokens.size && tokens[pos[0]] == "^") {
+        pos.set(0, pos[0] + 1)
+        var e = parsePow(tokens, pos)
+        v = math.pow(v, e)
+    }
+    return v
+}
+
+Double parseAtom(List<String> tokens, List<Int> pos) {
+    if (pos[0] >= tokens.size) {
+        throw "expressão incompleta"
+    }
+    var tok = tokens[pos[0]]
+    if (tok == "-") {
+        pos.set(0, pos[0] + 1)
+        return -parseAtom(tokens, pos)
+    }
+    if (tok == "(") {
+        pos.set(0, pos[0] + 1)
+        var v = parseAddSub(tokens, pos)
+        if (pos[0] >= tokens.size || tokens[pos[0]] != ")") {
+            throw "parêntese não fechado"
+        }
+        pos.set(0, pos[0] + 1)
+        return v
+    }
+    if (tok == "sqrt" || tok == "abs" || tok == "min" || tok == "max") {
+        var fname = tok
+        pos.set(0, pos[0] + 1)
+        if (pos[0] >= tokens.size || tokens[pos[0]] != "(") {
+            var msg = "esperado '(' após " + fname
+            throw msg
+        }
+        pos.set(0, pos[0] + 1)
+        var a = parseAddSub(tokens, pos)
+        if (fname == "min" || fname == "max") {
+            if (pos[0] >= tokens.size || tokens[pos[0]] != ",") {
+                var msg2 = fname + " espera dois argumentos"
+                throw msg2
+            }
+            pos.set(0, pos[0] + 1)
+            var b = parseAddSub(tokens, pos)
+            if (pos[0] >= tokens.size || tokens[pos[0]] != ")") {
+                throw "')' esperado"
+            }
+            pos.set(0, pos[0] + 1)
+            if (fname == "min") {
+                return math.min(a, b)
+            }
+            return math.max(a, b)
+        }
+        if (pos[0] >= tokens.size || tokens[pos[0]] != ")") {
+            throw "')' esperado"
+        }
+        pos.set(0, pos[0] + 1)
+        if (fname == "sqrt") {
+            return math.sqrt(a)
+        }
+        return math.abs(a)
+    }
+    pos.set(0, pos[0] + 1)
+    var parsed = math.parseDoubleOrDefault(tok, 0.0 / 0.0)
+    // NaN (tok não-numérico) => erro honesto, nunca valor silencioso
+    var tokIsNum = false
+    for (var tc in tok.toCharArray()) {
+        var dcode = tc as Int
+        if (dcode >= 48 && dcode <= 57) {
+            tokIsNum = true
+        }
+    }
+    if (tokIsNum == false) {
+        var msg = "nome desconhecido na expressão: " + tok
+        throw msg
+    }
+    return parsed
+}
+
+test "calculadora precedência" {
+    var c = CalculatorTool()
+    var r = c.run(mapOf("expression", "2 + 3 * 4"))
+    assert(r.ok, "ok")
+    assert(r.output == String.valueOf(14.0), "2+3*4=14")
+}
+
+test "calculadora parênteses e potência" {
+    var c = CalculatorTool()
+    var r = c.run(mapOf("expression", "(2 + 3) ^ 2"))
+    assert(r.ok, "ok")
+    assert(r.output == String.valueOf(25.0), "(2+3)^2=25")
+}
+
+test "calculadora palavras" {
+    var c = CalculatorTool()
+    var r = c.run(mapOf("expression", "234 multiplicado por 18"))
+    assert(r.ok, "ok")
+    assert(r.output == String.valueOf(4212.0), "234*18=4212")
+}
+
+test "calculadora funções e erros" {
+    var c = CalculatorTool()
+    assert(c.run(mapOf("expression", "sqrt(16)")).output == String.valueOf(4.0), "sqrt")
+    assert(c.run(mapOf("expression", "1/0")).ok == false, "div zero falha")
+    assert(c.run(mapOf("expression", "2 +")).ok == false, "incompleta falha")
+    assert(evalExpr("abc").error.length() > 0, "erro exposto")
+}
+
+test "calculadora negativa e mod" {
+    var c = CalculatorTool()
+    assert(c.run(mapOf("expression", "-5 + 3")).output == String.valueOf(-2.0), "-5+3")
+    assert(c.run(mapOf("expression", "17 % 5")).output == String.valueOf(2.0), "17%5")
+}

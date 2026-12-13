@@ -1,0 +1,165 @@
+package kofmind.tools
+
+import kofmind.tools.ToolSpec
+
+// Ferramenta de sistema de arquivos confinada a um root.
+// Segurança: o path resolvido precisa ficar DENTRO do root (normalize +
+// prefixo). Fora => recusa. delete exige confirm explícito.
+class FileSystemTool implements MindTool {
+    String root
+
+    constructor(String root) {
+        this.root = root
+        Directory(root).createDirectories()
+    }
+
+    ToolSpec spec() {
+        return ToolSpec(
+            "filesystem",
+            "leitura e escrita de arquivos dentro do diretorio permitido, listar diretorios",
+            mapOf("action", "read write append list exists delete size", "path", "string", "content", "string", "confirm", "string"),
+            "write"
+        )
+    }
+
+    String resolveInside(String p) {
+        var clean = p.trim()
+        var normalized = normalizeSlashes(clean)
+        var full = this.root + "/" + normalized
+        // confinamento: resultado deve começar com root
+        if (full.startsWith(this.root) == false) {
+            return ""
+        }
+        var parts = normalized.split("/")
+        var ups = 0
+        for (var seg in parts) {
+            if (seg == "..") {
+                ups = ups + 1
+            }
+        }
+        if (ups > 0) {
+            return ""
+        }
+        if (clean.startsWith("/")) {
+            return ""
+        }
+        return full
+    }
+
+    // resolve "." e ".." lexicalmente; qualquer subsegmento ".." recusa
+    String normalizeSlashes(String clean) {
+        var segs: List<String> = listOf()
+        var parts = clean.split("/")
+        for (var seg in parts) {
+            if (seg == "..") {
+                return ""
+            }
+            if (seg.length() > 0 && seg != ".") {
+                segs.add(seg)
+            }
+        }
+        var out = ""
+        var first = true
+        for (var s2 in segs) {
+            if (first) {
+                first = false
+                out = s2
+            } else {
+                out += "/" + s2
+            }
+        }
+        return out
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var action = params.get("action")
+        var path = params.get("path")
+        if (action == null || path == null) {
+            return toolFail("filesystem precisa de action e path")
+        }
+        var full = this.resolveInside(path)
+        if (full.length() == 0) {
+            return toolFail("caminho fora do diretorio permitido: " + path)
+        }
+        if (action == "read") {
+            var f = File(full)
+            if (f.exists() == false) {
+                return toolFail("arquivo nao existe: " + path)
+            }
+            var txt = f.readText()
+            if (txt == null) {
+                return toolFail("nao foi possivel ler " + path)
+            }
+            return toolOk(txt)
+        }
+        if (action == "write") {
+            var content = params.get("content")
+            if (content == null) {
+                return toolFail("write precisa de content")
+            }
+            var parent = Path(full).parent()
+            if (parent != null) {
+                parent.createDirectories()
+            }
+            if (File(full).writeText(content)) {
+                return toolOk("escrito: " + path)
+            }
+            return toolFail("falha ao escrever " + path)
+        }
+        if (action == "append") {
+            var content = params.get("content")
+            if (content == null) {
+                return toolFail("append precisa de content")
+            }
+            if (File(full).appendText(content)) {
+                return toolOk("anexado: " + path)
+            }
+            return toolFail("falha ao anexar " + path)
+        }
+        if (action == "list") {
+            var d = Directory(full)
+            if (d.exists() == false) {
+                return toolFail("diretorio nao existe: " + path)
+            }
+            var names = d.list()
+            var out = ""
+            for (var entry in names) {
+                out += entry.name + "\n"
+            }
+            return toolOk(out)
+        }
+        if (action == "exists") {
+            return toolOk(String.valueOf(File(full).exists()))
+        }
+        if (action == "size") {
+            return toolOk(String.valueOf(File(full).size()))
+        }
+        if (action == "delete") {
+            var confirm = params.get("confirm")
+            if (confirm != "true") {
+                return toolFail("delete exige confirm=true (acao destrutiva)")
+            }
+            if (File(full).delete()) {
+                return toolOk("apagado: " + path)
+            }
+            return toolFail("falha ao apagar " + path)
+        }
+        return toolFail("acao desconhecida: " + action)
+    }
+}
+
+test "filesystem confinado" {
+    var tool = FileSystemTool("/tmp/kofmind-fs-test")
+    var w = tool.run(mapOf("action", "write", "path", "nota.txt", "content", "ola mundo"))
+    assert(w.ok, "escreveu")
+    var r = tool.run(mapOf("action", "read", "path", "nota.txt"))
+    assert(r.ok && r.output == "ola mundo", "leu")
+    var escape = tool.run(mapOf("action", "read", "path", "../segredo.txt"))
+    assert(escape.ok == false, "escape recusado")
+    var abs = tool.run(mapOf("action", "read", "path", "/etc/passwd"))
+    assert(abs.ok == false, "absoluto recusado")
+    var del = tool.run(mapOf("action", "delete", "path", "nota.txt"))
+    assert(del.ok == false, "delete sem confirm recusado")
+    var del2 = tool.run(mapOf("action", "delete", "path", "nota.txt", "confirm", "true"))
+    assert(del2.ok, "delete com confirm")
+}

@@ -1,0 +1,293 @@
+package kofmind.memory
+
+import kofmind.core.Text
+
+// Memória de longo prazo: entrada imutável com procedência.
+// kinds: episodic (interações) | declarative (fatos) | semantic (conceitos)
+record MemoryEntry(
+    String id,
+    String kind,
+    String text,
+    String topic,
+    String source,
+    Double confidence,
+    Long ts,
+    String entities,
+    Bool hypothesis
+)
+
+record ScoredEntry(MemoryEntry entry, Double score)
+
+class MemoryStore {
+    List<MemoryEntry> items
+    String path
+    String dirPath
+
+    constructor(String dirPath) {
+        this.dirPath = dirPath
+        this.path = dirPath + "/memory.jsonl"
+        this.items = listOf()
+    }
+
+    void load() {
+        this.items = listOf()
+        var f = File(this.path)
+        if (f.exists()) {
+            var raw = f.readText()
+            if (raw != null) {
+                var lines = raw.split("\n")
+                for (var line in lines) {
+                    if (line.trim().length() > 0) {
+                        try {
+                            var e = json.decode<MemoryEntry>(line)
+                            this.items.add(e)
+                        } catch (String err) {
+                            log.warn("memoria: linha invalida ignorada: " + err)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Bool persistAppend(MemoryEntry e) {
+        Directory(this.dirPath).createDirectories()
+        return File(this.path).appendText(json.encode(e) + "\n")
+    }
+
+    Bool saveAll() {
+        Directory(this.dirPath).createDirectories()
+        var out = ""
+        for (var e in this.items) {
+            out += json.encode(e) + "\n"
+        }
+        return File(this.path).writeText(out)
+    }
+
+    String nextId() {
+        return String.valueOf(time.now()) + "-" + String.valueOf(random.int(100000))
+    }
+
+    MemoryEntry remember(String kind, String text, String topic, String source, Double confidence, String entities, Bool hypothesis) {
+        var e = MemoryEntry(this.nextId(), kind, text, topic, source, confidence, time.now(), entities, hypothesis)
+        this.items.add(e)
+        this.persistAppend(e)
+        return e
+    }
+
+    Int count() {
+        return this.items.size
+    }
+
+    Bool forget(String id) {
+        var kept: List<MemoryEntry> = listOf()
+        var removed = false
+        for (var e in this.items) {
+            if (e.id == id) {
+                removed = true
+            } else {
+                kept.add(e)
+            }
+        }
+        if (removed) {
+            this.items = kept
+            this.saveAll()
+        }
+        return removed
+    }
+
+    List<MemoryEntry> byKind(String kind) {
+        var out: List<MemoryEntry> = listOf()
+        for (var e in this.items) {
+            if (e.kind == kind) {
+                out.add(e)
+            }
+        }
+        return out
+    }
+
+    // busca por sobreposição léxica normalizada (v1 semântica; Fase 5 pluga embeddings)
+    List<ScoredEntry> search(String query, Int limit) {
+        var q = normalize(query)
+        var qTokens = tokenize(q)
+        var scored: List<ScoredEntry> = listOf()
+        for (var e in this.items) {
+            var s = overlapScore(qTokens, tokenize(normalize(e.text + " " + e.topic + " " + e.entities)))
+            if (s > 0.0) {
+                scored.add(ScoredEntry(e, s * e.confidence))
+            }
+        }
+        return topScored(scored, limit)
+    }
+
+    List<ScoredEntry> searchByTopic(String topic, Int limit) {
+        return this.search(topic, limit)
+    }
+
+    // Contradições: mesmo tópico normalizado, textos diferentes
+    List<MemoryEntry> contradictions(String topic) {
+        var t = normalize(topic)
+        var out: List<MemoryEntry> = listOf()
+        for (var e in this.items) {
+            if (normalize(e.topic) == t && e.hypothesis == false) {
+                var hasDifferent = false
+                for (var o in this.items) {
+                    if (o.id != e.id && normalize(o.topic) == t && normalize(o.text) != normalize(e.text)) {
+                        hasDifferent = true
+                    }
+                }
+                if (hasDifferent) {
+                    out.add(e)
+                }
+            }
+        }
+        return out
+    }
+
+    // Consolidação: dedup por texto normalizado (mantém maior confiança),
+    // e marca como hipótese as variantes contraditórias de menor confiança.
+    Map<String, String> consolidate() {
+        var seen: Map<String, String> = mapOf()
+        var kept: List<MemoryEntry> = listOf()
+        var dropped = 0
+        var downgraded = 0
+        for (var e in this.items) {
+            var key = normalize(e.text)
+            var prevId = seen.get(key)
+            if (prevId == null) {
+                seen.put(key, e.id)
+                kept.add(e)
+            } else {
+                dropped = dropped + 1
+            }
+        }
+        this.items = kept
+        // contradições por tópico: só a maior confiança segue como fato
+        var topics: List<String> = listOf()
+        for (var e in this.items) {
+            if (topics.contains(normalize(e.topic)) == false) {
+                topics.add(normalize(e.topic))
+            }
+        }
+        for (var t in topics) {
+            var best = ""
+            var bestConf = -1.0
+            var hasBest = false
+            for (var e in this.items) {
+                if (normalize(e.topic) == t && e.hypothesis == false && e.confidence > bestConf) {
+                    bestConf = e.confidence
+                    best = e.id
+                    hasBest = true
+                }
+            }
+            if (hasBest) {
+                var fixed: List<MemoryEntry> = listOf()
+                for (var e in this.items) {
+                    if (normalize(e.topic) == t && e.id != best && e.hypothesis == false) {
+                        fixed.add(MemoryEntry(e.id, e.kind, e.text, e.topic, e.source, e.confidence * 0.5, e.ts, e.entities, true))
+                        downgraded = downgraded + 1
+                    } else {
+                        fixed.add(e)
+                    }
+                }
+                this.items = fixed
+            }
+        }
+        this.saveAll()
+        var report: Map<String, String> = mapOf("dropped", String.valueOf(dropped), "downgraded", String.valueOf(downgraded), "total", String.valueOf(this.items.size))
+        return report
+    }
+}
+
+// Jaccard ponderado: |interseção| / |união| sobre conjuntos de tokens
+Double overlapScore(List<String> a, List<String> b) {
+    var setA: List<String> = listOf()
+    for (var t in a) {
+        if (setA.contains(t) == false) {
+            setA.add(t)
+        }
+    }
+    var setB: List<String> = listOf()
+    for (var t in b) {
+        if (setB.contains(t) == false) {
+            setB.add(t)
+        }
+    }
+    if (setA.size == 0 || setB.size == 0) {
+        return 0.0
+    }
+    var inter = 0
+    for (var t in setA) {
+        if (setB.contains(t)) {
+            inter = inter + 1
+        }
+    }
+    var union = setA.size + setB.size - inter
+    if (union == 0) {
+        return 0.0
+    }
+    return inter * 1.0 / union * 1.0
+}
+
+List<ScoredEntry> topScored(List<ScoredEntry> scored, Int limit) {
+    if (limit <= 0) {
+        return listOf()
+    }
+    var sorted = scored.sorted((x: ScoredEntry, y: ScoredEntry) -> {
+        if (x.score > y.score) { return -1 }
+        if (x.score < y.score) { return 1 }
+        return 0
+    })
+    var out: List<ScoredEntry> = listOf()
+    var i = 0
+    while (i < sorted.size && out.size < limit) {
+        out.add(sorted[i])
+        i = i + 1
+    }
+    return out
+}
+
+test "store persiste e recarrega" {
+    var dir = "/tmp/kofmind-mem-test"
+    Directory(dir).createDirectories()
+    File(dir + "/memory.jsonl").delete()
+    var store = MemoryStore(dir)
+    store.load()
+    store.remember("declarative", "a capital da franca e paris", "franca", "user", 0.8, "franca,paris", false)
+    store.remember("episodic", "usuario disse oi", "saudacao", "session", 1.0, "oi", false)
+    var store2 = MemoryStore(dir)
+    store2.load()
+    assert(store2.count() == 2, "2 entradas após reload")
+    var hits = store2.search("capital da franca", 5)
+    assert(hits.size >= 1, "busca achou")
+    assert(hits[0].entry.topic == "franca", "tópico certo")
+}
+
+test "busca sem match devolve vazio" {
+    var dir = "/tmp/kofmind-mem-test"
+    var store = MemoryStore(dir)
+    store.load()
+    var hits = store.search("xyzzy inexistente abc", 5)
+    assert(hits.size == 0, "sem falso positivo")
+}
+
+test "consolidacao resolve contradição" {
+    var dir = "/tmp/kofmind-mem-test2"
+    Directory(dir).createDirectories()
+    File(dir + "/memory.jsonl").delete()
+    var store = MemoryStore(dir)
+    store.load()
+    store.remember("declarative", "a terra e plana", "forma da terra", "user", 0.3, "terra", false)
+    store.remember("declarative", "a terra e esferica", "forma da terra", "web", 0.95, "terra", false)
+    store.remember("declarative", "a terra e esferica", "forma da terra", "book", 0.9, "terra", false)
+    var report = store.consolidate()
+    assert(report.get("dropped") == "1", "dup removido")
+    var facts: List<MemoryEntry> = listOf()
+    for (var e in store.items) {
+        if (e.hypothesis == false) {
+            facts.add(e)
+        }
+    }
+    assert(facts.size == 1, "um fato final")
+    assert(facts[0].text.contains("esferica"), "maior confiança venceu")
+}

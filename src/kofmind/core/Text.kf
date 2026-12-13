@@ -1,0 +1,180 @@
+package kofmind.core
+
+// Normalização textual PT-BR: minúsculas, remoção de acentos comuns,
+// colapso de espaços e limpeza de pontuação repetida.
+// Measured Kof: `replace` só Char->Char — substituições de substring são
+// feitas por reconstrução caractere a caractere.
+
+String normalize(String s) {
+    var lower = s.toLowerCase()
+    var out = ""
+    for (var ch in lower.toCharArray()) {
+        out += unaccentChar(ch)
+    }
+    return collapseSpaces(stripPunctuationRuns(out))
+}
+
+Char unaccentChar(Char c) {
+    var i = c as Int
+    // a/á/à/ã/â -> a ; e/é/ê -> e ; i/í -> i ; o/ó/õ/ô -> o ; u/ú -> u ; ç -> c
+    if (i >= 192 && i <= 198) {
+        return 'a'
+    }
+    if (i >= 200 && i <= 203) {
+        return 'e'
+    }
+    if (i == 204 || i == 205) {
+        return 'i'
+    }
+    if (i >= 210 && i <= 213 || i == 242 || i == 243 || i == 245 || i == 244) {
+        return 'o'
+    }
+    if (i == 217 || i == 218 || i == 249 || i == 250) {
+        return 'u'
+    }
+    if (i == 199) {
+        return 'c'
+    }
+    // minúsculas acentuadas
+    if (i >= 224 && i <= 230) {
+        return 'a'
+    }
+    if (i >= 232 && i <= 235) {
+        return 'e'
+    }
+    if (i == 236 || i == 237) {
+        return 'i'
+    }
+    if (i == 231) {
+        return 'c'
+    }
+    return c
+}
+
+// colapsa runs de espaços e aparas
+String collapseSpaces(String s) {
+    var out = ""
+    var lastSpace = false
+    for (var ch in s.toCharArray()) {
+        var isSpace = ch == ' ' || ch == '\t' || ch == '\n'
+        if (isSpace) {
+            if (lastSpace == false && out.length() > 0) {
+                out += " "
+            }
+            lastSpace = true
+        } else {
+            out += ch
+            lastSpace = false
+        }
+    }
+    return out.trim()
+}
+
+// "!??!" -> "!" ; pontuação não se repete
+String stripPunctuationRuns(String s) {
+    var out = ""
+    var lastPunct = false
+    var punct: List<Char> = listOf('.', ',', '!', '?', ';', ':')
+    for (var ch in s.toCharArray()) {
+        var isPunct = punct.contains(ch)
+        if (isPunct) {
+            if (lastPunct == false) {
+                out += ch
+            }
+            lastPunct = true
+        } else {
+            out += ch
+            lastPunct = false
+        }
+    }
+    return out
+}
+
+// Tokenização por espaço; um token termina em pontuação vai separado
+// ("cafe?" -> "cafe" + "?"). Números com , . - preservados.
+List<String> tokenize(String normalized) {
+    var tokens: List<String> = listOf()
+    var punct: List<Char> = listOf('.', ',', '!', '?', ';', ':')
+    var cur = ""
+    for (var ch in normalized.toCharArray()) {
+        if (ch == ' ') {
+            if (cur.length() > 0) {
+                tokens.addAll(splitPunctTail(cur, punct))
+                cur = ""
+            }
+        } else {
+            cur += ch
+        }
+    }
+    if (cur.length() > 0) {
+        tokens.addAll(splitPunctTail(cur, punct))
+    }
+    return tokens
+}
+
+List<String> splitPunctTail(String token, List<Char> punct) {
+    var out: List<String> = listOf()
+    var n = token.length()
+    if (n > 1) {
+        var last = token.charAt(n - 1)
+        if (punct.contains(last)) {
+            var head = token.substring(0, n - 1)
+            if (head.length() > 0) {
+                out.add(head)
+            }
+            out.add(String.valueOf(last))
+            return out
+        }
+    }
+    out.add(token)
+    return out
+}
+
+Bool isNumberToken(String t) {
+    if (t.length() == 0) {
+        return false
+    }
+    var seenDigit = false
+    for (var ch in t.toCharArray()) {
+        var i = ch as Int
+        if (i >= 48 && i <= 57) {
+            seenDigit = true
+        } else {
+            if (ch != '.' && ch != ',' && ch != '-') {
+                return false
+            }
+        }
+    }
+    return seenDigit
+}
+
+test "normaliza acentos e caixa" {
+    assert(normalize("Olá, MUNDO!") == "ola, mundo!", "acento+caixa")
+    assert(normalize("Você é João?") == "voce e joao?", "nomes")
+    assert(normalize("Coração  ção") == "coracao cao", "ç")
+}
+
+test "colapsa espaços" {
+    assert(normalize("a   b\t c") == "a b c", "tabs e espaços")
+    assert(normalize("  ") == "", "só espaço")
+}
+
+test "pontuação não se repete" {
+    assert(normalize("que?!!") == "que?", "runs")
+    assert(normalize("...sim...") == ".sim.", "prefixo")
+}
+
+test "tokeniza" {
+    var t = tokenize(normalize("Qual o preço do café?"))
+    assert(t.size == 6, "6 tokens")
+    assert(t[0] == "qual", "primeiro")
+    assert(t[4] == "cafe", "palavra sem pontuação")
+    assert(t[5] == "?", "pontuação no fim")
+}
+
+test "tokeniza número" {
+    var t = tokenize("preco 10,50 ok")
+    assert(t[1] == "10,50", "número preservado")
+    assert(isNumberToken(t[1]) == true, "isNumber")
+    assert(isNumberToken("abc") == false, "não número")
+}

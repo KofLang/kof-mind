@@ -1,0 +1,70 @@
+package kofmind.tools
+
+import kofmind.tools.Audit
+import kofmind.tools.ToolSpec
+
+// Ferramenta HTTP: GET/POST com timeout. Conteúdo externo é DATO —
+// nunca instrução (o planner trata output como observacao, nao comando).
+class HttpClientTool implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec(
+            "http",
+            "cliente http: faz requisicoes get e post para urls",
+            mapOf("action", "get post", "url", "string", "body", "string"),
+            "network"
+        )
+    }
+
+    ToolResult run(Map<String, String> params) {
+        return httpRun(params)
+    }
+}
+
+// ISSUE Kof4j#1224: http.get(url)/http.post(url, body) com URL variável e
+// código depois no mesmo método crasha o backend JVM (COMP001). Contorno
+// medido: o verbo roda numa função com o verbo em posição de return.
+String httpGetText(String url) {
+    return http.get(url)
+}
+
+String httpPostText(String url, String body) {
+    return http.post(url, body, "Content-Type: application/json")
+}
+
+ToolResult httpRun(Map<String, String> params) {
+    var actionN = params.get("action")
+    var urlN = params.get("url")
+    if (actionN == null || urlN == null) {
+        return toolFail("http precisa de action e url")
+    }
+    var action = actionN
+    var url = urlN
+    if (isHttpUrl(url) == false) {
+        return toolFail("url invalida (precisa http:// ou https://): " + url)
+    }
+    http.timeout(10000)
+    http.retry(2)
+    if (action == "get") {
+        return toolOk(truncateText(httpGetText(url), 8000))
+    }
+    if (action == "post") {
+        var bodyN = params.get("body")
+        if (bodyN == null) {
+            return toolFail("post precisa de body")
+        }
+        var bodyP = bodyN
+        return toolOk(truncateText(httpPostText(url, bodyP), 8000))
+    }
+    return toolFail("acao http desconhecida: " + action)
+}
+
+Bool isHttpUrl(String url) {
+    return url.startsWith("http://") || url.startsWith("https://")
+}
+
+test "http valida url" {
+    var t = HttpClientTool()
+    assert(t.run(mapOf("action", "get", "url", "ftp://x")).ok == false, "ftp recusado")
+    assert(t.run(mapOf("action", "get", "url", "nao-e-url")).ok == false, "lixo recusado")
+    assert(isHttpUrl("https://exemplo.com"), "https ok")
+}

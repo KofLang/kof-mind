@@ -1,0 +1,98 @@
+package kofmind.tools
+
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolSpec
+
+// Ferramenta de memória: expõe o MemoryStore como tool para o agente.
+class MemoryTool implements MindTool {
+    MemoryStore store
+
+    constructor(MemoryStore store) {
+        this.store = store
+    }
+
+    ToolSpec spec() {
+        return ToolSpec(
+            "memory",
+            "memoria persistente: lembrar fatos, buscar conhecimento e esquecer entradas",
+            mapOf("action", "remember search forget count bykind", "text", "string", "topic", "string", "id", "string", "kind", "string"),
+            "write"
+        )
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var action = params.get("action")
+        if (action == null) {
+            return toolFail("parametro action ausente")
+        }
+        if (action == "remember") {
+            var text = params.get("text")
+            var topic = params.get("topic")
+            if (text == null) {
+                return toolFail("remember precisa de text")
+            }
+            var topicText = ""
+            if (topic != null) {
+                topicText = topic
+            }
+            var e = store.remember("declarative", text, topicText, "tool", 0.9, "", false)
+            return toolOk(e.id)
+        }
+        if (action == "search") {
+            var q = params.get("text")
+            if (q == null) {
+                return toolFail("search precisa de text")
+            }
+            var hits = store.search(q, 5)
+            var out = ""
+            for (var h in hits) {
+                out += h.entry.text + " (confiana " + String.valueOf(h.entry.confidence) + ", fonte " + h.entry.source + ")\n"
+            }
+            if (out.length() == 0) {
+                return toolOk("")
+            }
+            return toolOk(out)
+        }
+        if (action == "forget") {
+            var id = params.get("id")
+            if (id == null) {
+                return toolFail("forget precisa de id")
+            }
+            if (store.forget(id)) {
+                return toolOk("esquecido: " + id)
+            }
+            return toolFail("id nao encontrado: " + id)
+        }
+        if (action == "count") {
+            return toolOk(String.valueOf(store.count()))
+        }
+        if (action == "bykind") {
+            var kind = params.get("kind")
+            if (kind == null) {
+                return toolFail("bykind precisa de kind")
+            }
+            var items = store.byKind(kind)
+            var out = ""
+            for (var e in items) {
+                out += e.id + " | " + e.text + "\n"
+            }
+            return toolOk(out)
+        }
+        return toolFail("acao desconhecida: " + action)
+    }
+}
+
+test "ferramenta de memória lembra e busca" {
+    var dir = "/tmp/kofmind-toolmem-test"
+    Directory(dir).createDirectories()
+    File(dir + "/memory.jsonl").delete()
+    var store = MemoryStore(dir)
+    store.load()
+    var tool = MemoryTool(store)
+    var r = tool.run(mapOf("action", "remember", "text", "a terra gira em torno do sol", "topic", "terra"))
+    assert(r.ok, "remember ok")
+    var s = tool.run(mapOf("action", "search", "text", "terra sol"))
+    assert(s.ok && s.output.contains("terra"), "search achou")
+    var c = tool.run(mapOf("action", "count"))
+    assert(c.output == "1", "count 1")
+}

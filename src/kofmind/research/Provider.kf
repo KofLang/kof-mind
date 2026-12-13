@@ -1,0 +1,182 @@
+package kofmind.research
+
+import kofmind.research.Safety
+
+// Provedor de pesquisa substituível. v1 real medido nesta máquina (13/12):
+// - DuckDuckGo HTML responde 202/challenge sem JS e Mojeek responde 403 →
+//   nenhum scraper de search engine é confiável aqui;
+// - a API aberta da Wikipédia PT-BR (action=query&list=search) responde
+//   JSON sem chave e é a fonte real do provedor padrão.
+// A interface abaixo permite plugar outro provedor (Bing/Google/Gemini
+// grounding) sem mudar o agente.
+
+record ProviderHit(String title, String url, String snippet)
+
+interface SearchProvider {
+    String name()
+    Bool available()
+    List<ProviderHit> search(String query, Int limit)
+}
+
+// ---------- Wikipedia PT-BR ----------
+// search: action=query&list=search → títulos + snippet (com <span> removível)
+// extract: action=query&prop=extracts&explaintext=1&exintro=1 → parágrafo inicial
+String wikiSearchUrl(String query, Int limit) {
+    return "https://pt.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit="
+        + String.valueOf(limit) + "&srsearch=" + encoding.urlEncode(query)
+}
+
+String wikiExtractUrl(String title) {
+    return "https://pt.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=1&format=json&titles="
+        + encoding.urlEncode(title)
+}
+
+// decodifica \uXXXX (JSON) — o snippet/extract da API vem com escapes
+String decodeJsonUnicode(String raw) {
+    var out = ""
+    var i = 0
+    var n = raw.length()
+    while (i < n) {
+        var ch = raw.charAt(i)
+        if (ch == '\\' && i + 5 < n && raw.charAt(i + 1) == 'u') {
+            var hex = raw.substring(i + 2, i + 6)
+            var code = hexToInt(hex)
+            if (code > 0) {
+                out += String.valueOf(code as Char)
+                i = i + 6
+            } else {
+                out += String.valueOf(ch)
+                i = i + 1
+            }
+        } else if (ch == '\\' && i + 1 < n && raw.charAt(i + 1) == '"') {
+            out += "\""
+            i = i + 2
+        } else {
+            out += String.valueOf(ch)
+            i = i + 1
+        }
+    }
+    return out
+}
+
+Int hexToInt(String h) {
+    var v = 0
+    for (var c in h.toCharArray()) {
+        var code = c as Int
+        var d = -1
+        if (code >= 48 && code <= 57) {
+            d = code - 48
+        } else if (code >= 97 && code <= 102) {
+            d = code - 87
+        } else if (code >= 65 && code <= 70) {
+            d = code - 55
+        } else {
+            return -1
+        }
+        v = v * 16 + d
+    }
+    return v
+}
+
+// extrai todos os valores string de uma chave JSON simples por varredura
+List<String> jsonStringValues(String body, String key) {
+    var out: List<String> = listOf()
+    var marker = "\"" + key + "\":\""
+    var i = 0
+    while (true) {
+        var rest = body.substring(i)
+        var p = rest.indexOf(marker)
+        if (p < 0) {
+            return out
+        }
+        var start = i + p + marker.length()
+        var j = start
+        var n = body.length()
+        var acc = ""
+        while (j < n) {
+            var ch = body.charAt(j)
+            var isBackslash = ch == '\\'
+            var isQuote = (ch as Int) == 34
+            if (isBackslash && j + 1 < n) {
+                var nxt = body.charAt(j + 1)
+                if (nxt == '"') {
+                    acc += "\\\""
+                    j = j + 2
+                } else {
+                    acc += String.valueOf(ch)
+                    j = j + 1
+                }
+            } else if (isQuote) {
+                break
+            } else {
+                acc += String.valueOf(ch)
+                j = j + 1
+            }
+        }
+        out.add(decodeJsonUnicode(acc))
+        i = j + 1
+    }
+}
+
+record WikiPage(String title, String url, String snippet)
+
+class WikipediaPtBrProvider implements SearchProvider {
+    String name() {
+        return "wikipedia-ptbr"
+    }
+
+    Bool available() {
+        // provedor aberto sem chave; a disponibilidade real é medida na chamada
+        return true
+    }
+
+    List<ProviderHit> search(String query, Int limit) {
+        var body = fetchForeignText(wikiSearchUrl(query, limit))
+        return parseWikiSearch(body)
+    }
+}
+
+List<ProviderHit> parseWikiSearch(String body) {
+    var hits: List<ProviderHit> = listOf()
+    var titles = jsonStringValues(body, "title")
+    var snippets = jsonStringValues(body, "snippet")
+    var i = 0
+    while (i < titles.size) {
+        var title = titles[i]
+        var sn = ""
+        if (i < snippets.size) {
+            sn = sanitizeExternalText(snippets[i], 300)
+        }
+        var url = "https://pt.wikipedia.org/wiki/" + encoding.urlEncode(replaceAll(title, " ", "_"))
+        hits.add(ProviderHit(title, url, sn))
+        i = i + 1
+    }
+    return hits
+}
+
+// parágrafo inicial de um artigo PT-BR (conhecimento verificável com fonte)
+String wikiExtract(String title) {
+    var body = fetchForeignText(wikiExtractUrl(title))
+    var ex = jsonStringValues(body, "extract")
+    if (ex.size == 0) {
+        return ""
+    }
+    return sanitizeExternalText(ex[0], 2000)
+}
+
+test "parse wiki search" {
+    var body = "{\"query\":{\"search\":[{\"ns\":0,\"title\":\"Paris\",\"snippet\":\"Paris \\u00e9 a <span class=\\\"searchmatch\\\">capital</span> da Fran\\u00e7a\"},{\"ns\":0,\"title\":\"Fran\\u00e7a\",\"snippet\":\"Fran\\u00e7a \\u00e9 um pa\\u00eds\"}]}}"
+    var hits = parseWikiSearch(body)
+    assert(hits.size == 2, "2 hits")
+    assert(hits[0].title == "Paris", "título")
+    assert(hits[0].snippet.contains("capital"), "snippet sem span")
+    assert(hits[0].url == "https://pt.wikipedia.org/wiki/Paris", "url")
+}
+
+test "decode unicode json" {
+    assert(decodeJsonUnicode("Fran\\u00e7a") == "França", "ç")
+    assert(decodeJsonUnicode("a\\\"b") == "a\"b", "aspas")
+    assert(hexToInt("00e7") == 231, "hex")
+}
+
+

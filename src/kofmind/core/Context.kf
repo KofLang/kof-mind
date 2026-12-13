@@ -1,0 +1,111 @@
+package kofmind.core
+
+import kofmind.core.Text
+
+// Contexto conversacional da sessão: memória de trabalho do diálogo.
+// (A memória episódica de longo prazo fica em kofmind.memory.)
+class ConversationContext {
+    List<String> recentUser
+    List<String> recentAssistant
+    String topic
+    String userName
+    Int turnCount
+
+    constructor(UserName_: String) {
+        recentUser = listOf()
+        recentAssistant = listOf()
+        topic = ""
+        userName = UserName_
+        turnCount = 0
+    }
+
+    void addUser(String text) {
+        recentUser.add(text)
+        turnCount = turnCount + 1
+        if (recentUser.size > 20) {
+            recentUser = recentUser.subList(recentUser.size - 20, recentUser.size)
+        }
+    }
+
+    void addAssistant(String text) {
+        recentAssistant.add(text)
+        if (recentAssistant.size > 20) {
+            recentAssistant = recentAssistant.subList(recentAssistant.size - 20, recentAssistant.size)
+        }
+    }
+
+    String lastUser(String fallback) {
+        if (recentUser.size == 0) {
+            return fallback
+        }
+        return recentUser[recentUser.size - 1]
+    }
+
+    String lastAssistant(String fallback) {
+        if (recentAssistant.size == 0) {
+            return fallback
+        }
+        return recentAssistant[recentAssistant.size - 1]
+    }
+
+    String historyText(Int limit) {
+        var out = ""
+        var n = recentUser.size
+        var start = n - limit
+        if (start < 0) {
+            start = 0
+        }
+        var i = start
+        while (i < n) {
+            out += "U: " + recentUser[i] + "\n"
+            if (i < recentAssistant.size) {
+                out += "A: " + recentAssistant[i] + "\n"
+            }
+            i = i + 1
+        }
+        return out
+    }
+
+    void setTopic(String t) {
+        topic = t
+    }
+}
+
+// Resolução de referências ("isso", "ele", "aquilo", "deles") para o tópico
+// atual quando a mensagem é curta demais para carregar contexto próprio.
+String resolveReference(String normalized, List<String> tokens, ConversationContext ctx) {
+    var refs = listOf("isso", "ele", "ela", "eles", "elas", "aquilo", "nisso", "dela", "dele", "disso")
+    var hasRef = false
+    for (var t in tokens) {
+        if (refs.contains(t)) {
+            hasRef = true
+        }
+    }
+    if (hasRef == false || ctx.topic.length() == 0) {
+        return normalized
+    }
+    // curta? (<= 6 tokens) e com referência: ancora no tópico anterior
+    if (tokens.size <= 6) {
+        return ctx.topic + " " + normalized
+    }
+    return normalized
+}
+
+test "contexto mantém últimas falas" {
+    var ctx = ConversationContext("mel")
+    ctx.addUser("oi")
+    ctx.addUser("tudo bem?")
+    ctx.addAssistant("oi! tudo ótimo.")
+    assert(ctx.turnCount == 2, "2 turnos")
+    assert(ctx.lastUser("") == "tudo bem?", "última do usuário")
+    assert(ctx.historyText(5).contains("oi"), "histórico")
+}
+
+test "resolve referência curta para o tópico" {
+    var ctx = ConversationContext("mel")
+    ctx.setTopic("a velocidade da luz")
+    var r = resolveReference("e isso?", tokenize(normalize("E isso?")), ctx)
+    assert(r.contains("a velocidade da luz"), "ancorado")
+    var r2 = resolveReference("qual a capital da franca", tokenize(normalize("qual a capital da franca")), ctx)
+    assert(r2 == "qual a capital da franca", "sem referência não muda")
+}

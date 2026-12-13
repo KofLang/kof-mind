@@ -1,0 +1,203 @@
+package kofmind.tools
+
+// Contrato unificado de ferramenta. Toda ferramenta expõe:
+//   name, description (para descoberta/planejamento), inputSchema (mapa
+//   nome->tipo), risk (none|readonly|write|network|exec) e run().
+record ToolSpec(
+    String name,
+    String description,
+    Map<String, String> inputSchema,
+    String risk
+)
+
+record ToolResult(Bool ok, String output, String error)
+
+interface MindTool {
+    ToolSpec spec()
+    ToolResult run(Map<String, String> params)
+}
+
+ToolResult toolOk(String output) {
+    return ToolResult(true, output, "")
+}
+
+ToolResult toolFail(String error) {
+    return ToolResult(false, "", error)
+}
+
+// Registry: descoberta por nome e por palavras da descrição.
+class ToolRegistry {
+    Map<String, MindTool> byName
+    List<String> names
+
+    constructor() {
+        byName = mapOf()
+        names = listOf()
+    }
+
+    void register(MindTool tool) {
+        var s = tool.spec()
+        byName.put(s.name, tool)
+        if (names.contains(s.name) == false) {
+            names.add(s.name)
+        }
+    }
+
+    MindTool? find(String name) {
+        return byName.get(name)
+    }
+
+    List<MindTool> all() {
+        var out: List<MindTool> = listOf()
+        for (var n in names) {
+            var t = byName.get(n)
+            if (t != null) {
+                out.add(t)
+            }
+        }
+        return out
+    }
+
+    List<MindTool> discover(String query) {
+        var out: List<MindTool> = listOf()
+        var words = query.toLowerCase().split(" ")
+        for (var t in this.all()) {
+            var s = t.spec()
+            var hay = (s.name + " " + s.description).toLowerCase()
+            var matched = false
+            for (var w in words) {
+                if (w.trim().length() > 2 && hay.contains(w.trim())) {
+                    matched = true
+                }
+            }
+            if (hay.contains(query.toLowerCase())) {
+                matched = true
+            }
+            if (matched) {
+                out.add(t)
+            }
+        }
+        return out
+    }
+
+    String describeTool(MindTool tool) {
+        var s = tool.spec()
+        return s.name + " (" + s.risk + "): " + s.description
+    }
+
+    String describeAll() {
+        var out = ""
+        for (var t in this.all()) {
+            out += describeTool(t) + "\n"
+        }
+        return out
+    }
+
+    ToolResult execute(String name, Map<String, String> params) {
+        var tool = byName.get(name)
+        if (tool == null) {
+            return toolFail("ferramenta desconhecida: " + name)
+        }
+        var err = validateParams(tool, params)
+        if (err.length() > 0) {
+            return toolFail(err)
+        }
+        return tool.run(params)
+    }
+}
+
+// Validação de parâmetros obrigatórios (v1): todo campo do schema é obrigatório.
+String validateParams(MindTool tool, Map<String, String> params) {
+    var schema = tool.spec().inputSchema
+    var keys = schemaKeys(schema)
+    for (var k in keys) {
+        var v = params.get(k)
+        if (v == null || v.trim().length() == 0) {
+            return "parametro obrigatorio ausente: " + k + " (ferramenta " + tool.spec().name + ")"
+        }
+    }
+    return ""
+}
+
+List<String> schemaKeys(Map<String, String> schema) {
+    // Map<K,V> sem keySet documentado: extrai chaves por tentativas conhecidas
+    // — na prática o registry guarda names separadas; aqui usamos join via encode.
+    var enc = json.encode(schema)
+    var out: List<String> = listOf()
+    // parse manual simples de {"k":"v",...}
+    var i = 1
+    var n = enc.length()
+    while (i < n) {
+        if (enc.charAt(i) == '"') {
+            i = i + 1
+            var start = i
+            while (i < n && enc.charAt(i) != '"') {
+                i = i + 1
+            }
+            var key = enc.substring(start, i)
+            out.add(key)
+            // pula : "tipo"
+            while (i < n && enc.charAt(i) != ':') {
+                i = i + 1
+            }
+            i = i + 1
+            while (i < n && enc.charAt(i) == ' ') {
+                i = i + 1
+            }
+            if (i < n && enc.charAt(i) == '"') {
+                i = i + 1
+                while (i < n && enc.charAt(i) != '"') {
+                    i = i + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+test "registry registra e executa" {
+    var reg = ToolRegistry()
+    reg.register(EchoTestTool())
+    var r = reg.execute("echo_test", mapOf("text", "ola"))
+    assert(r.ok, "ok")
+    assert(r.output == "ola", "saída")
+}
+
+test "registry valida parâmetro obrigatório" {
+    var reg = ToolRegistry()
+    reg.register(EchoTestTool())
+    var r = reg.execute("echo_test", mapOf())
+    assert(r.ok == false, "falha de validação")
+    assert(r.error.contains("obrigatorio ausente"), "mensagem")
+}
+
+test "registry falha ferramenta desconhecida" {
+    var reg = ToolRegistry()
+    var r = reg.execute("nao_existe", mapOf())
+    assert(r.ok == false, "falha")
+    assert(r.error.contains("desconhecida"), "mensagem")
+}
+
+test "discover por palavra da descrição" {
+    var reg = ToolRegistry()
+    reg.register(EchoTestTool())
+    var found = reg.discover("ecoa texto")
+    assert(found.size == 1, "achou 1")
+    var none = reg.discover("astrofisica quântica xyz")
+    assert(none.size == 0, "nada")
+}
+
+class EchoTestTool implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec("echo_test", "ecoa texto de volta", mapOf("text", "string"), "none")
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var v = params.get("text")
+        if (v == null) {
+            return toolFail("sem text")
+        }
+        return toolOk(v)
+    }
+}

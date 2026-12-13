@@ -1,0 +1,4 @@
+# artefatos de runtime do kof-mind (memória, auditoria, modelos)
+.kofmind/
+data/runtime/
+*.class

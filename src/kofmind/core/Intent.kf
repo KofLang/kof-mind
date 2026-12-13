@@ -1,0 +1,216 @@
+package kofmind.core
+
+import kofmind.core.Text
+
+// Classificação de intenções PT-BR (regras + entidades).
+// Nome canônico de intents:
+//   greeting | farewell | identity | learn | recall | ask |
+//   act (comando a ferramenta) | research (pesquisa externa) |
+//   thanks | statement | unknown
+// A Fase 5 (neural) substitui/amplia este classificador.
+
+record Intent(String name, List<String> entities, Double confidence, String raw)
+
+Bool isStopword(String w) {
+    var stops: List<String> = listOf(
+        "o", "a", "os", "as", "um", "uma", "uns", "umas",
+        "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas",
+        "e", "se", "que", "é", "eh", "são", "foi", "ser",
+        "eu", "voce", "você", "ele", "ela", "eles", "elas", "nos", "a gente",
+        "me", "te", "mim", "para", "por", "pelo", "pela", "com", "sem",
+        "mas", "ou", "também", "já", "so", "só", "não", "nao",
+        "muito", "pouco", "mais", "menos", "bem", "mal",
+        "este", "esta", "este", "esse", "essa", "aquele", "aquela",
+        "meu", "minha", "seu", "sua", "nosso", "nossa"
+    )
+    return stops.contains(w)
+}
+
+Bool isQuestionStart(String first) {
+    var qs = listOf("qual", "quais", "quem", "quando", "onde", "como", "porque", "quanto", "quantos", "por que")
+    return qs.contains(first)
+}
+
+List<String> contentWords(List<String> tokens) {
+    var out: List<String> = listOf()
+    for (var t in tokens) {
+        if (t != "?" && t != "." && t != "!" && isStopword(t) == false && isNumberToken(t) == false) {
+            out.add(t)
+        }
+    }
+    return out
+}
+
+Intent makeIntent(String name, List<String> entities, Double conf, String raw) {
+    return Intent(name, entities, conf, raw)
+}
+
+Intent classifyIntent(String normalized, List<String> tokens) {
+    if (tokens.size == 0) {
+        return makeIntent("unknown", listOf(), 0.0, normalized)
+    }
+    var first = tokens[0]
+    var content = contentWords(tokens)
+    var words = normalized
+
+    // identity
+    if (words.contains("quem e voce") || words.contains("quem e você")
+        || words.contains("qual e seu nome") || words.contains("qual é seu nome")
+        || words.contains("o que e voce") || words.contains("o que é você")
+        || first == "quem" && content.contains("voce")) {
+        return makeIntent("identity", content, 0.95, normalized)
+    }
+
+    // farewell
+    if (first == "tchau" || first == "adeus" || words.contains("ate logo")
+        || words.contains("até logo") || words.contains("fui")) {
+        return makeIntent("farewell", content, 0.9, normalized)
+    }
+
+    // thanks
+    if (first == "obrigado" || first == "obrigada" || words.contains("valeu")
+        || words.contains("muito obrigado") || words.contains("muito obrigada")) {
+        return makeIntent("thanks", content, 0.9, normalized)
+    }
+
+    // greeting (só no início, curto)
+    if (first == "ola" || first == "olá" || first == "oi" || first == "ei" || first == "opa") {
+        return makeIntent("greeting", content, 0.9, normalized)
+    }
+    if (first == "bom" && tokens.size >= 2 && (tokens[1] == "dia" || tokens[1] == "tarde" || tokens[1] == "noite")) {
+        return makeIntent("greeting", content, 0.9, normalized)
+    }
+
+    // learn: ensinar algo explicitamente
+    if (first == "lembre" || first == "anote" || first == "grave" || first == "memorize"
+        || first == "aprenda" || words.startsWith("lembre se") || words.startsWith("lembre-se")) {
+        return makeIntent("learn", tailWords(tokens, 1), 0.95, normalized)
+    }
+
+    // recall: pedir de volta o que foi ensinado
+    if (words.contains("voce lembra") || words.contains("você lembra")
+        || words.contains("o que voce sabe") || words.contains("o que você sabe")
+        || words.contains("o que eu disse") || words.contains("o que eu te contei")) {
+        return makeIntent("recall", content, 0.9, normalized)
+    }
+
+    // act: imperativos que viram ferramenta
+    if (first == "calcule" || first == "calcula" || first == "some" || first == "multiplique"
+        || first == "divida") {
+        return makeIntent("act:calculator", tailWords(tokens, 1), 0.95, normalized)
+    }
+    if (first == "pesquise" || first == "pesquisa" || first == "procure" || first == "busque"
+        || words.contains("pesquise na internet") || words.contains("busque na internet")
+        || words.contains("procure na internet")) {
+        return makeIntent("research", tailWords(tokens, 1), 0.9, normalized)
+    }
+    if (first == "leia" || first == "mostre" || first == "abra" || first == "exiba") {
+        return makeIntent("act:filesystem", tailWords(tokens, 1), 0.85, normalized)
+    }
+    if (first == "escreva" || first == "salve" || first == "grave" || first == "crie") {
+        return makeIntent("act:filesystem_write", tailWords(tokens, 1), 0.85, normalized)
+    }
+    if (first == "liste" || first == "lista") {
+        return makeIntent("act:filesystem_list", tailWords(tokens, 1), 0.85, normalized)
+    }
+
+    // pergunta
+    if (normalized.endsWith("?") || isQuestionStart(first)) {
+        return makeIntent("ask", content, 0.85, normalized)
+    }
+
+    // afirmação declarativa: pode virar fato se tiver padrão "X é Y"
+    if (content.size >= 3) {
+        return makeIntent("fact", content, 0.75, normalized)
+    }
+    if (content.size >= 1) {
+        return makeIntent("statement", content, 0.5, normalized)
+    }
+    return makeIntent("unknown", content, 0.0, normalized)
+}
+
+// palavras após o verbo de comando (entidades do comando)
+List<String> tailWords(List<String> tokens, Int skip) {
+    var out: List<String> = listOf()
+    var i = skip
+    while (i < tokens.size) {
+        out.add(tokens[i])
+        i = i + 1
+    }
+    return out
+}
+
+String joinWords(List<String> words) {
+    var out = ""
+    var first = true
+    for (var w in words) {
+        if (first) {
+            first = false
+            out = w
+        } else {
+            out += " " + w
+        }
+    }
+    return out
+}
+
+// Entidade = primeira frase nominal: remove verbo inicial e pontuação final,
+// mantendo maiúsculas do texto original (entidades nomeadas).
+String extractEntity(String raw, List<String> tokens) {
+    var words = tokenize(raw)
+    var content = contentWords(words)
+    if (content.size == 0) {
+        return ""
+    }
+    var kept: List<String> = listOf()
+    for (var w in content) {
+        if (w != "?" && w != "." && w != "!") {
+            kept.add(w)
+        }
+    }
+    return joinWords(kept)
+}
+
+test "classifica saudação" {
+    var t = tokenize(normalize("Olá! Tudo bem?"))
+    var i = classifyIntent(normalize("Olá! Tudo bem?"), t)
+    assert(i.name == "greeting", "greeting")
+}
+
+test "classifica identidade" {
+    var s = "Quem é você?"
+    var i = classifyIntent(normalize(s), tokenize(normalize(s)))
+    assert(i.name == "identity", "identity")
+}
+
+test "classifica aprender com cauda" {
+    var s = "Aprenda que a velocidade da luz é 300 mil km por segundo"
+    var i = classifyIntent(normalize(s), tokenize(normalize(s)))
+    assert(i.name == "learn", "learn")
+    assert(i.entities.contains("velocidade"), "entidade velocidade")
+}
+
+test "classifica comando de cálculo" {
+    var s = "Calcule 234 multiplicado por 18"
+    var i = classifyIntent(normalize(s), tokenize(normalize(s)))
+    assert(i.name == "act:calculator", "calculator")
+    assert(i.entities.contains("234"), "número na cauda")
+}
+
+test "classifica pesquisa" {
+    var s = "Pesquise na internet quem inventou o rádio"
+    var i = classifyIntent(normalize(s), tokenize(normalize(s)))
+    assert(i.name == "research", "research")
+}
+
+test "classifica pergunta" {
+    var s = "Qual é a capital da França?"
+    var i = classifyIntent(normalize(s), tokenize(normalize(s)))
+    assert(i.name == "ask", "ask")
+}
+
+test "classifica afirmação fato" {
+    var s = "A água ferve a 100 graus"
+    var i = classifyIntent(normalize(s), tokenize(normalize(s)))
+    assert(i.name == "fact", "fact")
+}

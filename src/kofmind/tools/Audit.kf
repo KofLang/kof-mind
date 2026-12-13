@@ -1,0 +1,80 @@
+package kofmind.tools
+
+// Logs estruturados (JSON Lines): toda execução de ferramenta é auditada.
+record AuditEntry(String ts, String tool, Bool ok, String detail)
+
+class AuditLog {
+    String path
+
+    constructor(String dataDir) {
+        this.path = dataDir + "/audit.jsonl"
+        Directory(dataDir).createDirectories()
+    }
+
+    void logCall(String tool, Bool ok, String detail) {
+        var entry = AuditEntry(
+            time.todayIso() + "T" + String.valueOf(time.now()),
+            tool,
+            ok,
+            truncateText(detail, 300)
+        )
+        File(this.path).appendText(json.encode(entry) + "\n")
+    }
+
+    Int count() {
+        var f = File(this.path)
+        if (f.exists() == false) {
+            return 0
+        }
+        var raw = f.readText()
+        if (raw == null) {
+            return 0
+        }
+        var n = 0
+        for (var line in raw.split("\n")) {
+            if (line.trim().length() > 0) {
+                n = n + 1
+            }
+        }
+        return n
+    }
+
+    String tailText(Int maxLines) {
+        var f = File(this.path)
+        if (f.exists() == false) {
+            return ""
+        }
+        var raw = f.readText()
+        if (raw == null) {
+            return ""
+        }
+        var lines = raw.split("\n")
+        var out = ""
+        var start = lines.size - maxLines
+        if (start < 0) {
+            start = 0
+        }
+        var i = start
+        while (i < lines.size) {
+            out += lines[i] + "\n"
+            i = i + 1
+        }
+        return out
+    }
+}
+
+String truncateText(String s, Int maxChars) {
+    if (s.length() <= maxChars) {
+        return s
+    }
+    return s.substring(0, maxChars) + "..."
+}
+
+test "audit registra e conta" {
+    var log = AuditLog("/tmp/kofmind-audit-test")
+    File("/tmp/kofmind-audit-test/audit.jsonl").delete()
+    log.logCall("calculator", true, "2+2=4")
+    log.logCall("calculator", false, "erro de sintaxe")
+    assert(log.count() == 2, "2 linhas")
+    assert(log.tailText(5).contains("calculator"), "conteúdo")
+}

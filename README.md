@@ -67,6 +67,8 @@ Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 | 4 — pesquisa | ✅ Wikipédia live, sanitização anti-injection, Gemini opcional |
 | 5 — neural | ✅ GRU + Word2Vec + classificador (20k params, treino ~1s), dataset com procedência |
 | 6 — otimização | ✅ benchmarks; binário nativo x86-64 roda (8,5 MB RSS, 60 ms) |
+| 7 — encadeamento | ✅ Planner multi-passo com permissões ligado ao motor |
+| 8 — evolução da inteligência | 🔄 Ciclo A (diagnóstico) concluído: [docs/phase8-diagnostico.md](docs/phase8-diagnostico.md) |
 
 ## Issues de bloqueio abertas no Kof
 

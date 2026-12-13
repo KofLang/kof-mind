@@ -82,17 +82,6 @@ DialogueEngine kmEngine(String home) {
     return engine
 }
 
-// lê todas as linhas de stdin (pode ser nenhuma)
-List<String> stdinLines() {
-    var out: List<String> = listOf()
-    var l = readLine()
-    while (l != null) {
-        out.add(l)
-        l = readLine()
-    }
-    return out
-}
-
 List<String> fileLines(String path) {
     var out: List<String> = listOf()
     var f = File(path)
@@ -170,27 +159,33 @@ main(args: List<String>) {
 
     println("Kof Mind — mente pensante em Kof (sem Transformers)")
     println("dados em " + home + " — digite 'sair' para terminar, 'ajuda' para os comandos")
-    print("você> ")
-    // Kof4j#1230 (native: readLine devolve null) + #1231 (native: args vazio):
-    // no native a sessão é lida de stdin OU do arquivo em $KOFMIND_HOME/in.txt.
-    var pending = stdinLines()
-    if (pending.size == 0) {
-        pending = fileLines(home + "/in.txt")
-    }
-    if (pending.size > 0) {
-        for (var m in pending) {
-            var tm = m.trim()
-            if (tm == "sair" || tm == "exit") {
-                break
+    // Kof4j#1230: no native readLine() devolve null mesmo com stdin; a sessão
+    // vem do arquivo $KOFMIND_HOME/in.txt. No JVM a primeira readLine entrega
+    // a linha assim que Enter é pressionado — ANTES isso não acontecia porque
+    // stdinLines() só retorna no EOF, o que travava o terminal interativo.
+    println("digite sua mensagem e Enter (ou 'sair'):")
+    var line = readLine()
+    if (line == null) {
+        var fileIn = fileLines(home + "/in.txt")
+        if (fileIn.size == 0) {
+            println("até logo.")
+            return
+        }
+        for (var m in fileIn) {
+            var fm = m.trim()
+            if (fm.length() == 0) {
+                continue
             }
-            if (tm.length() > 0) {
-                var rb = engine.respond(tm)
-                println("kof-mind> " + rb.text)
+            if (fm == "sair" || fm == "exit") {
+                var byeF = engine.respond("tchau")
+                println("kof-mind> " + byeF.text)
+                return
             }
+            var rf = engine.respond(fm)
+            println("kof-mind> " + rf.text)
         }
         return
     }
-    var line = readLine()
     while (line != null) {
         var t = line.trim()
         if (t == "sair" || t == "exit") {
@@ -204,8 +199,8 @@ main(args: List<String>) {
             var r = engine.respond(t)
             println("kof-mind> " + r.text)
         }
-        print("você> ")
+        println("— próxima mensagem (ou 'sair'):")
         line = readLine()
     }
-    println("\naté logo.")
+    println("até logo.")
 }

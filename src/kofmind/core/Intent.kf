@@ -95,6 +95,12 @@ Intent classifyIntent(String normalized, List<String> tokens) {
         return makeIntent("recall", content, 0.9, normalized)
     }
 
+    // data/hora: "que horas são" sem "?" no fim cai como statement —
+    // reconhece antes das rotinas genéricas
+    if (words.contains("que horas") || words.contains("horas sao") || words.contains("horas são")) {
+        return makeIntent("ask", content, 0.95, normalized)
+    }
+
     // act: imperativos que viram ferramenta
     if (first == "calcule" || first == "calcula" || first == "some" || first == "multiplique"
         || first == "divida") {

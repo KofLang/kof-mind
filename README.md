@@ -14,6 +14,7 @@ kof run src/Main.kf                        # REPL interativo
 kof run src/Main.kf --once "quem é você?"  # uma resposta e sai
 kof run src/Main.kf --neural               # relatório da rede + amostras
 kof run src/Main.kf --bench                # benchmarks de latência
+kof run src/Main.kf --debug "pergunta"     # diagnóstico: intenção, fonte, hits da memória
 kof run src/Main.kf --serve 8787           # API HTTP (POST /chat, GET /health, /memory)
 kof build src/Main.kf --target native --output build/native   # binário nativo (~8,5 MB RSS)
 kof test src --tests-only --module-root src   # suíte (35 arquivos, 2500+ testes)

@@ -1,0 +1,38 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.runtime.Fs
+
+DialogueEngine dtEngine(String d) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var store = MemoryStore(dir)
+    store.load()
+    return DialogueEngine(store, ToolRegistry(), AuditLog(dir), "mel")
+}
+
+test "'que dia é hoje' responde a data" {
+    var eng = dtEngine("km-dt1")
+    var r = eng.respond("que dia é hoje?")
+    println("DT1=" + r.text)
+    assert(r.text.contains("2026"), "ano presente na resposta")
+}
+
+test "'que horas são' responde hora" {
+    var eng = dtEngine("km-dt2")
+    var r = eng.respond("que horas são")
+    println("DT2=" + r.text)
+    assert(r.text.contains("hora") || r.text.contains(":"), "menciona hora")
+}
+
+test "crítica do usuário vira resposta que reconhece a limitação" {
+    var eng = dtEngine("km-dt3")
+    eng.respond("que dia é hoje?")
+    var r = eng.respond("se eu te perguntei que dia é hoje você deveria buscar e descobrir")
+    println("DT3=" + r.text)
+    assert(r.text.contains("desculpa") || r.text.contains("tem razão") || r.text.contains("agora sei"), "reconhece")
+}

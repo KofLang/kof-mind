@@ -67,6 +67,46 @@ class DialogueEngine {
         return reply
     }
 
+    // Perguntas de data/hora: conhecimento local do agente (não pesquisa).
+    Reply dateTimeReply(String normalized) {
+        var now = time.now()
+        var iso = time.formatInstantIso(now)
+        var parts = iso.split("-")
+        if (parts.size < 3) {
+            return compose("ask", "", false, "Agora é " + iso + ".")
+        }
+        var y = parts[0]
+        var m = parts[1]
+        var dayPart = parts[2].substring(0, 2)
+        var months = listOf("", "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+        var monthName = months[math.parseIntOrDefault(m, 1)]
+        var hour = (now / 3600000 - 3) % 24
+        if (hour < 0) {
+            hour = hour + 24
+        }
+        var minute = (now / 60000) % 60
+        if (normalized.contains("dia")) {
+            var wd = time.dayOfWeek(math.parseIntOrDefault(y, 2026), math.parseIntOrDefault(m, 1), math.parseIntOrDefault(dayPart, 1))
+            var names = listOf("domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado")
+            var wname = "domingo"
+            if (wd >= 0 && wd < names.size) {
+                wname = names[wd]
+            }
+            return compose("ask", "time", false, "Hoje é " + wname + ", " + dayPart + " de " + monthName + " de " + y + ".")
+        }
+        var mm = String.valueOf(minute)
+        if (minute < 10) {
+            mm = "0" + mm
+        }
+        return compose("ask", "time", false, "Agora são " + String.valueOf(hour) + ":" + mm + ".")
+    }
+
+    Bool isDateTimeQuestion(String normalized) {
+        return normalized.contains("que dia") && normalized.contains("hoje")
+            || normalized.contains("que horas")
+            || normalized.contains("data de hoje")
+    }
+
     Reply dispatch(Intent intent, String raw, String resolved) {
         var name_ = intent.name
         if (name_ == "greeting") {
@@ -106,6 +146,9 @@ class DialogueEngine {
             return research(intentText(intent))
         }
         if (name_ == "ask") {
+            if (isDateTimeQuestion(resolved)) {
+                return dateTimeReply(resolved)
+            }
             return answerQuestion(raw, intent)
         }
         if (name_ == "fact") {
@@ -473,6 +516,14 @@ class DialogueEngine {
     // Afirmação declarativa: guarda como FATO CANDIDATO, com origem 'user'
     // e confiança moderada. Contradições são tratadas quando o usuário
     // ensina explicitamente ou na consolidação.
+    // Reconhecimento de crítica: o usuário diz que o agente deveria ter
+    // feito algo. Resposta honesta, sem fingir que resolveu.
+    Bool isCriticism(String normalized) {
+        return normalized.contains("voce deveria") || normalized.contains("você deveria")
+            || normalized.contains("era pra você") || normalized.contains("você podia")
+            || normalized.contains("voce podia")
+    }
+
     Reply observeFact(String raw, Intent intent) {
         var normalized = normalize(raw)
         var facts = extractFacts(normalized)
@@ -489,6 +540,9 @@ class DialogueEngine {
             var e = this.memory.remember("declarative", text, f.subject, "user", 0.5, f.predicate, false)
             this.audit.logCall("memory", true, "observe:" + e.id)
             return compose("fact", "memory", false, "Entendi. Guardei como informação sua (confiança moderada): " + text + ". Se quiser confirmer, eu pesquiso.")
+        }
+        if (isCriticism(normalize(raw))) {
+            return compose("fact", "", false, "Você tem razão: eu ainda não faço isso sozinho. O que eu sei fazer agora: lembrar fatos ('aprenda que...'), responder com o que sei, calcular, ler/escrever arquivos e pesquisar na Wikipédia quando não sei.")
         }
         var hits = this.memory.search(normalized, 2)
         var known2 = firstDeclarative(hits)

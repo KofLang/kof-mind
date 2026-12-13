@@ -10,7 +10,7 @@ dados pessoais, conteúdo de login.
 | text | frase em português brasileiro |
 | label | intent: greeting farewell thanks identity learn recall ask act research fact statement unknown |
 
-- **Origem:** escrita nesta linha (autoral), 13/12/2026.
+- **Origem:** escrita nesta linha (autoral), 13/12/2026 (160 frases na 1ª rodada + 160 na ampliação).
 - **Licença:** GPL-3.0 (mesma do repositório).
 - **Uso:** treino do classificador de intenções (mind-neural) e testes.
 

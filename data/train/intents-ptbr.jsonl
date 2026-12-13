@@ -158,3 +158,163 @@
 {"text": "deixa pra lá", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
 {"text": "tudo bem", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
 {"text": "beleza", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "e aí tudo certo", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "oi tudo certo", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "olá bom dia", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "oi bom dia", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "e aí como você está", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "opa tudo bem", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "olá tudo bem com você", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "bom dia assistente", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "boa tarde pra você", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "e aí beleza", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "oi de novo", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "olá de novo por aqui", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "bom dia como vai", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "oi como você está", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "e aí tudo certo por aí", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "olá meu amigo", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "oi amigo", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "bom dia pra todos", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "boa noite tudo bem", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "opa olá", "label": "greeting", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "até logo mais", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "tchau até mais", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "falou até logo", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "até breve", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "nos vemos depois", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "tchau por agora", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "até a próxima conversa", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "fui até mais", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "adeus até logo", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "boa noite adeus", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "até logo e obrigado", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "tchau bom dia", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "até mais tarde", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "me despeço agora", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "até logo então", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "falou então", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "tchau e até a próxima", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "até breve amigo", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "nos vemos amanhã", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "tchau por hoje", "label": "farewell", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "obrigado demais", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "valeu mesmo", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "muito obrigado pela ajuda", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "agradeço muito", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "obrigada pela resposta", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "valeu pela ajuda", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "obrigado pela explicação", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "agradeço a paciência", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "valeu pela força", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "muito obrigada pela dica", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "obrigado por responder", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "agradeço de coração", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "valeu demais pela ajuda", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "obrigado pela informação", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "muito obrigado pela atenção", "label": "thanks", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "quem é você afinal", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "qual é o seu nome", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "como devo te chamar", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "você tem nome", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que você é", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "você é uma inteligência artificial", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que você faz aqui", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "me conte sobre você", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "quem está falando", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "qual seu nome completo", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "você é um programa", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que é o kof mind", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "você é uma pessoa", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "se apresenta pra mim", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "qual a sua função", "label": "identity", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "aprenda que o sol é uma estrela", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "lembre que eu moro em recife", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "anote que a reunião é amanhã", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "grave que o código é 1234", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "memorize que eu gosto de café", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "aprenda que a lua é rochosa", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "lembre disso para depois", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "anote este fato", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "grave essa informação", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "memorize o meu nome", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "aprenda que o brasil é grande", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "lembre que eu prefiro chá", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "anote que eu trabalho de manhã", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "grave que a prova é sexta", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "memorize que eu tenho um gato", "label": "learn", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que você sabe sobre mim", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "você lembra do que eu falei", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que eu te contei antes", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "lembra o que eu disse", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "recorde o que aprendemos", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que você aprendeu até agora", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "me lembra o que eu falei", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "conte o que você sabe", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que você guardou", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "lembra da nossa conversa", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que eu já te ensinei", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "você se lembra disso", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "recupere o que eu disse", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que ficou guardado", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "sabe o que eu te contei", "label": "recall", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "qual a capital da argentina", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "quem foi dom pedro primeiro", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "quando aconteceu a independência", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "onde fica a torre eiffel", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "como se faz pão", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "por que o mar é salgado", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "quanto custa um notebook", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "qual a diferença entre clima e tempo", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que é fotossíntese", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "quem pintou a mona lisa", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "quando caiu o muro de berlim", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "qual é o maior oceano", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "como funciona um motor", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "onde fica o pantanal", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o que é inteligência artificial", "label": "ask", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "calcule a área do quadrado", "label": "act", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "some 5 e 7", "label": "act", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "multiplique 9 por 9", "label": "act", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "divida 81 por 9", "label": "act", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "quanto é 100 menos 45", "label": "act", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "faça a soma de 12 e 8", "label": "act", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "resolva 3 vezes 7", "label": "act", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "calcule a média de 4 e 10", "label": "act", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "some os valores", "label": "act", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "quanto é 2 elevado a 10", "label": "act", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "pesquise sobre a amazônia", "label": "research", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "procure na internet sobre o clima", "label": "research", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "busque informações sobre vacinas", "label": "research", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "pesquise na web o preço do dólar", "label": "research", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "encontre informações sobre o enem", "label": "research", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "procure sobre a história do brasil", "label": "research", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "busque notícias de hoje", "label": "research", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "pesquise o que é blockchain", "label": "research", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "procure referências sobre física", "label": "research", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "pesquise na internet sobre a lua", "label": "research", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "a água ferve a 100 graus ao nível do mar", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o brasil fica na américa do sul", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "a terra gira em torno do sol", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "os gatos são mamíferos", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o rio amazonas é o mais caudaloso", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "a lua não tem atmosfera", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o açúcar se dissolve na água", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o ferro é um metal", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "a luz viaja a 300 mil km por segundo", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "o oxigênio é essencial à vida", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "que interessante", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "entendi o que você quis dizer", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "certo então", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "sei lá mesmo", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "talvez seja", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "acho que sim", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "não sei ao certo", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "pode ser que sim", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "isso é curioso", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "é mesmo verdade", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "que complicado", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "deixa pra lá então", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "tudo certo", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "beleza então", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "ok entendi", "label": "statement", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}

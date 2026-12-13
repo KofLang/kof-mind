@@ -20,7 +20,7 @@
 
 ## Limitações honestas
 
-- Validação da rede neural 0.59 em dataset de 160 frases; a generalização
+- Validação da rede neural 0.84 em dataset de 320 frases; a generalização
   cresce com o corpus, não com arquitetura (GRU está correta e treina).
 - Respostas geradas por regras+memória+composição — o agente NÃO é um modelo
   de linguagem; conversa sobre o que sabe e pesquisa o que não sabe.

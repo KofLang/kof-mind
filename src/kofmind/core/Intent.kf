@@ -129,6 +129,42 @@ Intent classifyIntent(String normalized, List<String> tokens) {
     return makeIntent("unknown", content, 0.0, normalized)
 }
 
+// "e" já normalizado é a cópula? Só quando não é conjunção: o token
+// anterior não é uma palavra de conteúdo isolada seguida de vírgula, e
+// existe um verbo de ligação real na posição (checado por extractFacts).
+// Heurística mensurável: um "e" é cópula quando a frase tem exatamente um
+// "e" E há ao menos 2 tokens de conteúdo de cada lado.
+Bool looksCopular(List<String> tokens) {
+    var eIdx = indexOfToken(tokens, listOf("e"))
+    if (eIdx < 0) {
+        return false
+    }
+    // mais de um "e" -> provável conjunção/repetição
+    var countE = 0
+    for (var t in tokens) {
+        if (t == "e") {
+            countE = countE + 1
+        }
+    }
+    if (countE > 1) {
+        return false
+    }
+    var leftContent = 0
+    var rightContent = 0
+    var i = 0
+    for (var t in tokens) {
+        var contentTok = isStopword(t) == false && t != "?" && t != "." && t != "!"
+        if (i < eIdx && contentTok) {
+            leftContent = leftContent + 1
+        }
+        if (i > eIdx && contentTok) {
+            rightContent = rightContent + 1
+        }
+        i = i + 1
+    }
+    return leftContent >= 2 && rightContent >= 1
+}
+
 // palavras após o verbo de comando (entidades do comando)
 List<String> tailWords(List<String> tokens, Int skip) {
     var out: List<String> = listOf()

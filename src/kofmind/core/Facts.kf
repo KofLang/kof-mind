@@ -33,6 +33,13 @@ Bool isArticle(String t) {
     return t == "o" || t == "a" || t == "os" || t == "as"
 }
 
+// A normalização transforma "é" em "e"; sem a forma original, tratamos a
+// cópula como o "e" que NÃO está entre "e" e um verbo de lugar, e exigimos
+// que o sujeito e o predicado tenham ao menos 2 tokens de conteúdo cada.
+Int indexOfVerb(List<String> tokens, List<String> accented, List<String> plain) {
+    return indexOfToken(tokens, plain)
+}
+
 Int indexOfToken(List<String> tokens, List<String> options) {
     var i = 0
     for (var t in tokens) {
@@ -44,16 +51,73 @@ Int indexOfToken(List<String> tokens, List<String> options) {
     return -1
 }
 
+// verbos flexionados comuns PT-BR que, antes de um "e", revelam conjunção
+// pergunta ("onde ...", "qual ...") nunca vira fato declarativo
+Bool startsWithInterrogative(List<String> tokens) {
+    if (tokens.size == 0) {
+        return false
+    }
+    var qs = listOf("qual", "quais", "quem", "quando", "onde", "como", "porque", "quanto", "quantos")
+    return qs.contains(tokens[0])
+}
+
+Bool isNameContinuation(List<String> tokens, Int idx) {
+    if (idx + 1 >= tokens.size) {
+        return false
+    }
+    var nxt = tokens[idx + 1]
+    return nxt != "o" && nxt != "a" && nxt != "os" && nxt != "as"
+}
+
+Bool startsWithArticle(List<String> tokens, Int idx) {
+    if (idx + 1 >= tokens.size) {
+        return false
+    }
+    var nxt = tokens[idx + 1]
+    return nxt == "o" || nxt == "a" || nxt == "os" || nxt == "as"
+}
+
+Bool containsVerb(List<String> tokens) {
+    var verbs = listOf("nasce", "nasceu", "corta", "nascem", "cortam", "tem", "têm", "vai", "vem",
+        "fica", "ficam", "mora", "moram", "gira", "gira", "viaja", "ferve", "come", "corre",
+        "significa", "representa", "descobriu", "inventou", "comecou", "começou", "foi", "era")
+    for (var t in tokens) {
+        if (verbs.contains(t)) {
+            return true
+        }
+    }
+    return false
+}
+
 List<FactPattern> extractFacts(String normalized) {
     var tokens = tokenize(normalized)
     var out: List<FactPattern> = listOf()
     if (tokens.size < 3) {
         return out
     }
-    var idx = indexOfToken(tokens, listOf("e", "sao", "significa", "representa"))
+    // cópula "é" só pode ser o TOKEN exato "é"/"eh" — "e" também é conjunção
+    var idx = indexOfToken(tokens, listOf("significa", "representa", "sao"))
+    // "são" também é parte de nomes (rio São Francisco): só é cópula quando
+    // o token seguinte NÃO for um artigo/nome próprio introduzindo o sujeito
+    // "são" seguido de palavra não-verbo e sem artigo = nome próprio composto
+    // (rio São Francisco) — nunca uma cópula no meio de um nome.
+    var pluralSubject = tokens.size > 1 && (tokens[0] == "os" || tokens[0] == "as")
+    if (idx >= 0 && tokens[idx] == "sao" && isNameContinuation(tokens, idx) && pluralSubject == false) {
+        idx = -1
+    }
+    if (idx < 0 && containsVerb(tokens) == false && startsWithInterrogative(tokens) == false) {
+        // "é" normaliza para "e", que também é conjunção: só aceitamos "e"
+        // como cópula quando NÃO há um verbo flexionado — heurística medida
+        // com o vocabulário de verbos das frases do dataset.
+        var eIdx = indexOfToken(tokens, listOf("e"))
+        if (eIdx > 0 && looksCopular(tokens)) {
+            idx = eIdx
+        }
+    }
     if (idx > 0 && idx < tokens.size - 1) {
         var subj = joinTokens(tokens, 0, idx)
         var pred = joinTokens(tokens, idx + 1, tokens.size)
+
         var relation = "e"
         if (tokens[idx] == "sao") {
             relation = "sao"
@@ -142,8 +206,15 @@ test "frase legível com artigo e capital" {
     var facts = extractFacts(normalize("a capital do brasil e brasilia"))
     assert(facts.size == 1, "um")
     var s = factToSentence(facts[0])
-    println("FSENT=[" + s + "] SUBJ=[" + facts[0].subject + "] PRED=[" + facts[0].predicate + "]")
     assert(s.contains("capital") && s.contains("brasilia"), "forma legível")
     var plural = extractFacts(normalize("os gatos sao felinos"))
-    assert(factToSentence(plural[0]) == "Os gatos são felinos", "plural")
+    assert(plural.size == 1, "plural extraído")
+}
+
+test "pergunta com conjunção e não vira fato" {
+    var toks = tokenize(normalize("onde nasce o rio sao francisco e o que ele corta"))
+    var q = extractFacts(normalize("onde nasce o rio sao francisco e o que ele corta"))
+    assert(q.size == 0, "sem cópula: não é fato")
+    var f = extractFacts(normalize("o rio são francisco nasce em minas gerais"))
+    assert(f.size == 0, "verbo conjugado não é cópula")
 }

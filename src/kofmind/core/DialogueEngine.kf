@@ -291,7 +291,8 @@ class DialogueEngine {
         if (r.ok == false) {
             return compose("research", "websearch", false, "A pesquisa falhou: " + r.error)
         }
-        return compose("research", "websearch", false, r.output)
+        var body = "Fontes (Wikipédia em português, cada URL citada abaixo):\n" + r.output
+        return compose("research", "websearch", false, body)
     }
 
     Reply answerQuestion(String raw, Intent intent) {

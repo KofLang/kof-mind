@@ -1,0 +1,40 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.research.SearchTools
+import kofmind.research.WebSearchTool
+import kofmind.research.WikipediaPtBrProvider
+import kofmind.runtime.Fs
+
+DialogueEngine citationEngine() {
+    var dir = "/tmp/km-cite"
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(WebSearchTool(WikipediaPtBrProvider()))
+    return DialogueEngine(store, reg, AuditLog(dir), "mel")
+}
+
+test "pesquisa cita a fonte e a URL" {
+    var eng = citationEngine()
+    var r = eng.respond("pesquise fotossíntese")
+    println("CITE-1=" + r.text.substring(0, 80))
+    assert(r.text.contains("Fontes") || r.text.contains("fonte"), "declara a fonte")
+    assert(r.text.contains("https://"), "tem URL")
+    assert(r.text.contains("Fotoss"), "tem o assunto")
+}
+
+test "resposta à pergunta desconhecida cita Wikipédia" {
+    var eng = citationEngine()
+    var r = eng.respond("Quem foi Ada Lovelace?")
+    println("CITE-2=" + r.text.substring(0, 70))
+    assert(r.text.contains("Wikipédia") || r.text.contains("wikipedia"), "nomeia a fonte")
+    assert(r.text.contains("https://"), "URL presente")
+}

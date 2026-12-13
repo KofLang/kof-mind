@@ -26,7 +26,7 @@ sem chave o agente roda offline com memória + ferramentas (nunca finge LLM).
 
 ```
 você> aprenda que a capital do Brasil é Brasília
-kof-mind> Aprendi 1 fato(s): A capital da capital do Brasil é brasília. Fonte: você (confiança 0.6).
+kof-mind> Aprendi 1 fato(s): A capital do brasil é brasília. Fonte: você (confiança 0.6).
 você> qual é a capital do Brasil?
 kof-mind> Segundo o que sei: A capital do brasil é brasília (fonte: user).
 você> qual é a capital do Japão?          # não sabe: vai à pesquisa, não responde o Brasil

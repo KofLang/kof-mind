@@ -1,6 +1,7 @@
 package kofmind.memory
 
 import kofmind.core.Text
+import kofmind.runtime.Json
 
 // Memória de longo prazo: entrada imutável com procedência.
 // kinds: episodic (interações) | declarative (fatos) | semantic (conceitos)
@@ -22,6 +23,27 @@ record ScoredEntry(MemoryEntry entry, Double score)
 // mesmo frame que cria o diretório pode descartar escritas de terceiros.
 // O reset de sessão é explícito via MemoryStore.reset(dir), que delega a
 // deleção a um helper com o path já montado.
+// Kof4j#1228: decodificação por campo (o json.decode<T> de record de lib não
+// linka no native). Linha sem id/text é rejeitada.
+MemoryEntry? decodeEntry(String line) {
+    var id = fieldOf(line, "id")
+    var text = fieldOf(line, "text")
+    if (id.length() == 0 || text.length() == 0) {
+        return null
+    }
+    return MemoryEntry(
+        id,
+        fieldOf(line, "kind"),
+        text,
+        fieldOf(line, "topic"),
+        fieldOf(line, "source"),
+        doubleOf(line, "confidence"),
+        longOf(line, "ts"),
+        fieldOf(line, "entities"),
+        boolOf(line, "hypothesis")
+    )
+}
+
 class MemoryStore {
     List<MemoryEntry> items
     String path
@@ -42,11 +64,11 @@ class MemoryStore {
                 var lines = raw.split("\n")
                 for (var line in lines) {
                     if (line.trim().length() > 0) {
-                        try {
-                            var e = json.decode<MemoryEntry>(line)
+                        var e = decodeEntry(line)
+                        if (e != null) {
                             this.items.add(e)
-                        } catch (String err) {
-                            log.warn("memoria: linha invalida ignorada: " + err)
+                        } else {
+                            log.warn("memoria: linha invalida ignorada")
                         }
                     }
                 }

@@ -30,3 +30,33 @@
 kof run src/Main.kf --bench
 kof profile src/Main.kf --bench
 ```
+
+## Binário nativo (x86-64)
+
+> medido 13/12/2026 · `kof build src/Main.kf --target native` + `/usr/bin/time -v`
+
+| métrica | valor |
+|---|---|
+| tamanho do binário | ~812 KB |
+| RSS máximo (sessão batch com learn + ask + calculator) | **8,5 MB** |
+| tempo total da sessão | **60 ms** |
+| meta de ≤256 MB | ✅ atingida com margem de ~30x |
+
+Como rodar no nativo (contorno de #1230/#1231 documentado no README):
+
+```bash
+kof build src/Main.kf --target native --output build/native
+printf 'oi\naprenda que ...\n' > ~/.kofmind/in.txt
+~/.kofmind/../build/native/Default/Main
+```
+
+O treino da rede neural fica opt-in (`KOFMIND_NEURAL=1`) porque sem JIT a
+interpretação de pesos custa ~45 s no nativo (no JVM: ~1,3 s).
+
+## Bloqueios nativos encontrados (issues Kof4j)
+
+- #1227 — `run/build` sem `--module-root` (contornado: entrypoint na raiz `src/Main.kf`).
+- #1228 — `json.decode<Record>` de record em outro pacote não linka (contornado: leitor por campo `kofmind.runtime.Json`).
+- #1229 — `List.join` chamado de pacote de lib não linka (contornado: concat manual).
+- #1230 — `readLine()` devolve null no nativo (contornado: sessão por arquivo `in.txt`).
+- #1231 — `main(args)` recebe lista vazia no nativo (mesmo contorno).

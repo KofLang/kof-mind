@@ -137,7 +137,17 @@ class Vocab {
     }
 
     String saveJson() {
-        return json.encode(this.terms.join("\n"))
+        var out = ""
+        var first = true
+        for (var t in this.terms) {
+            if (first) {
+                first = false
+                out = t
+            } else {
+                out += "\n" + t
+            }
+        }
+        return json.encode(out)
     }
 }
 

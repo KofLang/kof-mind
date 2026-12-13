@@ -1,0 +1,162 @@
+package kofmind.runtime
+
+// JSON mínimo por campo (Kof4j#1228): o alvo native não linka quando
+// `json.decode<Record>()` referencia um record declarado em OUTRO pacote
+// (undefined reference ao <pkg>_<Rec>_init_0). O JVM funciona; o native não.
+// Este leitor extrai campos primitivos de um objeto JSON plano sem emitir o
+// decoder tipado — usado pela memória e pelo dataset.
+
+Bool isStringColon(String s, Int i) {
+    if (i + 1 >= s.length()) {
+        return false
+    }
+    return s.charAt(i) == '"' && s.charAt(i + 1) == ':'
+}
+
+record RawField(String key, String value, Bool isString)
+
+// lê o valor do campo `key` (string ou número/bool) do objeto JSON `body`
+String fieldOf(String body, String key) {
+    var marker = "\"" + key + "\":"
+    var p = body.indexOf(marker)
+    if (p < 0) {
+        return ""
+    }
+    var i = p + marker.length()
+    var n = body.length()
+    if (i < n && body.charAt(i) == '"') {
+        i = i + 1
+        var acc = ""
+        while (i < n) {
+            var ch = body.charAt(i)
+            if (ch == '\\' && i + 1 < n) {
+                var nx = body.charAt(i + 1)
+                if (nx == 'n') {
+                    acc += "\n"
+                } else if (nx == 't') {
+                    acc += "\t"
+                } else if (nx == 'u' && i + 5 < n) {
+                    acc += String.valueOf(hexCode(body.substring(i + 2, i + 6)) as Char)
+                    i = i + 6
+                    continue
+                } else {
+                    acc += String.valueOf(nx)
+                }
+                i = i + 2
+            } else if (ch == '"') {
+                return acc
+            } else {
+                acc += String.valueOf(ch)
+                i = i + 1
+            }
+        }
+        return acc
+    }
+    // número/bool/literal: pula espaços e lê até o separador
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\t')) {
+        i = i + 1
+    }
+    if (i < n && body.charAt(i) == '"') {
+        return fieldStringTail(body, i + 1)
+    }
+    var num = ""
+    while (i < n) {
+        var ch = body.charAt(i)
+        // literal null deixa o campo ausente (tratado como vazio)
+        if (ch == ',' || ch == '}' || ch == ' ' || ch == ']') {
+            if (num == "null") {
+                return ""
+            }
+            return num
+        }
+        num += String.valueOf(ch)
+        i = i + 1
+    }
+    return num
+}
+
+// lê a string JSON a partir do primeiro char após a aspa de abertura
+String fieldStringTail(String body, Int start) {
+    var i = start
+    var n = body.length()
+    var acc = ""
+    while (i < n) {
+        var ch = body.charAt(i)
+        if (ch == '\\' && i + 1 < n) {
+            var nx = body.charAt(i + 1)
+            if (nx == 'n') {
+                acc += "\n"
+            } else if (nx == 't') {
+                acc += "\t"
+            } else if (nx == 'u' && i + 5 < n) {
+                acc += String.valueOf(hexCode(body.substring(i + 2, i + 6)) as Char)
+                i = i + 6
+                continue
+            } else {
+                acc += String.valueOf(nx)
+            }
+            i = i + 2
+        } else if (ch == '"') {
+            return acc
+        } else {
+            acc += String.valueOf(ch)
+            i = i + 1
+        }
+    }
+    return acc
+}
+
+Int hexCode(String h) {
+    var v = 0
+    for (var c in h.toCharArray()) {
+        var code = c as Int
+        var d = -1
+        if (code >= 48 && code <= 57) {
+            d = code - 48
+        } else if (code >= 97 && code <= 102) {
+            d = code - 87
+        } else if (code >= 65 && code <= 70) {
+            d = code - 55
+        } else {
+            return 0
+        }
+        v = v * 16 + d
+    }
+    return v
+}
+
+Bool boolOf(String body, String key) {
+    return fieldOf(body, key) == "true"
+}
+
+Double doubleOf(String body, String key) {
+    return math.parseDoubleOrDefault(fieldOf(body, key), 0.0)
+}
+
+Long longOf(String body, String key) {
+    return math.parseLongOrDefault(fieldOf(body, key), 0L)
+}
+
+Int intOf(String body, String key) {
+    return math.parseIntOrDefault(fieldOf(body, key), 0)
+}
+
+test "campo string com escape" {
+    var body = "{\"text\":\"olá \\\"mundo\\\"\",\"n\":3}"
+    assert(fieldOf(body, "text") == "olá \"mundo\"", "escape")
+    assert(intOf(body, "n") == 3, "int")
+}
+
+test "campo unicode e booleano" {
+    var body = "{\"t\":\"Fran\\u00e7a\",\"ok\":true,\"c\":0.75,\"ts\":1797}"
+    assert(fieldOf(body, "t") == "França", "unicode")
+    assert(boolOf(body, "ok"), "bool")
+    assert(doubleOf(body, "c") == 0.75, "double")
+    assert(longOf(body, "ts") == 1797L, "long")
+}
+
+test "campo ausente" {
+    assert(fieldOf("{\"a\":\"1\"}", "b") == "", "ausente")
+    assert(boolOf("{\"a\":\"1\"}", "b") == false, "bool ausente")
+}
+

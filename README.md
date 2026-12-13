@@ -15,6 +15,7 @@ kof run src/Main.kf --once "quem é você?"  # uma resposta e sai
 kof run src/Main.kf --neural               # relatório da rede + amostras
 kof run src/Main.kf --bench                # benchmarks de latência
 kof run src/Main.kf --serve 8787           # API HTTP (POST /chat, GET /health, /memory)
+kof build src/Main.kf --target native --output build/native   # binário nativo (~8,5 MB RSS)
 kof test src --tests-only --module-root src   # suíte (35 arquivos, 2500+ testes)
 ```
 
@@ -64,7 +65,7 @@ Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 | 3 — ferramentas | ✅ registry, calculator, filesystem, http, planner com 8 estados e permissões |
 | 4 — pesquisa | ✅ Wikipédia live, sanitização anti-injection, Gemini opcional |
 | 5 — neural | ✅ GRU + Word2Vec + classificador (20k params, treino ~1s), dataset com procedência |
-| 6 — otimização | ✅ benchmarks; nativo pendente (bloqueio de toolchain, ver abaixo) |
+| 6 — otimização | ✅ benchmarks; binário nativo x86-64 roda (8,5 MB RSS, 60 ms) |
 
 ## Issues de bloqueio abertas no Kof
 
@@ -74,3 +75,7 @@ Repros medidos em [KofLang/Kof4j](https://github.com/KofLang/Kof4j):
 - [#1225](https://github.com/KofLang/Kof4j/issues/1225) — `val` como nome dá PARSE037 genérico.
 - [#1226](https://github.com/KofLang/Kof4j/issues/1226) — escrita/append seguinte a `delete` em helper some do disco.
 - [#1227](https://github.com/KofLang/Kof4j/issues/1227) — `kof run/build` sem `--module-root`.
+- [#1228](https://github.com/KofLang/Kof4j/issues/1228) — nativo: `json.decode<Record>` de outro pacote não linka.
+- [#1229](https://github.com/KofLang/Kof4j/issues/1229) — nativo: `List.join` de pacote de lib não linka.
+- [#1230](https://github.com/KofLang/Kof4j/issues/1230) — nativo: `readLine()` devolve null.
+- [#1231](https://github.com/KofLang/Kof4j/issues/1231) — nativo: `main(args)` recebe lista vazia.

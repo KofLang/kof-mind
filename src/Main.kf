@@ -36,14 +36,18 @@ String kmHomeDir() {
     return user + "/.kofmind"
 }
 
-ToolRegistry kmRegistry(MemoryStore store, String home) {
+// pesos de rede pesados/opcionais por alvo: no native o custo de boot é o
+// treino e o HTML da busca; o registry base é o mesmo.
+ToolRegistry kmRegistry(MemoryStore store, String home, Int profile) {
     var reg = ToolRegistry()
     reg.register(CalculatorTool())
     reg.register(MemoryTool(store))
     reg.register(FileSystemTool(home + "/files"))
-    reg.register(HttpClientTool())
-    reg.register(WebSearchTool(WikipediaPtBrProvider()))
-    reg.register(WebReaderTool())
+    if (profile != 0) {
+        reg.register(HttpClientTool())
+        reg.register(WebSearchTool(WikipediaPtBrProvider()))
+        reg.register(WebReaderTool())
+    }
     return reg
 }
 
@@ -51,15 +55,56 @@ DialogueEngine kmEngine(String home) {
     Directory(home).createDirectories()
     var store = MemoryStore(home)
     store.load()
-    var engine = DialogueEngine(store, kmRegistry(store, home), AuditLog(home), "mel")
-    // rede neural de intenções: treina do dataset autoral no boot (~1s).
-    // Se o dataset não estiver disponível, o motor fica só nas regras.
-    try {
-        engine.useNeural(trainBridge("data/train/intents-ptbr.jsonl"))
-    } catch (String e) {
-        log.warn("rede neural indisponível, usando regras: " + e)
+    var profile = 1
+    var only = config.env("KOFMIND_ONLINE")
+    if (only == null) {
+        only = "1"
+    }
+    if (only == "0") {
+        profile = 0
+    }
+    var engine = DialogueEngine(store, kmRegistry(store, home, profile), AuditLog(home), "mel")
+    // rede neural de intenções: treina do dataset autoral no boot (~1s no JVM).
+    // No binário nativo o treino é lento (interpretação de pesos sem JIT):
+    // desligado por padrão, habilitável com KOFMIND_NEURAL=1.
+    var neuralOn = config.bool("kofmind.neural", false)
+    var neuralEnv = config.env("KOFMIND_NEURAL")
+    if (neuralEnv != null && neuralEnv == "1") {
+        neuralOn = true
+    }
+    if (neuralOn) {
+        try {
+            engine.useNeural(trainBridge("data/train/intents-ptbr.jsonl"))
+        } catch (String e) {
+            log.warn("rede neural indisponível, usando regras: " + e)
+        }
     }
     return engine
+}
+
+// lê todas as linhas de stdin (pode ser nenhuma)
+List<String> stdinLines() {
+    var out: List<String> = listOf()
+    var l = readLine()
+    while (l != null) {
+        out.add(l)
+        l = readLine()
+    }
+    return out
+}
+
+List<String> fileLines(String path) {
+    var out: List<String> = listOf()
+    var f = File(path)
+    if (f.exists()) {
+        var raw = f.readText()
+        if (raw != null) {
+            for (var ln in raw.split("\n")) {
+                out.add(ln)
+            }
+        }
+    }
+    return out
 }
 
 String kmHelp() {
@@ -112,19 +157,42 @@ main(args: List<String>) {
         return
     }
 
+    if (args.size >= 1) {
+        // modo batch (também o único modo útil no native, Kof4j#1230):
+        // cada argumento é uma mensagem respondida em sequência.
+        for (var m in args) {
+            var rb = engine.respond(m)
+            println("você> " + m)
+            println("kof-mind> " + rb.text)
+        }
+        return
+    }
+
     println("Kof Mind — mente pensante em Kof (sem Transformers)")
     println("dados em " + home + " — digite 'sair' para terminar, 'ajuda' para os comandos")
-    while (true) {
-        print("você> ")
-        var line = readLine()
-        if (line == null) {
-            println("\naté logo.")
-            return
+    print("você> ")
+    // Kof4j#1230 (native: readLine devolve null) + #1231 (native: args vazio):
+    // no native a sessão é lida de stdin OU do arquivo em $KOFMIND_HOME/in.txt.
+    var pending = stdinLines()
+    if (pending.size == 0) {
+        pending = fileLines(home + "/in.txt")
+    }
+    if (pending.size > 0) {
+        for (var m in pending) {
+            var tm = m.trim()
+            if (tm == "sair" || tm == "exit") {
+                break
+            }
+            if (tm.length() > 0) {
+                var rb = engine.respond(tm)
+                println("kof-mind> " + rb.text)
+            }
         }
+        return
+    }
+    var line = readLine()
+    while (line != null) {
         var t = line.trim()
-        if (t.length() == 0) {
-            continue
-        }
         if (t == "sair" || t == "exit") {
             var bye = engine.respond("tchau")
             println("kof-mind> " + bye.text)
@@ -132,9 +200,12 @@ main(args: List<String>) {
         }
         if (t == "ajuda" || t == "help") {
             println(kmHelp())
-            continue
+        } else if (t.length() > 0) {
+            var r = engine.respond(t)
+            println("kof-mind> " + r.text)
         }
-        var r = engine.respond(t)
-        println("kof-mind> " + r.text)
+        print("você> ")
+        line = readLine()
     }
+    println("\naté logo.")
 }

@@ -158,7 +158,7 @@ class Gru {
         parts.add(vecJson(this.br))
         parts.add(vecJson(this.bxn))
         parts.add(vecJson(this.bhn))
-        return String.valueOf(this.inputSize) + "," + String.valueOf(this.hidden) + "|" + parts.join(";")
+        return String.valueOf(this.inputSize) + "," + String.valueOf(this.hidden) + "|" + joinSemicolon(parts)
     }
 }
 
@@ -217,7 +217,22 @@ String matJson(List<List<Double>> m) {
     for (var row in m) {
         parts.add(vecJson(row))
     }
-    return parts.join(";")
+    return joinSemicolon(parts)
+}
+
+// Kof4j#1229: List.join não linka em pacote de lib no native
+String joinSemicolon(List<String> parts) {
+    var out = ""
+    var first = true
+    for (var p in parts) {
+        if (first) {
+            first = false
+            out = p
+        } else {
+            out += ";" + p
+        }
+    }
+    return out
 }
 
 test "gru: forward produz estado de tamanho hidden" {

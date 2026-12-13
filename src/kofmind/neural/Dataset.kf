@@ -1,6 +1,7 @@
 package kofmind.neural
 
 import kofmind.neural.Example
+import kofmind.runtime.Json
 
 // Carregador do dataset JSON Lines (text/label/fonte/licenca).
 record DatasetRow(String text, String label, String fonte, String licenca)
@@ -26,19 +27,17 @@ Dataset loadIntentDataset(String path) {
         if (t.length() == 0) {
             continue
         }
-        try {
-            var row = json.decode<DatasetRow>(t)
-            if (row.text == null || row.label == null || row.fonte == null || row.licenca == null) {
-                invalid = invalid + 1
-            } else if (row.text.length() == 0 || row.label.length() == 0) {
-                invalid = invalid + 1
-            } else {
-                examples.add(Example(row.text, row.label))
-                var src = row.fonte + " (" + row.licenca + ")"
-                provenance.put(src, String.valueOf(intOfOrZero(provenance.get(src)) + 1))
-            }
-        } catch (String e) {
+        // Kof4j#1228: decodificação por campo (json.decode<T> de lib não linka no native)
+        var text = fieldOf(t, "text")
+        var label = fieldOf(t, "label")
+        var fonte = fieldOf(t, "fonte")
+        var licenca = fieldOf(t, "licenca")
+        if (text.length() == 0 || label.length() == 0 || fonte.length() == 0 || licenca.length() == 0) {
             invalid = invalid + 1
+        } else {
+            examples.add(Example(text, label))
+            var src = fonte + " (" + licenca + ")"
+            provenance.put(src, String.valueOf(intOfOrZero(provenance.get(src)) + 1))
         }
     }
     return Dataset(examples, provenance, invalid)

@@ -69,3 +69,20 @@ test "contradição: expressão afirmativa também detecta" {
     println("CONTRA5=" + r.text)
     assert(r.text.contains("contradi") || r.text.contains("substitu") || r.text.contains("antes"), "detecta no fato afirmado")
 }
+
+test "sujeito composto com 'do' interno é preservado e recuperado" {
+    var eng = contradictionEngine("km-contra6")
+    var l = eng.respond("Aprenda que a capital do estado de Pernambuco é Recife")
+    assert(l.text.contains("estado"), "mantém 'estado'")
+    var q = eng.respond("Qual é a capital do estado de Pernambuco?")
+    println("COMPOSTO=" + q.text)
+    assert(q.text.contains("recife"), "recupera pelo sujeito composto")
+}
+
+test "falha de pesquisa não inventa resposta" {
+    var eng = contradictionEngine("km-contra7")
+    // host inválido via store isolado: o engine sem tool de pesquisa responde honesto
+    var r = eng.respond("Qual é a capital de Marte?")
+    println("HONESTO=" + r.intent + " :: " + r.text)
+    assert(r.text.contains("Não sei") || r.text.contains("Não encontrei") || r.text.contains("Entendi"), "honesto")
+}

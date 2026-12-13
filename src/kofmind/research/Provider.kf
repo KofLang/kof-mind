@@ -21,13 +21,22 @@ interface SearchProvider {
 // ---------- Wikipedia PT-BR ----------
 // search: action=query&list=search → títulos + snippet (com <span> removível)
 // extract: action=query&prop=extracts&explaintext=1&exintro=1 → parágrafo inicial
+// host configurável (config 'kofmind.wiki.host') para testes de degradação
+String wikiBase() {
+    var h = config.str("kofmind.wiki.host", "pt.wikipedia.org")
+    if (h == null || h.length() == 0) {
+        return "pt.wikipedia.org"
+    }
+    return h
+}
+
 String wikiSearchUrl(String query, Int limit) {
-    return "https://pt.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit="
+    return "https://" + wikiBase() + "/w/api.php?action=query&list=search&format=json&srlimit="
         + String.valueOf(limit) + "&srsearch=" + encoding.urlEncode(query)
 }
 
 String wikiExtractUrl(String title) {
-    return "https://pt.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=1&format=json&titles="
+    return "https://" + wikiBase() + "/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=1&format=json&titles="
         + encoding.urlEncode(title)
 }
 
@@ -180,3 +189,11 @@ test "decode unicode json" {
 }
 
 
+
+test "host de pesquisa configurável (degradação testável)" {
+    var base = wikiBase()
+    assert(base.length() > 0, "host padrão presente")
+    var u = wikiSearchUrl("teste", 2)
+    assert(u.contains("/w/api.php"), "endpoint")
+    assert(u.contains("srlimit=2"), "limite aplicado")
+}

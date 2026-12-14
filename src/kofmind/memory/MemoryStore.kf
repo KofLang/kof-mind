@@ -48,6 +48,11 @@ class MemoryStore {
     List<MemoryEntry> items
     String path
     String dirPath
+    // índice invertido: token -> posições das entradas (fase 8, escala).
+    // Evita ressanear 5000+ entradas por pergunta: só os candidatos que
+    // compartilham algum token são pontuados.
+    Map<String, List<Int>> postings
+    List<List<String>> docs
 
     constructor(String dirPath) {
         this.dirPath = dirPath
@@ -57,6 +62,8 @@ class MemoryStore {
 
     void load() {
         this.items = listOf()
+        this.postings = mapOf()
+        this.docs = listOf()
         var f = File(this.path)
         if (f.exists()) {
             var raw = f.readText()
@@ -73,6 +80,35 @@ class MemoryStore {
                     }
                 }
             }
+        }
+        // índice construído UMA vez no load (antes caía na 1ª busca)
+        this.reindex()
+    }
+
+    // reconstrói o índice invertido a partir de items
+    void reindex() {
+        this.postings = mapOf()
+        this.docs = listOf()
+        var i = 0
+        while (i < this.items.size) {
+            var e = this.items.get(i)
+            var toks = tokenize(normalize(e.text + " " + e.topic + " " + e.entities))
+            var uniq: List<String> = listOf()
+            for (var t in toks) {
+                if (uniq.contains(t) == false) {
+                    uniq.add(t)
+                    var pl = this.postings.get(t)
+                    if (pl == null) {
+                        var fresh: List<Int> = listOf()
+                        fresh.add(i)
+                        this.postings.put(t, fresh)
+                    } else {
+                        pl.add(i)
+                    }
+                }
+            }
+            this.docs.add(uniq)
+            i = i + 1
         }
     }
 
@@ -96,7 +132,24 @@ class MemoryStore {
 
     MemoryEntry remember(String kind, String text, String topic, String source, Double confidence, String entities, Bool hypothesis) {
         var e = MemoryEntry(this.nextId(), kind, text, topic, source, confidence, time.now(), entities, hypothesis)
+        var idx = this.items.size
         this.items.add(e)
+        // índice incremental: só a entrada nova entra nos postings
+        var uniq: List<String> = listOf()
+        for (var t in tokenize(normalize(text + " " + topic + " " + entities))) {
+            if (uniq.contains(t) == false) {
+                uniq.add(t)
+                var pl = this.postings.get(t)
+                if (pl == null) {
+                    var fresh: List<Int> = listOf()
+                    fresh.add(idx)
+                    this.postings.put(t, fresh)
+                } else {
+                    pl.add(idx)
+                }
+            }
+        }
+        this.docs.add(uniq)
         this.persistAppend(e)
         return e
     }
@@ -117,6 +170,7 @@ class MemoryStore {
         }
         if (removed) {
             this.items = kept
+            this.reindex()
             this.saveAll()
         }
         return removed
@@ -134,15 +188,46 @@ class MemoryStore {
 
     // busca por sobreposição léxica normalizada (v1 semântica; Fase 5 pluga embeddings)
     List<ScoredEntry> search(String query, Int limit) {
+        if (this.docs.size != this.items.size) {
+            this.reindex()
+        }
         var q = normalize(query)
         var qTokens = tokenize(q)
+        // candidatos: entradas que compartilham ao menos um token da pergunta
+        var seen: List<Int> = listOf()
+        for (var t in qTokens) {
+            var pl = this.postings.get(t)
+            if (pl != null) {
+                for (var idx in pl) {
+                    if (seen.contains(idx) == false) {
+                        seen.add(idx)
+                    }
+                }
+            }
+        }
         var scored: List<ScoredEntry> = listOf()
-        for (var e in this.items) {
-            var doc = tokenize(normalize(e.text + " " + e.topic + " " + e.entities))
-            var jac = overlapScore(qTokens, doc)
-            var cont = containmentScore(qTokens, doc)
-            // assimétrico: fração da PERGUNTA coberta pelo documento vale mais
-            // que Jaccard simétrico (perguntas são curtas por natureza)
+        var ci = 0
+        while (ci < seen.size) {
+            var idxE = seen.get(ci)
+            var e = this.items.get(idxE)
+            var doc = this.docs.get(idxE)
+            // conta tokens compartilhados uma vez (sem reconstruir conjuntos)
+            var hit = 0
+            var uniqQ: List<String> = listOf()
+            for (var t in qTokens) {
+                if (uniqQ.contains(t) == false) {
+                    uniqQ.add(t)
+                    if (doc.contains(t)) {
+                        hit = hit + 1
+                    }
+                }
+            }
+            if (hit == 0) {
+                ci = ci + 1
+                continue
+            }
+            var cont = hit * 1.0 / (uniqQ.size * 1.0)
+            var jac = hit * 1.0 / (uniqQ.size + doc.size - hit) * 1.0
             var s = jac
             if (cont * 0.75 > s) {
                 s = cont * 0.75
@@ -150,6 +235,7 @@ class MemoryStore {
             if (s > 0.0) {
                 scored.add(ScoredEntry(e, s * e.confidence))
             }
+            ci = ci + 1
         }
         return topScored(scored, limit)
     }
@@ -196,6 +282,7 @@ class MemoryStore {
             }
         }
         this.items = kept
+        this.reindex()
         // contradições por tópico: só a maior confiança segue como fato
         var topics: List<String> = listOf()
         for (var e in this.items) {

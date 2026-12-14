@@ -123,3 +123,17 @@ fine-tune com LR menor apenas nas linhas transferidas.
 - **Sem vazamento:** o dataset não mudou (git limpo no arquivo) e a divisão tem o mesmo fingerprint.
 - **Estabilidade:** gradiente bruto de norma 206 é clipado para 1.0; após 200 épocas os pesos continuam finitos e a predição segue correta; a matriz de recorrência `uz` se move (Δ 0.054), provando que os pesos da GRU recebem gradiente (antes: Δ 0.0).
 - **Sem clipping a GRU degradava** (dev caiu para <0.75 com o mesmo lr) — o clipping e o lr reduzido foram necessários e estão medidos.
+
+## Memória: índice invertido (fase 8, escala)
+
+> medido 14/12/2026 · 5000 entradas (787 KB) · `MemoryScaleTest`
+
+| operação | antes (varredura linear) | depois (índice) |
+|---|---|---|
+| primeira busca | 113 ms | **42 ms** |
+| busca difusa (tokens em todas as entradas) | 74 ms | **30 ms** |
+| load (inclui indexação única) | 63 ms | 148 ms |
+
+O custo do índice foi movido do primeiro uso para o `load` (uma vez), que é
+o comportamento correto: pagar no boot, não na primeira pergunta do usuário.
+Busca por entrada compartilhada não é reconstruída a cada comparação.

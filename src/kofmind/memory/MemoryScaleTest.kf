@@ -1,0 +1,50 @@
+package kofmind.memory
+
+import kofmind.memory.MemoryStore
+import kofmind.memory.MemoryEntry
+import kofmind.runtime.Fs
+
+// Mede o custo real do load() hoje: com N entradas o arquivo é relido inteiro
+// e todas as linhas são parseadas. Este teste trava a escala para a troca por
+// banco de dados (fase 8, pedido do mantenedor).
+
+test "carga de memória: 5000 entradas" {
+    var dir = "/tmp/km-scale"
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var out = ""
+    var i = 0
+    while (i < 5000) {
+        var e = MemoryEntry("id" + String.valueOf(i), "declarative", "fato numero " + String.valueOf(i), "topico " + String.valueOf(i), "user", 0.8, 1, "", false)
+        out += json.encode(e) + "\n"
+        i = i + 1
+    }
+    File(dir + "/memory.jsonl").writeText(out)
+    var size = File(dir + "/memory.jsonl").size()
+    var t0 = time.now()
+    var s2 = MemoryStore(dir)
+    s2.load()
+    var t1 = time.now()
+    println("SCALE entradas=" + String.valueOf(s2.count()) + " bytes=" + String.valueOf(size) + " load_ms=" + String.valueOf(t1 - t0))
+    assert(s2.count() == 5000, "carregou tudo")
+}
+
+test "busca seletiva sobre 5000 entradas (índice)" {
+    var s = MemoryStore("/tmp/km-scale")
+    s.load()
+    var t0 = time.now()
+    var hits = s.search("topico 4321", 3)
+    var t1 = time.now()
+    println("SCALE seletiva_ms=" + String.valueOf(t1 - t0) + " hits=" + String.valueOf(hits.size))
+    assert(hits.size > 0, "achou")
+}
+
+test "busca difusa sobre 5000 entradas (pior caso)" {
+    var s = MemoryStore("/tmp/km-scale")
+    s.load()
+    var t0 = time.now()
+    var hits = s.search("fato numero 4321", 3)
+    var t1 = time.now()
+    println("SCALE difusa_ms=" + String.valueOf(t1 - t0) + " hits=" + String.valueOf(hits.size))
+    assert(hits.size > 0, "achou")
+}

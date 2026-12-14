@@ -137,3 +137,18 @@ fine-tune com LR menor apenas nas linhas transferidas.
 O custo do índice foi movido do primeiro uso para o `load` (uma vez), que é
 o comportamento correto: pagar no boot, não na primeira pergunta do usuário.
 Busca por entrada compartilhada não é reconstruída a cada comparação.
+
+## Fase 8: ampliação do dataset com o corpus (dois experimentos)
+
+> medido 14/12/2026 · mesma seed, mesmos hiperparâmetros, BPTT ligado
+
+| dataset | n | dev | holdout externo |
+|---|---|---|---|
+| autoral | 339 | 0.859 | 19/20 |
+| + corpus com rótulos **naturais** | 388 | **0.877** | **20/20** |
+| + corpus com rótulos **arbitrários** | 627 | 0.645 | — (descartado) |
+
+Lição medida: volume de dados não compensa rótulo ruim. 49 frases com rótulo
+inequívoco (a categoria do corpus já É a intenção) renderam ganho nos dois
+critérios; 288 frases com mapeamento arbitrário (compliment→thanks…) pioraram
+a validação. O dataset final tem 388 linhas com procedência de cada fonte.

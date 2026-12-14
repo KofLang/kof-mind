@@ -337,3 +337,52 @@
 {"text": "o ferro conduz eletricidade", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
 {"text": "os pássaros têm penas", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
 {"text": "o inverno é frio", "label": "fact", "fonte": "autoral/kof-mind", "licenca": "GPL-3.0"}
+{"text": "Você gosta de algum jogo?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "O que acha do Mario?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "O que acha do Sonic?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "O que acha do Pacman?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "O que acha do Assassin's Creed?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "O que acha do League of Legends?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "O que acha do Dota 2?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Devo comprar um console?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Mario ou Sonic?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Conhece um programa chamado Discord?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Conhece um programa chamado Team Speak?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Conhece um programa chamado Skype?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Você joga em consoles?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Você acompanha o cenário de e-Sports?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Você prefere PC ou console?", "label": "research", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Saudações!", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Olá", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "E ai como vai?", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Como vai você?", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Prazer em conhecê-la.", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Como vai?", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Oi, prazer em conhece-lo.", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "É um prazer te conhecer.", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "O melhor do dia para você!", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "E aí beleza?", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "E aí suave?", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "E aí brother?", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Tudo bom?", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "E aí cara?", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "E aí mano?", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Quanto tempo!", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Fala mano", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Fala brother", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Eae mano", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Eae brother", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Eae irmão", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Eae amigo", "label": "greeting", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Como faço para  tirar pelos da roupa preta?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "o que faço para tirar manchas de gorduras no fundo do copo?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "o que faço para tirar manchas pretas no fundo do copo?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "o que faço para que meus livros não fiquem mofados e amarelados?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "o que faço para secar minhas roupas em tempos chuvosos?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Como faço iogurte caseiro natural?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "o que faço com o resto do soro do queijo?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "O zíper da minha bolsa está travando, o que faço?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Qual o município do interior do estado do Ceará que tem pontos turísticos, tais", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Qual é o nome do Ponto turístico mais conhecido em Redenção?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Será que devo ir dormir?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}
+{"text": "Será que devo fazer algum curso?", "label": "act", "fonte": "chatterbot-corpus/pt", "licenca": "BSD-3-Clause"}

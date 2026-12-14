@@ -35,3 +35,14 @@ dados pessoais, conteúdo de login.
 - **Licença:** BSD-3-Clause.
 - **Atribuição:** Gunther Cox / contribuidores do chatterbot-corpus.
 - **Uso:** respostas conversacionais diretas e treino de diálogo.
+
+### Ampliação com rótulos NATURAIS (14/12/2026)
+
+49 frases do chatterbot com rótulo inequívoco pela categoria
+(greetings→greeting, suggestions→act, games→research; licença BSD-3-Clause,
+fonte registrada em `intents-corpus-natural.jsonl`).
+
+Medido: dev 0.859 → **0.877**; holdout externo 19/20 → **20/20**.
+
+O mesmo corpus com rótulos ARBITRÁRIOS (compliment→thanks, trivia→fact…)
+**piorou** dev de 0.859 para 0.645 — descartado como experimento negativo.

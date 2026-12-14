@@ -1,0 +1,79 @@
+package kofmind.neural
+
+import kofmind.neural.Corpus
+import kofmind.neural.Word2Vec
+import kofmind.neural.IntentClassifier
+import kofmind.neural.MindReport
+import kofmind.neural.Dataset
+import kofmind.neural.Split
+
+List<String> corpusForTest() {
+    var docs = loadCorpus("data/corpus")
+    return corpusTexts(docs)
+}
+
+test "initFromVectors copia vetores de palavras compartilhadas" {
+    var texts = corpusForTest()
+    var w2v = Word2VecModel(32, 7)
+    w2v.prepare(texts)
+    w2v.train(texts, 5, 0.05, 3, 4)
+    var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
+    var c = IntentClassifier(32, 32, 7)
+    c.prepare(ds.examples)
+    var n = c.initFromVectors(w2v)
+    println("TRANSFER copiadas=" + String.valueOf(n))
+    assert(n > 10, "palavras reais compartilhadas")
+    // vetor de uma palavra transferida == vetor do w2v (cópia exata)
+    var probe = "capital"
+    if (w2v.knows(probe)) {
+        var v1 = w2v.vectorOf(probe)
+        var v2 = c.embedding[c.vocab.idOf(probe)]
+        assert(math.abs(v1[0] - v2[0]) < 1e-9, "cópia fiel")
+    }
+}
+
+// RESULTADO NEGATIVO MEDIDO (fase 8 G3): a transferência do corpus
+// enciclopédico para o classificador conversacional NÃO melhora a validação
+// em nenhuma escala (0.25..1.0): dev 0.797 sem vs 0.75-0.78 com. Motivo: as
+// palavras das frases de intenção mal existem no corpus; só stopwords são
+// transferidas. A API fica disponível como experimental, desligada por padrão.
+test "transferência medida: documenta o resultado negativo" {
+    var texts = corpusForTest()
+    var w2v = Word2VecModel(24, 2026)
+    w2v.prepare(texts)
+    w2v.train(texts, 12, 0.05, 3, 4)
+    var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
+    var split = splitDataset(ds.examples, 5)
+
+    // baseline: embeddings aleatórios (mesma seed, mesmos hiperparâmetros)
+    var c0 = IntentClassifier(24, 32, 2026)
+    c0.prepare(ds.examples)
+    var e = 0
+    while (e < 80) {
+        c0.trainEpoch(split.train, 0.08)
+        e = e + 1
+    }
+    var dev0 = c0.accuracy(split.dev)
+
+    // com transferência
+    var c1 = IntentClassifier(24, 32, 2026)
+    c1.prepare(ds.examples)
+    var n = c1.initFromVectors(w2v)
+    e = 0
+    while (e < 80) {
+        c1.trainEpoch(split.train, 0.08)
+        e = e + 1
+    }
+    var dev1 = c1.accuracy(split.dev)
+    println("DEV sem_transfer=" + String.valueOf(math.roundTo(dev0, 3)) + " com_transfer=" + String.valueOf(math.roundTo(dev1, 3)) + " n=" + String.valueOf(n))
+    // O pipeline funciona; a hipótese de melhoria foi FALSA (registrada em
+    // docs/benchmarks.md). Não afirmamos ganho onde há perda medida.
+    assert(dev0 > 0.5 && dev1 > 0.5, "pipeline de treino saudável nos dois braços")
+}
+
+test "trainMindPretrained end-to-end" {
+    var r = trainMindPretrained("data/train/intents-ptbr.jsonl", "data/corpus", 24, 32, 40, 0.08, 2026)
+    println("E2E " + r.mind.report)
+    assert(r.transferred > 10, "transferência aconteceu")
+    assert(r.mind.classifier.predict("oi") == "greeting", "predição válida")
+}

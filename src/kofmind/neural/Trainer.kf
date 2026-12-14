@@ -3,6 +3,8 @@ package kofmind.neural
 import kofmind.neural.Classifier
 import kofmind.neural.Dataset
 import kofmind.neural.Split
+import kofmind.neural.Corpus
+import kofmind.neural.Word2Vec
 import kofmind.neural.Example
 
 // Treino reproduzível: seed fixa, mesmo dataset, mesmo número de épocas.
@@ -38,6 +40,31 @@ class TrainedMind {
     Prediction classify(String text) {
         return this.classifier.forward(text)
     }
+}
+
+// Treino com transferência: embeddings inicializados pelo Word2Vec do corpus
+// real (mesma dimensão). Retorna também quantas palavras foram transferidas.
+record MindReport(TrainedMind mind, Int transferred)
+
+MindReport trainMindPretrained(String datasetPath, String corpusDir, Int embDim, Int hidden, Int epochs, Double lr, Int seed) {
+    var docs = loadCorpus(corpusDir)
+    var texts = corpusTexts(docs)
+    var w2v = Word2VecModel(embDim, seed)
+    w2v.prepare(texts)
+    w2v.train(texts, 12, 0.05, 3, 4)
+    var ds = loadIntentDataset(datasetPath)
+    var c = IntentClassifier(embDim, hidden, seed)
+    c.prepare(ds.examples)
+    var transferred = c.initFromVectors(w2v)
+    var loss = 0.0
+    var e = 0
+    while (e < epochs) {
+        loss = c.trainEpoch(ds.examples, lr)
+        e = e + 1
+    }
+    var acc = c.accuracy(ds.examples)
+    var report = "transferidas=" + String.valueOf(transferred) + " loss_final=" + String.valueOf(loss) + " acerto_treino=" + String.valueOf(acc)
+    return MindReport(TrainedMind(c, report), transferred)
 }
 
 TrainedMind trainMind(String datasetPath, Int embDim, Int hidden, Int epochs, Double lr, Int seed) {

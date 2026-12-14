@@ -90,3 +90,20 @@ Os erros remanescentes são informativos e foram absorvidos no dataset:
 "agradeço de verdade" (thanks vs statement), "o sol nasce no leste"
 (fact vs recall). Comandos de ferramenta (`divida 144 por 12`) não contam
 para a rede: no agente eles vêm da estrutura do texto.
+
+## Fase 8 G3: transferência Word2Vec → classificador (RESULTADO NEGATIVO)
+
+> medido 13/12/2026 · mesma seed/hiperparâmetros · escalas de mistura 0.25/0.5/0.75/1.0
+
+| braço | validação (dev) |
+|---|---|
+| embeddings aleatórios (baseline) | **0.797** |
+| w2v cru (escala 1.0) | 0.750 |
+| melhor escala testada (0.75) | 0.781 |
+
+Conclusão honesta: inicializar o classificador conversacional com vetores de um
+corpus enciclopédico de 140 KB **piora** a validação. As palavras das frases de
+intenção quase não ocorrem no corpus; o que é transferido são stopwords com
+vetores ruidosos. A API `initFromVectorsScaled` permanece como experimental
+desligada. Próximas hipóteses (Ciclo D): corpus conversacional realista ou
+fine-tune com LR menor apenas nas linhas transferidas.

@@ -2,6 +2,7 @@ package kofmind.neural
 
 import kofmind.neural.Vec
 import kofmind.neural.Vocab
+import kofmind.neural.Word2Vec
 import kofmind.neural.Gru
 import kofmind.core.Text
 
@@ -57,6 +58,36 @@ class IntentClassifier {
         }
         this.vocab.build(this.minCount, this.maxSubs)
         this.initPesos()
+    }
+
+    // Transferência (fase 8 G3): os embeddings do classificador começam nos
+    // vetores do Word2Vec treinado em corpus real. Palavras fora do corpus
+    // mantêm a inicialização aleatória. Só faz sentido com embDim == w2vDim.
+    Int initFromVectors(Word2VecModel w2v) {
+        return initFromVectorsScaled(w2v, 1.0)
+    }
+
+    // escala de mistura: 0 = aleatório puro, 1 = w2v cru. Vetores do corpus
+    // geral têm magnitude maior que a init aleatória (±0.1) e dominavam os
+    // primeiros gradientes — a escala controla essa herança.
+    Int initFromVectorsScaled(Word2VecModel w2v, Double scale) {
+        var copied = 0
+        var i = 2
+        while (i < this.vocab.terms.size) {
+            var term = this.vocab.terms[i]
+            if (w2v.knows(term)) {
+                var src = w2v.vectorOf(term)
+                var row = this.embedding[i]
+                var j = 0
+                while (j < row.size && j < src.size) {
+                    row.set(j, src[j] * scale + row[j] * (1.0 - scale))
+                    j = j + 1
+                }
+                copied = copied + 1
+            }
+            i = i + 1
+        }
+        return copied
     }
 
     void initPesos() {

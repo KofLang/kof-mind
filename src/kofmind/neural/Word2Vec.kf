@@ -66,6 +66,19 @@ class Word2VecModel {
         return this.noise[rng.index(this.noise.size())]
     }
 
+    // o termo existe no vocabulário treinado (não é o <unk> de fallback)
+    Bool knows(String term) {
+        var id = this.vocab.index.get(term)
+        if (id == null) {
+            return false
+        }
+        return id >= 2
+    }
+
+    Int w2vDim() {
+        return this.dim
+    }
+
     List<Double> vectorOf(String word) {
         return this.inVec[this.vocab.idOf(normalize(word))]
     }

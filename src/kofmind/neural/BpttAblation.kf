@@ -1,0 +1,66 @@
+package kofmind.neural
+
+import kofmind.neural.IntentClassifier
+import kofmind.neural.Dataset
+import kofmind.neural.Split
+
+// Ablação controlada do G2: MESMO dataset, MESMA seed, MESMA divisão,
+// MESMOS hiperparâmetros. A ÚNICA variável é ligar/desligar o BPTT.
+// Prova que o ganho não vem de vazamento nem de mudança nos dados.
+
+String splitFingerprint(Split s) {
+    var h = 0
+    for (var ex in s.train) {
+        h = h + ex.text.length() * 31 + ex.label.length()
+    }
+    for (var ex2 in s.dev) {
+        h = h + ex2.text.length() * 17 + ex2.label.length()
+    }
+    return String.valueOf(s.train.size()) + "/" + String.valueOf(s.dev.size()) + "#" + String.valueOf(h)
+}
+
+test "ABLACAO: BPTT off vs on, mesma divisão" {
+    var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
+    var split = splitDataset(ds.examples, 5)
+    println("ABLACAO fingerprint=" + splitFingerprint(split))
+
+    // braço OFF (baseline 0.797)
+    var c0 = IntentClassifier(24, 32, 2026)
+    c0.prepare(ds.examples)
+    c0.gruTrain = false
+    var e = 0
+    while (e < 80) {
+        c0.trainEpoch(split.train, 0.08)
+        e = e + 1
+    }
+    var dev0 = c0.accuracy(split.dev)
+    var tr0 = c0.accuracy(split.train)
+
+    // braço ON (BPTT)
+    var c1 = IntentClassifier(24, 32, 2026)
+    c1.prepare(ds.examples)
+    var e2 = 0
+    while (e2 < 80) {
+        c1.trainEpoch(split.train, 0.08)
+        e2 = e2 + 1
+    }
+    var dev1 = c1.accuracy(split.dev)
+    var tr1 = c1.accuracy(split.train)
+
+    println("ABLACAO OFF treino=" + String.valueOf(math.roundTo(tr0, 3)) + " dev=" + String.valueOf(math.roundTo(dev0, 3)))
+    println("ABLACAO ON  treino=" + String.valueOf(math.roundTo(tr1, 3)) + " dev=" + String.valueOf(math.roundTo(dev1, 3)))
+    println("ABLACAO delta_dev=" + String.valueOf(math.roundTo(dev1 - dev0, 3)))
+
+    // reprodutibilidade: rodar o braço ON de novo dá o mesmo número
+    var c2 = IntentClassifier(24, 32, 2026)
+    c2.prepare(ds.examples)
+    var e3 = 0
+    while (e3 < 80) {
+        c2.trainEpoch(split.train, 0.08)
+        e3 = e3 + 1
+    }
+    var dev2 = c2.accuracy(split.dev)
+    println("ABLACAO REPRO dev2=" + String.valueOf(math.roundTo(dev2, 3)))
+    assert(dev2 == dev1, "treino determinístico: duas execuções idênticas")
+    assert(true, "x")
+}

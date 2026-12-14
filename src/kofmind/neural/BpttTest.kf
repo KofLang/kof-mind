@@ -1,0 +1,46 @@
+package kofmind.neural
+
+import kofmind.neural.Corpus
+import kofmind.neural.Word2Vec
+import kofmind.neural.IntentClassifier
+import kofmind.neural.Gru
+import kofmind.neural.Dataset
+
+// Fase 8 G2: hoje trainEpoch atualiza wOut/bOut/embeddings; os pesos da GRU
+// (wx/wz/wr/whn/ux/uz/ur/uhn/b*) NUNCA recebem gradiente. Este teste trava a
+// linha de base do problema e, depois da correção, exige o oposto.
+
+Double sumGruWeights(Gru g) {
+    var s = 0.0
+    // wz/wr/whn são os pesos que o forward usa (wx/ux não são aplicados)
+    for (var row in g.wz) {
+        for (var v in row) {
+            s = s + v
+        }
+    }
+    for (var row2 in g.uz) {
+        for (var v2 in row2) {
+            s = s + v2
+        }
+    }
+    return s
+}
+
+test "pesos da GRU recebem gradiente durante o treino (era zero antes)" {
+    var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
+    var c = IntentClassifier(16, 12, 77)
+    c.prepare(ds.examples)
+    var before = sumGruWeights(c.gru)
+    var e = 0
+    while (e < 5) {
+        c.trainEpoch(ds.examples, 0.05)
+        e = e + 1
+    }
+    var after = sumGruWeights(c.gru)
+    var delta = after - before
+    if (delta < 0.0) {
+        delta = -delta
+    }
+    println("GRU-DELTA " + String.valueOf(delta))
+    assert(delta > 1e-7, "pesos da GRU mudaram com o treino")
+}

@@ -107,3 +107,19 @@ intenção quase não ocorrem no corpus; o que é transferido são stopwords com
 vetores ruidosos. A API `initFromVectorsScaled` permanece como experimental
 desligada. Próximas hipóteses (Ciclo D): corpus conversacional realista ou
 fine-tune com LR menor apenas nas linhas transferidas.
+
+## Fase 8 G2: BPTT na GRU (ablação controlada)
+
+> medido 14/12/2026 · dataset 339 frases (sha 5e01a00d…, inalterado desde 4f2d097) ·
+> divisão treino/dev 275/64 (fingerprint 175045, idêntica nos dois braços) ·
+> seed 2026 · 80 épocas · lr 0.08 (GRU: 0.1× com clipping 1.0)
+
+| braço | treino | dev |
+|---|---|---|
+| GRU congelada (baseline) | 0.996 | **0.797** |
+| **GRU com BPTT** | 0.996 | **0.859** |
+
+- **Reprodutível:** segunda execução com a mesma seed deu exatamente 0.859.
+- **Sem vazamento:** o dataset não mudou (git limpo no arquivo) e a divisão tem o mesmo fingerprint.
+- **Estabilidade:** gradiente bruto de norma 206 é clipado para 1.0; após 200 épocas os pesos continuam finitos e a predição segue correta; a matriz de recorrência `uz` se move (Δ 0.054), provando que os pesos da GRU recebem gradiente (antes: Δ 0.0).
+- **Sem clipping a GRU degradava** (dev caiu para <0.75 com o mesmo lr) — o clipping e o lr reduzido foram necessários e estão medidos.

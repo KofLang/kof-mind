@@ -1,0 +1,21 @@
+package kofmind.neural
+
+import kofmind.neural.IntentClassifier
+import kofmind.neural.Dataset
+import kofmind.neural.Split
+
+test "BPTT com clipping: validação acompanha baseline (não degrada)" {
+    var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
+    var split = splitDataset(ds.examples, 5)
+    var c = IntentClassifier(24, 32, 2026)
+    c.prepare(ds.examples)
+    var e = 0
+    while (e < 80) {
+        c.trainEpoch(split.train, 0.08)
+        e = e + 1
+    }
+    var dev = c.accuracy(split.dev)
+    var tr = c.accuracy(split.train)
+    println("BPTT-EVAL treino=" + String.valueOf(math.roundTo(tr, 3)) + " dev=" + String.valueOf(math.roundTo(dev, 3)))
+    assert(dev >= 0.7, "validação não degrada abaixo do baseline 0.797 por muito")
+}

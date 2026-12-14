@@ -27,6 +27,54 @@ Bool isStopword(String w) {
     return stops.contains(w)
 }
 
+// tem operador aritmético ou "quanto é/fica/vale" + dígitos
+Bool containsArithmetic(String normalized) {
+    var hasOp = normalized.contains("+") || normalized.contains("*") || normalized.contains("/")
+    var hasDigit = false
+    var hasQuanto = normalized.contains("quanto")
+    for (var ch in normalized.toCharArray()) {
+        var c = ch as Int
+        if (c >= 48 && c <= 57) {
+            hasDigit = true
+        }
+    }
+    var hasNumberWord = containsNumberWord(normalized)
+    if (hasDigit == false && hasNumberWord == false) {
+        return false
+    }
+    if (hasOp) {
+        return true
+    }
+    var hasMathWord = normalized.contains("vezes") || normalized.contains("mais")
+        || normalized.contains("menos") || normalized.contains("dividido") || normalized.contains(" somado")
+    if (hasQuanto && hasMathWord) {
+        return true
+    }
+    // "quanto é X" com numeral por extenso e operador
+    if (hasQuanto && hasNumberWord && normalized.contains(" e ") == false) {
+        return confirmedOperator(normalized)
+    }
+    return false
+}
+
+Bool confirmedOperator(String normalized) {
+    return normalized.contains("vezes") || normalized.contains("mais") || normalized.contains("menos")
+        || normalized.contains("dividido") || normalized.contains("ao quadrado")
+}
+
+Bool containsNumberWord(String normalized) {
+    var words = listOf(" dois", " tres", " quatro", " cinco", " seis", " sete", " oito", " nove", " dez",
+        " onze", " doze", " treze", " quatorze", " quinze", " dezesseis", " dezessete", " dezoito",
+        " dezenove", " vinte", " trinta", " quarenta", " cinquenta", " cem", " mil")
+    var padded = " " + normalized + " "
+    for (var w in words) {
+        if (padded.contains(w + " ") || padded.contains(w + "?")) {
+            return true
+        }
+    }
+    return false
+}
+
 Bool isQuestionStart(String first) {
     var qs = listOf("qual", "quais", "quem", "quando", "onde", "como", "porque", "quanto", "quantos", "por que")
     return qs.contains(first)
@@ -78,8 +126,12 @@ Intent classifyIntent(String normalized, List<String> tokens) {
     if (first == "ola" || first == "olá" || first == "oi" || first == "ei" || first == "opa") {
         return makeIntent("greeting", content, 0.9, normalized)
     }
-    if (first == "bom" && tokens.size >= 2 && (tokens[1] == "dia" || tokens[1] == "tarde" || tokens[1] == "noite")) {
-        return makeIntent("greeting", content, 0.9, normalized)
+    // "bom dia" / "boa tarde" / "boa noite"
+    if (tokens.size >= 2) {
+        var g = tokens[0] + " " + tokens[1]
+        if (g == "bom dia" || g == "boa tarde" || g == "boa noite") {
+            return makeIntent("greeting", content, 0.9, normalized)
+        }
     }
 
     // learn: ensinar algo explicitamente
@@ -119,6 +171,11 @@ Intent classifyIntent(String normalized, List<String> tokens) {
     }
     if (first == "liste" || first == "lista") {
         return makeIntent("act:filesystem_list", tailWords(tokens, 1), 0.85, normalized)
+    }
+
+    // aritmética em linguagem de pergunta: "quanto é 5+5", "quanto fica 2*8"
+    if (containsArithmetic(normalized)) {
+        return makeIntent("act:calculator", content, 0.95, normalized)
     }
 
     // pergunta

@@ -1,0 +1,62 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.runtime.Fs
+
+DialogueEngine convEngine(String d) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    return DialogueEngine(store, reg, AuditLog(dir), "mel")
+}
+
+test "saudação sem pontuação: 'boa noite'" {
+    var eng = convEngine("km-conv1")
+    var r = eng.respond("boa noite")
+    println("CONV1 intent=" + r.intent + " text=" + r.text)
+    assert(r.intent == "greeting", "reconhece boa noite")
+}
+
+test "saudação: 'bom dia', 'boa tarde'" {
+    var eng = convEngine("km-conv2")
+    assert(eng.respond("bom dia").intent == "greeting", "bom dia")
+    assert(eng.respond("boa tarde").intent == "greeting", "boa tarde")
+}
+
+test "conta aritmética em forma de pergunta vira calculadora" {
+    var eng = convEngine("km-conv3")
+    var r = eng.respond("quanto é 5+5?")
+    println("CONV3 intent=" + r.intent + " text=" + r.text)
+    assert(r.text.contains("10"), "calcula 5+5")
+}
+
+test "conta com palavras: 'quanto é dois mais dois'" {
+    var eng = convEngine("km-conv4")
+    var r = eng.respond("quanto é 2 mais 2?")
+    println("CONV4=" + r.text)
+    assert(r.text.contains("Resultado") && r.text.contains("4"), "calcula de verdade")
+}
+
+test "pergunta curta sem conteúdo não dispara pesquisa vazia" {
+    var eng = convEngine("km-conv5")
+    var r = eng.respond("qual foi?")
+    println("CONV5=" + r.text)
+    assert(r.text.contains("query") == false, "não vaza erro técnico")
+    assert(r.text.contains("Não sei") || r.text.contains("Sobre o que") || r.text.contains("sobre o quê"), "pede clareza")
+}
+
+test "follow-up curto usa o contexto da conversa" {
+    var eng = convEngine("km-conv6")
+    eng.respond("aprenda que a capital do Ceará é Fortaleza")
+    var r = eng.respond("qual foi?")
+    println("CONV6=" + r.text)
+    assert(r.text.contains("fortaleza"), "recupera do contexto")
+}

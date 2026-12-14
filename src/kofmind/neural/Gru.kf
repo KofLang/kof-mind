@@ -235,6 +235,270 @@ String joinSemicolon(List<String> parts) {
     return out
 }
 
+
+// ---- Fase 8 G2: BPTT (backprop through time) da GRU ----
+// O forward já devolve GruStep; aqui guardamos a sequência de estados e
+// propagamos dh da saída para a entrada, acumulando gradientes em cada
+// matriz. Fórmulas clássicas de GRU (Cho 2014):
+//   dh = dh' + z ⊙ dh_next
+//   dn = (1-z) ⊙ dh_next ⊙ (1 - n²)
+//   dz = dh_next ⊙ (n - h_prev) ⊙ z ⊙ (1-z)
+//   dr = ((Un·h_prev + bhn) ⊙ dh_next ⊙ (1-z) ⊙ (1-n²)) ⊙ r ⊙ (1-r)
+record BpttCache(List<List<Double>> hs, List<GruStep> steps, List<List<Double>> xs)
+
+class GruGrads {
+    List<List<Double>> wx
+    List<List<Double>> wz
+    List<List<Double>> wr
+    List<List<Double>> whn
+    List<List<Double>> ux
+    List<List<Double>> uz
+    List<List<Double>> ur
+    List<List<Double>> uhn
+    List<Double> bx
+    List<Double> bz
+    List<Double> br
+    List<Double> bxn
+    List<Double> bhn
+
+    constructor(Int input, Int hidden) {
+        this.wx = zeroMat(hidden, input)
+        this.wz = zeroMat(hidden, input)
+        this.wr = zeroMat(hidden, input)
+        this.whn = zeroMat(hidden, input)
+        this.ux = zeroMat(hidden, hidden)
+        this.uz = zeroMat(hidden, hidden)
+        this.ur = zeroMat(hidden, hidden)
+        this.uhn = zeroMat(hidden, hidden)
+        this.bx = zeros(hidden)
+        this.bz = zeros(hidden)
+        this.br = zeros(hidden)
+        this.bxn = zeros(hidden)
+        this.bhn = zeros(hidden)
+    }
+}
+
+BpttCache gruForwardCache(Gru g, List<List<Double>> xs) {
+    var hs: List<List<Double>> = listOf()
+    var steps: List<GruStep> = listOf()
+    var h = g.initState()
+    hs.add(h)
+    for (var x in xs) {
+        var step = g.step(h, x)
+        steps.add(step)
+        hs.add(step.h)
+        h = step.h
+    }
+    return BpttCache(hs, steps, xs)
+}
+
+void matVecAddInto(List<List<Double>> dst, List<Double> v, List<Double> w) {
+    var i = 0
+    while (i < dst.size) {
+        var row = dst[i]
+        var wi = w[i]
+        var j = 0
+        while (j < row.size && j < v.size) {
+            row.set(j, row[j] + wi * v[j])
+            j = j + 1
+        }
+        i = i + 1
+    }
+}
+
+void matVecTransposeAddInto(List<List<Double>> dst, List<Double> dh, List<Double> xl) {
+    var i = 0
+    while (i < dst.size && i < dh.size) {
+        var row = dst[i]
+        var d = dh[i]
+        var j = 0
+        while (j < row.size && j < xl.size) {
+            row.set(j, row[j] + d * xl[j])
+            j = j + 1
+        }
+        i = i + 1
+    }
+}
+
+void vecAddInto(List<Double> dst, List<Double> v) {
+    var i = 0
+    while (i < dst.size && i < v.size) {
+        dst.set(i, dst[i] + v[i])
+        i = i + 1
+    }
+}
+
+// dh: gradiente da saída da GRU (último h). Acumula em grads; retorna dh
+// do h inicial (não usado pelo classificador).
+List<Double> gruBackward(Gru g, BpttCache cache, List<Double> dh, GruGrads grads) {
+    var dH = dh
+    var t = cache.steps.size() - 1
+    while (t >= 0) {
+        var step = cache.steps[t]
+        var hPrev = cache.hs[t]
+        var x = cache.xs[t]
+        var z = step.z
+        var r = step.r
+        var n = step.n
+        var h = step.h
+        var det = listOf()
+        var dhPrev = zeros(g.hidden)
+        var dn = listOf()
+        var dz = listOf()
+        var dr = listOf()
+        var i = 0
+        // dn, dz, dz, dhPrev preliminar
+        var dnList: List<Double> = listOf()
+        var dzList: List<Double> = listOf()
+        var drList: List<Double> = listOf()
+        var uhnHprev = matVec(g.uhn, hPrev)
+        while (i < g.hidden) {
+            var dhi = dH[i]
+            // h' = (1-z)*n + z*hprev
+            var d1 = dhi * z[i]
+            dhPrev.set(i, d1)
+            var dnI = dhi * (1.0 - z[i]) * (1.0 - n[i] * n[i])
+            var dzI = dhi * (n[i] - hPrev[i]) * z[i] * (1.0 - z[i])
+            var drI = dhi * (1.0 - z[i]) * (uhnHprev[i] + g.bhn[i]) * (1.0 - n[i] * n[i]) * r[i] * (1.0 - r[i])
+            dnList.add(dnI)
+            dzList.add(dzI)
+            drList.add(drI)
+            i = i + 1
+        }
+        // grads das matrizes de entrada (W·x) e bias
+        matVecTransposeAddInto(grads.wz, dzList, x)
+        vecAddInto(grads.bz, dzList)
+        matVecTransposeAddInto(grads.wr, drList, x)
+        vecAddInto(grads.br, drList)
+        matVecTransposeAddInto(grads.whn, dnList, x)
+        vecAddInto(grads.bxn, dnList)
+        // Wx e bx são fixos=0 na forward (não existem), só uz/ur/uhn usam hPrev
+        matVecTransposeAddInto(grads.uz, dzList, hPrev)
+        matVecTransposeAddInto(grads.ur, drList, hPrev)
+        // Uh: gradient via r ⊙ (Un hPrev + bhn) -> dn * r
+        var dnR: List<Double> = listOf()
+        var k = 0
+        while (k < g.hidden) {
+            dnR.add(dnList[k] * r[k])
+            k = k + 1
+        }
+        matVecTransposeAddInto(grads.uhn, dnR, hPrev)
+        vecAddInto(grads.bhn, dnR)
+        // dhPrev recebe também contribuição das matrizes U
+        var dzH = matVecTranspose(g.uz, dzList)
+        var drH = matVecTranspose(g.ur, drList)
+        var dnH = matVecTranspose(g.uhn, dnR)
+        var m = 0
+        while (m < g.hidden) {
+            dhPrev.set(m, dhPrev[m] + dzH[m] + drH[m] + dnH[m])
+            m = m + 1
+        }
+        dH = dhPrev
+        t = t - 1
+    }
+    return dH
+}
+
+List<Double> matVecTranspose(List<List<Double>> m, List<Double> v) {
+    var out: List<Double> = listOf()
+    if (m.size == 0) {
+        return out
+    }
+    var cols = m[0].size()
+    var j = 0
+    while (j < cols) {
+        var s = 0.0
+        var i = 0
+        while (i < m.size && i < v.size) {
+            s = s + m[i][j] * v[i]
+            i = i + 1
+        }
+        out.add(s)
+        j = j + 1
+    }
+    return out
+}
+
+// clipping global: soma dos quadrados de todas as grads; se > maxNorm²,
+// escala tudo. Estabiliza BPTT em redes pequenas.
+Double gradsNormSq(GruGrads grads) {
+    var s = 0.0
+    s += matSumSq(grads.wz)
+    s += matSumSq(grads.wr)
+    s += matSumSq(grads.whn)
+    s += matSumSq(grads.uz)
+    s += matSumSq(grads.ur)
+    s += matSumSq(grads.uhn)
+    s += vecSumSq(grads.bz) + vecSumSq(grads.br) + vecSumSq(grads.bxn) + vecSumSq(grads.bhn)
+    return s
+}
+
+Double matSumSq(List<List<Double>> m) {
+    var s = 0.0
+    for (var row in m) {
+        for (var v in row) {
+            s = s + v * v
+        }
+    }
+    return s
+}
+
+Double vecSumSq(List<Double> v) {
+    var s = 0.0
+    for (var x in v) {
+        s = s + x * x
+    }
+    return s
+}
+
+void applyGradsClipped(Gru g, GruGrads grads, Double lr, Double maxNorm) {
+    var nsq = gradsNormSq(grads)
+    var scale = 1.0
+    if (nsq > maxNorm * maxNorm) {
+        scale = maxNorm / math.sqrt(nsq)
+    }
+    applyGradsScaled(g, grads, lr, scale)
+}
+
+void applyGrads(Gru g, GruGrads grads, Double lr) {
+    applyGradsScaled(g, grads, lr, 1.0)
+}
+
+void applyGradsScaled(Gru g, GruGrads grads, Double lr, Double scale) {
+    applyMat(g.wz, grads.wz, lr * scale)
+    applyMat(g.wr, grads.wr, lr * scale)
+    applyMat(g.whn, grads.whn, lr * scale)
+    applyMat(g.uz, grads.uz, lr * scale)
+    applyMat(g.ur, grads.ur, lr * scale)
+    applyMat(g.uhn, grads.uhn, lr * scale)
+    applyVec(g.bz, grads.bz, lr * scale)
+    applyVec(g.br, grads.br, lr * scale)
+    applyVec(g.bxn, grads.bxn, lr * scale)
+    applyVec(g.bhn, grads.bhn, lr * scale)
+}
+
+void applyMat(List<List<Double>> p, List<List<Double>> gr, Double lr) {
+    var i = 0
+    while (i < p.size && i < gr.size) {
+        var row = p[i]
+        var grow = gr[i]
+        var j = 0
+        while (j < row.size && j < grow.size) {
+            row.set(j, row[j] - lr * grow[j])
+            j = j + 1
+        }
+        i = i + 1
+    }
+}
+
+void applyVec(List<Double> p, List<Double> gr, Double lr) {
+    var i = 0
+    while (i < p.size && i < gr.size) {
+        p.set(i, p[i] - lr * gr[i])
+        i = i + 1
+    }
+}
+
 test "gru: forward produz estado de tamanho hidden" {
     var g = Gru(4, 6, 7)
     var xs: List<List<Double>> = listOf()

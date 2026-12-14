@@ -4,6 +4,8 @@ import kofmind.neural.Vec
 import kofmind.neural.Vocab
 import kofmind.neural.Word2Vec
 import kofmind.neural.Gru
+import kofmind.neural.BpttCache
+import kofmind.neural.GruGrads
 import kofmind.core.Text
 
 // Classificador de intenções treinável: média ponderada dos embeddings de
@@ -29,6 +31,8 @@ class IntentClassifier {
     Int seed
     Int minCount
     Int maxSubs
+    // ablação (fase 8 G2): false desliga o BPTT e reproduz o baseline antigo
+    Bool gruTrain
 
     constructor(Int embDim, Int hidden, Int seed) {
         this.vocab = Vocab()
@@ -42,6 +46,7 @@ class IntentClassifier {
         this.seed = seed
         this.minCount = 1
         this.maxSubs = 2000
+        this.gruTrain = true
     }
 
     // passa 1: vocabulário e rótulos
@@ -178,6 +183,14 @@ class IntentClassifier {
                 }
                 this.bOut.set(i, this.bOut[i] - lr * g)
                 i = i + 1
+            }
+            // Fase 8 G2: BPTT real — propaga gradH pela GRU e atualiza os pesos
+            if (this.gruTrain) {
+                var cache = gruForwardCache(this.gru, this.inputsFor(ex.text))
+                var grads = GruGrads(this.embDim, this.hidden)
+                gruBackward(this.gru, cache, gradH, grads)
+                // BPTT é instável com o lr da camada de saída: usa fração e clipping
+                applyGradsClipped(this.gru, grads, lr * 0.1, 1.0)
             }
             // embeddings: desce gradH projetado (aproximação da média)
             var ids = this.vocab.encode(ex.text)

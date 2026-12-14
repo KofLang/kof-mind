@@ -1,0 +1,123 @@
+package kofmind.runtime
+
+import kofmind.core.Text
+
+// Banco de diálogos (chatterbot-corpus) como memória de RESPOSTA:
+// indexado por similaridade, devolve a resposta do par mais próximo quando
+// o motor não tem conhecimento próprio. Toda resposta carrega a fonte.
+
+record DialoguePair(String pergunta, String resposta, String categoria, String fonte)
+
+class DialogueBank {
+    List<DialoguePair> pairs
+    List<List<String>> keys
+
+    constructor() {
+        this.pairs = listOf()
+        this.keys = listOf()
+    }
+
+    Int load(String path) {
+        this.pairs = listOf()
+        this.keys = listOf()
+        var f = File(path)
+        if (f.exists() == false) {
+            return 0
+        }
+        var raw = f.readText()
+        if (raw == null) {
+            return 0
+        }
+        for (var line in raw.split("\n")) {
+            var t = line.trim()
+            if (t.length() == 0) {
+                continue
+            }
+            var p = fieldOf(t, "pergunta")
+            var r = fieldOf(t, "resposta")
+            if (p.length() > 0 && r.length() > 0) {
+                this.pairs.add(DialoguePair(p, r, fieldOf(t, "categoria"), fieldOf(t, "fonte")))
+                this.keys.add(tokenize(normalize(p)))
+            }
+        }
+        return this.pairs.size()
+    }
+
+    Int size() {
+        return this.pairs.size()
+    }
+
+    // melhor par por contenção + Jaccard; devolve -1 se nada superar o limiar
+    Int bestIndex(String query, Double minScore) {
+        var qt = tokenize(normalize(query))
+        var best = -1
+        var bestScore = minScore
+        var i = 0
+        while (i < this.keys.size()) {
+            var k = this.keys.get(i)
+            var score = overlapScoreLocal(qt, k)
+            if (score > bestScore) {
+                bestScore = score
+                best = i
+            }
+            i = i + 1
+        }
+        return best
+    }
+
+    // resposta para a pergunta, ou "" quando não houver par confiável
+    String answer(String question, Double minScore) {
+        var idx = this.bestIndex(question, minScore)
+        if (idx < 0) {
+            return ""
+        }
+        return this.pairs[idx].resposta
+    }
+
+    DialoguePair pairAt(Int idx) {
+        return this.pairs[idx]
+    }
+}
+
+Double overlapScoreLocal(List<String> a, List<String> b) {
+    if (a.size() == 0 || b.size() == 0) {
+        return 0.0
+    }
+    var hit = 0
+    for (var t in a) {
+        if (b.contains(t)) {
+            hit = hit + 1
+        }
+    }
+    var jac = hit * 1.0 / (a.size + b.size - hit) * 1.0
+    var cont = hit * 1.0 / (a.size * 1.0)
+    if (cont * 0.8 > jac) {
+        return cont * 0.8
+    }
+    return jac
+}
+
+test "banco carrega e responde par exato" {
+    var b = DialogueBank()
+    var n = b.load("data/dialogos/chatterbot-ptbr.jsonl")
+    println("BANK pares=" + String.valueOf(n))
+    assert(n > 300, "corpus carregado")
+    var r = b.answer("Oi", 0.9)
+    assert(r.length() > 0, "acha resposta para Oi")
+}
+
+test "banco recusa quando nada é confiável" {
+    var b = DialogueBank()
+    b.load("data/dialogos/chatterbot-ptbr.jsonl")
+    var r = b.answer("qual a capital do Butão", 0.75)
+    assert(r.length() == 0, "não inventa par distante")
+}
+
+test "fonte é preservada" {
+    var b = DialogueBank()
+    b.load("data/dialogos/chatterbot-ptbr.jsonl")
+    var idx = b.bestIndex("Oi", 0.9)
+    assert(idx >= 0, "achou")
+    assert(b.pairAt(idx).fonte.contains("chatterbot"), "fonte identificada")
+    assert(b.pairs[idx].categoria.length() > 0, "categoria presente")
+}

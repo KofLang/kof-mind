@@ -151,7 +151,9 @@ class DialogueEngine {
             }
         }
         if (name_ == "act:calculator") {
-            return useTool("calculator", "expression", intentText(intent), intent.name)
+            // usa o TEXTO (a lista de entidades descarta números):
+            // "quanto é 2 mais 2" -> strip -> "2 mais 2"
+            return useTool("calculator", "expression", resolved, intent.name)
         }
         if (name_ == "act:filesystem" || name_ == "act:filesystem_list") {
             var action = "read"
@@ -314,10 +316,14 @@ class DialogueEngine {
     }
 
     Reply useTool(String toolName, String paramName, String value, String intentName) {
-        if (value.trim().length() == 0) {
+        var cleaned = value
+        if (toolName == "calculator") {
+            cleaned = stripArithmeticScaffold(value)
+        }
+        if (cleaned.trim().length() == 0) {
             return compose(intentName, toolName, false, "Faltou o que calcular. Ex.: 'calcule 2 + 3 * 4'.")
         }
-        var params = mapOf(paramName, value)
+        var params = mapOf(paramName, cleaned)
         var r = this.tools.execute(toolName, params)
         this.audit.logCall(toolName, r.ok, r.output + r.error)
         if (r.ok == false) {
@@ -343,7 +349,7 @@ class DialogueEngine {
 
     // Pesquisa real via ferramenta registrada (WebSearch), se disponível.
     Reply research(String query) {
-        if (query.trim().length() == 0) {
+        if (query.trim().length() < 2) {
             return compose("research", "", false, "O que você quer que eu pesquise? Ex.: 'pesquise energia solar'.")
         }
         var tool = this.tools.find("websearch")
@@ -361,6 +367,17 @@ class DialogueEngine {
 
     Reply answerQuestion(String raw, Intent intent) {
         var key = questionKeyFromAsk(normalize(raw))
+        // pergunta vaga ("qual foi?", "e aí?"): sem conteúdo próprio, ancora no
+        // tópico da conversa em vez de pesquisar uma query vazia
+        if (key.trim().length() < 3) {
+            var topic = this.ctx.topic
+            if (topic.length() > 0) {
+                key = questionKeyFromAsk(topic)
+            }
+            if (key.trim().length() < 3) {
+                return compose("ask", "", false, "Sobre o que exatamente? Ainda não tenho um assunto aberto nesta conversa.")
+            }
+        }
         var hits = this.episodes.recallWithPrecedence(key, 3)
         // fatos ensinados explicitamente (declarative) têm prioridade sobre
         // conhecimento adquirido por pesquisa (semantic, confiança menor)
@@ -590,6 +607,72 @@ class DialogueEngine {
             return compose("fact", "", false, "Sobre isso, eu sei: " + known2.text + ".")
         }
         return compose("statement", "", false, "Anotado mentalmente para esta conversa. Se quiser que eu guarde, diga 'aprenda que ...'.")
+    }
+
+    // "quanto é 5+5" -> "5+5" ; "quanto é dois mais dois" -> "2 mais 2"
+    // remove APENAS o scaffolding interrogativo do INÍCIO ("quanto é", "qual é",
+    // "calcule") — palavras do meio ("por" em "multiplicado por") são preservadas
+    String stripArithmeticScaffold(String expr) {
+        var words = tokenize(expr)
+        var scaffold = listOf("quanto", "qual", "qto", "e", "eh", "vale", "fica", "custa", "resultado",
+            "calcule", "calcula", "some", "multiplique", "divida", "favor", "o", "a")
+        var start = 0
+        var going = true
+        while (start < words.size && going) {
+            if (scaffold.contains(words[start])) {
+                start = start + 1
+            } else {
+                going = false
+            }
+        }
+        // junção DIRETA: joinTokens filtra stopwords ("mais" é stopword mas é
+        // o operador de soma aqui)
+        var out = ""
+        var i = start
+        while (i < words.size) {
+            var w = numberWord(words[i])
+            // pontuação terminal não é expressão
+            if (w == "?" || w == "." || w == "!" || w == ",") {
+                i = i + 1
+                continue
+            }
+            if (out.length() == 0) {
+                out = w
+            } else {
+                out += " " + w
+            }
+            i = i + 1
+        }
+        return out
+    }
+
+    // numerais PT-BR para a calculadora
+    String numberWord(String w) {
+        var digits = listOf("zero", "um", "dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez",
+            "onze", "doze", "treze", "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove", "vinte")
+        var i = 0
+        for (var d in digits) {
+            if (w == d) {
+                return String.valueOf(i)
+            }
+            i = i + 1
+        }
+        if (w == "trinta") {
+            return "30"
+        }
+        if (w == "quarenta") {
+            return "40"
+        }
+        if (w == "cinquenta") {
+            return "50"
+        }
+        if (w == "cem" || w == "cento") {
+            return "100"
+        }
+        if (w == "mil") {
+            return "1000"
+        }
+        return w
     }
 
     String intentText(Intent intent) {

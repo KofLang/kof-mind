@@ -1,0 +1,105 @@
+package kofmind.neural
+
+import kofmind.neural.Gru
+import kofmind.neural.GruGrads
+import kofmind.neural.IntentClassifier
+import kofmind.neural.Dataset
+
+Bool isFinite(Double x) {
+    if (x != x) {
+        return false
+    }
+    if (x > 1e300 || x < -1e300) {
+        return false
+    }
+    return true
+}
+
+Bool gruFinite(Gru g) {
+    for (var row in g.wz) {
+        for (var v in row) {
+            if (isFinite(v) == false) {
+                return false
+            }
+        }
+    }
+    for (var row2 in g.uhn) {
+        for (var v2 in row2) {
+            if (isFinite(v2) == false) {
+                return false
+            }
+        }
+    }
+    for (var b in g.bz) {
+        if (isFinite(b) == false) {
+            return false
+        }
+    }
+    return true
+}
+
+test "clipping: norma do gradiente fica <= maxNorm" {
+    var g = Gru(6, 8, 3)
+    var xs: List<List<Double>> = listOf()
+    xs.add(listOf(9.0, -7.0, 5.0, -3.0, 1.0, -1.0))
+    var cache = gruForwardCache(g, xs)
+    var dh = zeros(8)
+    var i = 0
+    while (i < 8) {
+        dh.set(i, 50.0)
+        i = i + 1
+    }
+    var grads = GruGrads(6, 8)
+    gruBackward(g, cache, dh, grads)
+    var nsq = gradsNormSq(grads)
+    var norm = math.sqrt(nsq)
+    println("STAB grad_norm_antes=" + String.valueOf(math.roundTo(norm, 3)))
+    assert(norm > 1.0, "gradiente grande de fato")
+    applyGradsClipped(g, grads, 0.1, 1.0)
+    assert(gruFinite(g), "pesos finitos após clipping")
+}
+
+test "estabilidade: 200 épocas não produzem NaN/Inf" {
+    var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
+    var c = IntentClassifier(24, 32, 2026)
+    c.prepare(ds.examples)
+    var e = 0
+    while (e < 200) {
+        c.trainEpoch(ds.examples, 0.08)
+        e = e + 1
+    }
+    var finite = gruFinite(c.gru)
+    var pred = c.predict("oi")
+    println("STAB 200ep finito=" + String.valueOf(finite) + " pred=" + pred)
+    assert(finite, "GRU estável em 200 épocas")
+    assert(pred == "greeting", "ainda classifica corretamente")
+}
+
+test "pesos realmente se movem (não só os de saída)" {
+    var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
+    var c = IntentClassifier(16, 12, 77)
+    c.prepare(ds.examples)
+    var before = 0.0
+    for (var row in c.gru.uz) {
+        for (var v in row) {
+            before = before + v
+        }
+    }
+    var e = 0
+    while (e < 5) {
+        c.trainEpoch(ds.examples, 0.05)
+        e = e + 1
+    }
+    var after = 0.0
+    for (var row in c.gru.uz) {
+        for (var v in row) {
+            after = after + v
+        }
+    }
+    var d = after - before
+    if (d < 0.0) {
+        d = -d
+    }
+    println("STAB uz_delta=" + String.valueOf(d))
+    assert(d > 1e-6, "matriz de recorrência (uz) atualizada")
+}

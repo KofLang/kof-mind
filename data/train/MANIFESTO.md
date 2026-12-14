@@ -22,3 +22,16 @@ dados pessoais, conteúdo de login.
 - **Licença:** CC BY-SA 4.0 + GFDL (texto da Wikipédia).
 - **Uso:** corpus real para o modelo de linguagem (skip-gram/GRU) e testes
   de leitura. Atribuição: Wikimedia Foundation / contribuidores da Wikipédia.
+
+## dialogos/chatterbot-ptbr.jsonl
+
+| campo | significado |
+|---|---|
+| pergunta / resposta | par de diálogo PT-BR |
+| categoria | greetings, conversations, money, history_brasil, proverbs, ... |
+| fonte / licenca | procedência obrigatória |
+
+- **Origem:** chatterbot-corpus, dados de português (12 arquivos, deduplicados).
+- **Licença:** BSD-3-Clause.
+- **Atribuição:** Gunther Cox / contribuidores do chatterbot-corpus.
+- **Uso:** respostas conversacionais diretas e treino de diálogo.

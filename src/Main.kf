@@ -64,6 +64,8 @@ DialogueEngine kmEngine(String home) {
         profile = 0
     }
     var engine = DialogueEngine(store, kmRegistry(store, home, profile), AuditLog(home), "mel")
+    var loaded = engine.loadDialogueBank("data/dialogos/chatterbot-ptbr.jsonl")
+    log.debug("banco de diálogos: " + String.valueOf(loaded) + " pares")
     // rede neural de intenções: treina do dataset autoral no boot (~1s no JVM).
     // No binário nativo o treino é lento (interpretação de pesos sem JIT):
     // desligado por padrão, habilitável com KOFMIND_NEURAL=1.

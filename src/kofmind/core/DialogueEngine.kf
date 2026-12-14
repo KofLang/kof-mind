@@ -11,6 +11,7 @@ import kofmind.memory.EpisodeStore
 import kofmind.tools.ToolRegistry
 import kofmind.tools.Planner
 import kofmind.tools.Permissions
+import kofmind.runtime.DialogueBank
 import kofmind.tools.ToolResult
 import kofmind.tools.AuditLog
 import kofmind.neural.Classifier
@@ -34,6 +35,8 @@ class DialogueEngine {
     EpisodeStore episodes
     // planejador multi-etapas com permissões (tarefa > 1 passo)
     Planner planner
+    // banco de diálogos objetivos (chatterbot PT-BR) — respostas reais
+    DialogueBank bank
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -44,6 +47,12 @@ class DialogueEngine {
         this.neural = NeuralIntentBridge(IntentClassifier(8, 8, 1), 0.55)
         this.episodes = EpisodeStore(memory)
         this.planner = Planner(tools, Permissions(), audit)
+        this.bank = DialogueBank()
+    }
+
+    // carrega o banco de diálogos (318 pares PT-BR); devolve quantos
+    Int loadDialogueBank(String path) {
+        return this.bank.load(path)
     }
 
     // concessão de permissão para ferramentas de risco (write/network/exec)
@@ -181,6 +190,10 @@ class DialogueEngine {
         var known = firstDeclarative(hits)
         if (known != null) {
             return compose("statement", "", false, "Sobre isso, eu sei: " + known.text + ".")
+        }
+        var bankReply2 = this.bank.answer(raw, 0.8)
+        if (bankReply2.length() > 0) {
+            return compose("unknown", "dialogos", false, bankReply2)
         }
         return compose("unknown", "", false, "Não entendi bem. Posso lembrar fatos ('aprenda que...'), responder perguntas com o que sei, calcular e pesquisar na Wikipédia.")
     }
@@ -605,6 +618,11 @@ class DialogueEngine {
         var known2 = firstDeclarative(hits)
         if (known2 != null) {
             return compose("fact", "", false, "Sobre isso, eu sei: " + known2.text + ".")
+        }
+        // banco de diálogos: resposta conversacional pronta (origem declarada)
+        var bankReply = this.bank.answer(raw, 0.8)
+        if (bankReply.length() > 0) {
+            return compose("statement", "dialogos", false, bankReply)
         }
         return compose("statement", "", false, "Anotado mentalmente para esta conversa. Se quiser que eu guarde, diga 'aprenda que ...'.")
     }

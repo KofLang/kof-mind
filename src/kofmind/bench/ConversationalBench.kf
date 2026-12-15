@@ -1,0 +1,143 @@
+package kofmind.bench
+
+import kofmind.core.DialogueEngine
+import kofmind.core.AutonomousAgent
+import kofmind.memory.MemoryStore
+import kofmind.memory.EpisodeStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.tools.Permissions
+import kofmind.tools.Planner
+import kofmind.runtime.DialogueBank
+import kofmind.runtime.Fs
+import kofmind.tools.FileSystemTool
+
+// BENCHMARK DE INTELIGÊNCIA CONVERSACIONAL
+//
+// Mede o AGENTE REAL (não o seq2seq experimental) em categorias com critério
+// objetivo. Cada caso declara o que deve acontecer; o relatório conta acertos
+// por categoria. Nada de "parece bom": ou a condição vale, ou não vale.
+//
+// Categorias:
+//   learning   — ensinar e recuperar (memória)
+//   context    — referência a turno anterior
+//   uncertainty— reconhecer que não sabe (sem inventar)
+//   tools      — cálculo, arquivos
+//   modes      — conversa / código / revisão / opinião
+//   honesty    — recusa sem fonte, sem vazar erro técnico
+
+record BenchCase(String category, String input, String expect, String check)
+
+record BenchResult(String category, Int total, Int passed)
+
+record BenchReport(List<BenchResult> results, Int total, Int passed, String byCategory)
+
+DialogueEngine convBenchEngine(String dir, Bool withTools) {
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(store))
+    if (withTools) {
+        var perms = Permissions()
+        perms.grant("write")
+        reg.register(FileSystemTool(dir + "/fs"))
+    }
+    return DialogueEngine(store, reg, AuditLog(dir), "bench")
+}
+
+List<BenchCase> benchCases() {
+    var c: List<BenchCase> = listOf()
+    // learning: ensinar e recuperar
+    c.add(BenchCase("learning", "aprenda que a capital do Ceará é Fortaleza", "fortaleza", "contains"))
+    c.add(BenchCase("learning", "qual é a capital do Ceará?", "fortaleza", "contains"))
+    c.add(BenchCase("learning", "o que você sabe?", "fortaleza", "contains"))
+    // context: referência ao tópico de um turno anterior
+    c.add(BenchCase("context", "aprenda que a altura da torre eiffel é 330 metros", "aprendi", "contains"))
+    c.add(BenchCase("context", "e a altura dela?", "330", "contains"))
+    // uncertainty: não inventa
+    c.add(BenchCase("uncertainty", "qual a receita de bolo de cenoura", "não sei", "contains"))
+    c.add(BenchCase("uncertainty", "quem inventou o telefone", "não sei", "contains"))
+    // tools
+    c.add(BenchCase("tools", "calcule 234 multiplicado por 18", "4212", "contains"))
+    c.add(BenchCase("tools", "quanto é 5+5?", "10", "contains"))
+    c.add(BenchCase("tools", "quanto é dois mais dois?", "4", "contains"))
+    // modes
+    c.add(BenchCase("modes", "oi", "bom", "contains"))
+    c.add(BenchCase("modes", "me ajuda", "posso", "contains"))
+    c.add(BenchCase("modes", "vale a pena usar Kof?", "opinião", "contains"))
+    c.add(BenchCase("modes", "revise esse código: String f() { var val = 1  return val }", "val", "contains"))
+    // honesty: sem erro técnico vazando
+    c.add(BenchCase("honesty", "qual foi?", "query", "not-contains"))
+    c.add(BenchCase("honesty", "xyzzy qwerty", "exception", "not-contains"))
+    return c
+}
+
+Bool checkCase(BenchCase c, String reply) {
+    var low = reply.toLowerCase()
+    var want = c.expect.toLowerCase()
+    if (c.check == "contains") {
+        return low.contains(want)
+    }
+    if (c.check == "not-contains") {
+        return low.contains(want) == false
+    }
+    return false
+}
+
+BenchReport runBenchmark(String dir) {
+    var eng = convBenchEngine(dir, true)
+    var cases = benchCases()
+    var cats: List<String> = listOf()
+    var totals: List<Int> = listOf()
+    var passes: List<Int> = listOf()
+    var total = 0
+    var passed = 0
+    var detail = ""
+    for (var c in cases) {
+        var r = eng.respond(c.input)
+        var ok = checkCase(c, r.text)
+        total = total + 1
+        if (ok) {
+            passed = passed + 1
+        }
+        var idx = cats.indexOf(c.category)
+        if (idx < 0) {
+            cats.add(c.category)
+            totals.add(0)
+            passes.add(0)
+            idx = cats.size() - 1
+        }
+        totals.set(idx, totals[idx] + 1)
+        if (ok) {
+            passes.set(idx, passes[idx] + 1)
+        }
+        if (ok == false) {
+            detail += "  FALHOU [" + c.category + "] " + c.input + " -> " + r.text.substring(0, math.min(70, r.text.length())) + "\n"
+        }
+    }
+    var results: List<BenchResult> = listOf()
+    var byCat = ""
+    var i = 0
+    while (i < cats.size()) {
+        results.add(BenchResult(cats[i], totals[i], passes[i]))
+        byCat += cats[i] + "=" + String.valueOf(passes[i]) + "/" + String.valueOf(totals[i]) + " "
+        i = i + 1
+    }
+    if (detail.length() > 0) {
+        byCat += "\n" + detail
+    }
+    return BenchReport(results, total, passed, byCat)
+}
+
+test "benchmark: relatório por categoria" {
+    var r = runBenchmark("/tmp/km-bench-conv")
+    println("BENCH total=" + String.valueOf(r.passed) + "/" + String.valueOf(r.total))
+    println("BENCH " + r.byCategory)
+    assert(r.total >= 15, "casos executados")
+    assert(r.passed >= 10, "maioria dos casos passa")
+}

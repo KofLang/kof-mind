@@ -178,6 +178,12 @@ Intent classifyIntent(String normalized, List<String> tokens) {
         return makeIntent("act:calculator", content, 0.95, normalized)
     }
 
+    // follow-up ("e a altura dela?", "e deles?"): é pergunta, não fato
+    if (first == "e" && (normalized.endsWith("?") || normalized.contains(" dele") || normalized.contains(" dela")
+        || normalized.contains(" disso") || normalized.contains(" deles") || normalized.contains(" delas"))) {
+        return makeIntent("ask", content, 0.85, normalized)
+    }
+
     // pergunta
     if (normalized.endsWith("?") || isQuestionStart(first)) {
         return makeIntent("ask", content, 0.85, normalized)

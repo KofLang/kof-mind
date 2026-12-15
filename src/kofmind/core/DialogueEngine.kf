@@ -196,10 +196,12 @@ class DialogueEngine {
         var normalized = normalize(userText)
         var tokens = tokenize(normalized)
         var resolved = resolveReference(normalized, tokens, this.ctx)
-        var intent = this.neural.classify(resolved).intent
+        // a intenção vem do texto ORIGINAL: resolver referências prefixa o
+        // tópico e um tópico que começa com "aprenda" viraria 'learn' (bug medido)
+        var intent = this.neural.classify(normalized).intent
         this.ctx.addUser(userText)
         if (intent.name.startsWith("act:") || intent.name == "research" || intent.name == "fact" || intent.name == "learn") {
-            var words = contentWords(tokenize(resolved))
+            var words = contentWords(tokenize(stripLearnPrefix(resolved)))
             if (words.size > 0) {
                 this.ctx.setTopic(joinWords(words))
             }
@@ -549,6 +551,20 @@ class DialogueEngine {
             }
         }
         var hits = this.episodes.recallWithPrecedence(key, 3)
+        // follow-up ("e a altura dele?"): não achou pelo texto literal, tenta
+        // ancorar no tópico que o turno anterior abriu
+        if (isFollowUp(raw) && this.ctx.topic.length() > 0) {
+            // follow-up: o fato mais recente sobre o tópico é a melhor resposta
+            var best = bestCovered(hits, "", key)
+            if (best == null) {
+                var tkey = questionKeyFromAsk(this.ctx.topic)
+                var th = this.episodes.recallWithPrecedence(tkey, 3)
+                var td = bestCovered(th, "", tkey)
+                if (td != null && td.entry.kind == "declarative") {
+                    return compose("ask", "memory", false, "Segundo o que sei: " + td.entry.text + " (fonte: " + td.entry.source + ").")
+                }
+            }
+        }
         // fatos ensinados explicitamente (declarative) têm prioridade sobre
         // conhecimento adquirido por pesquisa (semantic, confiança menor)
         var bestFact = bestCovered(hits, "", key)
@@ -605,6 +621,13 @@ class DialogueEngine {
             autoLearnFromSearch(q, r.output)
         }
         return r
+    }
+
+    // pergunta que se apoia no turno anterior ("e a altura dela?", "e disso?")
+    Bool isFollowUp(String raw) {
+        var n = normalize(raw)
+        return n.startsWith("e ") && (n.contains(" dele") || n.contains(" dela") || n.contains(" disso")
+            || n.contains(" deles") || n.contains(" delas") || n.endsWith("?"))
     }
 
     // só conhecimento declarativo/semântico responde perguntas — o episódico

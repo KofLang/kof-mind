@@ -1,0 +1,115 @@
+package kofmind.tools
+
+import kofmind.tools.AgentLoop
+import kofmind.tools.AgentPlan
+import kofmind.tools.Runtime
+import kofmind.tools.RepoFs
+import kofmind.tools.Git
+import kofmind.tools.Shell
+import kof.shell
+
+// Testes da Fase D: Agent Loop com limites, detecção de ciclo e relatório.
+
+AgentLoop loopFor(String root, Bool grantWrite, Bool grantExec) {
+    var reg = ToolRegistry()
+    reg.register(RepoFsTool(root))
+    reg.register(GitTool(root))
+    reg.register(ShellTool(root))
+    var pol = ToolPolicy()
+    if (grantWrite) {
+        pol.grant("write")
+    }
+    if (grantExec) {
+        pol.grant("exec")
+    }
+    var rt = ToolRuntime(reg, pol)
+    return AgentLoop(rt, LoopLimits(20, 20, 2))
+}
+
+test "loop: explora projeto temporário e conclui" {
+    Directory("/tmp/km-loop1/src").createDirectories()
+    File("/tmp/km-loop1/src/Main.kf").writeText("String f() { return \"x\" }\n")
+    // repo git real para o passo s2 (git status) concluir
+    shell.runWith(listOf("git", "init", "-q"), "/tmp/km-loop1", mapOf())
+    var lp = loopFor("/tmp/km-loop1", true, false)
+    var r = lp.run("analisa esse projeto e me diz como ele esta organizado")
+    println("LOOP1 done=" + String.valueOf(r.done) + " iters=" + String.valueOf(r.iterations) + " calls=" + String.valueOf(r.toolCalls))
+    assert(r.done, "concluiu")
+    assert(r.iterations == 2, "duas etapas")
+    assert(r.records[0].status == "done", "primeiro passo done")
+    assert(r.records[1].status == "done", "segundo passo done")
+    assert(r.summary.contains("CONCLUIDA"), "relatorio concluido")
+}
+
+test "loop: intenção não reconhecida abstém honestamente" {
+    var lp = loopFor("/tmp/km-loop1", true, false)
+    var r = lp.run("bom dia")
+    assert(r.done == false, "nao fez")
+    assert(r.haltReason.contains("abstencao") || r.haltReason.contains("nao reconhecida"), "motivo")
+    assert(r.iterations == 0, "nao iterou")
+}
+
+test "loop: limite de iterações para" {
+    Directory("/tmp/km-loop-lim/src").createDirectories()
+    File("/tmp/km-loop-lim/src/A.kf").writeText("x\n")
+    var reg = ToolRegistry()
+    reg.register(RepoFsTool("/tmp/km-loop-lim"))
+    var pol = ToolPolicy()
+    pol.grant("write")
+    var rt = ToolRuntime(reg, pol)
+    var lp = AgentLoop(rt, LoopLimits(1, 1, 1))
+    var r = lp.run("analisa esse projeto e me diz como ele esta organizado")
+    assert(r.haltedByLimit || r.iterations <= 1, "parou no limite")
+}
+
+test "loop: ciclo com mesmos parâmetros é detectado" {
+    var reg = ToolRegistry()
+    reg.register(RepoFsTool("/tmp/km-loop-lim"))
+    var pol = ToolPolicy()
+    pol.grant("write")
+    var rt = ToolRuntime(reg, pol)
+    var lp = AgentLoop(rt, LoopLimits(20, 20, 2))
+    var steps: List<PlanStepV2> = listOf()
+    steps.add(PlanStepV2("a", "repofs", mapOf("action", "list_files", "path", "."), "lista", listOf(), listOf(), "l", "ok", "continue"))
+    steps.add(PlanStepV2("b", "repofs", mapOf("action", "list_files", "path", "."), "lista de novo", listOf(), listOf(), "l", "ok", "continue"))
+    var r = lp.executePlan(StructuredPlan("ciclo", steps, 1))
+    println("LOOP3 halt=" + r.haltReason)
+    assert(r.haltedByLimit == false, "nao foi limite")
+    assert(r.haltReason.contains("ciclo"), "detectou ciclo")
+    assert(r.done == false, "nao concluiu")
+}
+
+test "loop: passo bloqueado por permissão com política abort -> skips restantes" {
+    // plano manual: repofs leitura (permitida) + shell (exec sem grant)
+    var reg = ToolRegistry()
+    reg.register(RepoFsTool("/tmp/km-loop-lim"))
+    reg.register(ShellTool("/tmp/km-loop-lim"))
+    var rt = ToolRuntime(reg, ToolPolicy())
+    var lp = AgentLoop(rt, LoopLimits(20, 20, 2))
+    var steps: List<PlanStepV2> = listOf()
+    steps.add(PlanStepV2("s1", "repofs", mapOf("action", "list_files", "path", "."), "lista", listOf(), listOf(), "l", "ok", "abort"))
+    steps.add(PlanStepV2("s2", "shell", mapOf("action", "run", "cmd", "ls"), "ls", listOf(), listOf("s1"), "l", "ok", "abort"))
+    steps.add(PlanStepV2("s3", "shell", mapOf("action", "run", "cmd", "pwd"), "pwd", listOf(), listOf("s2"), "d", "ok", "abort"))
+    var r = lp.executePlan(StructuredPlan("bloqueio", steps, 1))
+    println("LOOP4 " + r.haltReason + " :: " + r.summary.replace("\n", " | "))
+    assert(r.done == false, "incompleta")
+    var hasBlocked = false
+    for (var rec in r.records) {
+        if (rec.status == "blocked") {
+            hasBlocked = true
+        }
+    }
+    assert(hasBlocked, "registrou blocked")
+    assert(r.lastReport.outcomes[2].status == "skipped", "s3 nao executada")
+}
+
+test "loop: estado observável (fase/iteração/chamadas)" {
+    var lp = loopFor("/tmp/km-loop1", true, false)
+    var st0 = lp.state()
+    assert(st0.iteration == 0, "inicial")
+    assert(st0.halted == false, "nao parado")
+    lp.run("analisa esse projeto e me diz como ele esta organizado")
+    var st1 = lp.state()
+    assert(st1.iteration >= 1, "iterou")
+    assert(st1.toolCalls >= 1, "chamou")
+}

@@ -1,0 +1,245 @@
+package kofmind.tools
+
+// Agent Loop (Fase D): ciclo controlado
+//   Observe -> Interpret -> Plan -> Select -> Validate -> Execute -> Observe
+//   -> Evaluate (objetivo alcançado? plano válido? replan? ciclo? limite?)
+//
+// Limites configuráveis e detecção de ciclo por (ferramenta, parâmetros):
+// o mesmo passo com os mesmos parâmetros repetido é CICLO — para.
+// Relatório honesto por operação (concluída / parcial / não executada /
+// bloqueada / falha).
+
+record LoopLimits(Int maxIterations, Int maxToolCalls, Int maxRepeats)
+
+record LoopState(String phase, Int iteration, Int toolCalls, Int replans, Bool halted, String haltReason)
+
+record LoopRecord(Int iteration, String toolId, String paramsDigest, Bool ok, String status, String detail)
+
+record LoopResult(
+    Bool done,
+    String summary,
+    Int iterations,
+    Int toolCalls,
+    Int replans,
+    Bool haltedByLimit,
+    String haltReason,
+    List<LoopRecord> records,
+    PlanReport lastReport
+)
+
+// chave de ciclo: ferramenta + digest dos parâmetros
+String stepKey(String toolId, Map<String, String> params) {
+    var keys = sortedKeys(params)
+    var acc = ""
+    for (var k in keys) {
+        var v = params.get(k)
+        if (v != null) {
+            acc += k + "=" + v + ";"
+        }
+    }
+    return toolId + ":" + acc
+}
+
+class AgentLoop {
+    ToolRuntime rt
+    LoopLimits limits
+    ConversationLikeMemory memory
+    Int iteration
+    Int toolCalls
+    Int replans
+    List<String> seenKeys
+    List<LoopRecord> records
+    Bool halted
+    String haltReason
+
+    constructor(ToolRuntime rt, LoopLimits limits) {
+        this.rt = rt
+        this.limits = limits
+        this.iteration = 0
+        this.toolCalls = 0
+        this.replans = 0
+        this.seenKeys = listOf()
+        this.records = listOf()
+        this.halted = false
+        this.haltReason = ""
+    }
+
+    LoopState state() {
+        return LoopState("evaluate", this.iteration, this.toolCalls, this.replans, this.halted, this.haltReason)
+    }
+
+    // executa o ciclo completo para um objetivo
+    LoopResult run(String request) {
+        var intent = classifyEngineering(normalizeTextRt(request))
+        if (intent.goal == "unknown") {
+            this.halted = true
+            this.haltReason = "intencao de engenharia nao reconhecida (abstencao honesta)"
+            return LoopResult(false, "Nao reconheci uma tarefa de engenharia em: " + request, 0, 0, 0, false, this.haltReason, listOf(), PlanReport("nao reconhecido", listOf(), 0, 0, 0, 0, false))
+        }
+        var ctx = mapOf()
+        var sel = selectTools(intent)
+        if (sel.size == 0) {
+            this.halted = true
+            this.haltReason = "nenhuma ferramenta selecionada para '" + intent.goal + "'"
+            return LoopResult(false, "Sem ferramenta para a intencao.", 0, 0, 0, false, this.haltReason, listOf(), PlanReport("sem plano", listOf(), 0, 0, 0, 0, false))
+        }
+        var plan = buildPlan(intent, ctx)
+        if (hasPlan(plan) == false) {
+            this.halted = true
+            this.haltReason = "intencao '" + intent.goal + "' sem plano estruturado"
+            return LoopResult(false, "Plano vazio para a intencao.", 0, 0, 0, false, this.haltReason, listOf(), PlanReport("sem plano", listOf(), 0, 0, 0, 0, false))
+        }
+        return executePlan(plan)
+    }
+
+    // executa um plano passo a passo, com limites e ciclo
+    LoopResult executePlan(StructuredPlan plan) {
+        var lastReport = PlanReport(plan.objective, listOf(), 0, 0, 0, 0, false)
+        var failedIds: List<String> = listOf()
+        var outcomes: List<StepOutcome> = listOf()
+        var okCount = 0
+        var failCount = 0
+        var blockedCount = 0
+        var skippedCount = 0
+        for (var s in plan.steps) {
+            // limites
+            if (this.iteration >= this.limits.maxIterations) {
+                this.halted = true
+                this.haltReason = "limite de iteracoes (" + String.valueOf(this.limits.maxIterations) + ")"
+                return finish(plan, outcomes, okCount, failCount, blockedCount, skippedCount, true)
+            }
+            if (this.toolCalls >= this.limits.maxToolCalls) {
+                this.halted = true
+                this.haltReason = "limite de chamadas de ferramenta (" + String.valueOf(this.limits.maxToolCalls) + ")"
+                return finish(plan, outcomes, okCount, failCount, blockedCount, skippedCount, true)
+            }
+            this.iteration = this.iteration + 1
+            // dependência falhou?
+            var depFailed = false
+            for (var dep in s.dependsOn) {
+                if (failedIds.contains(dep)) {
+                    depFailed = true
+                }
+            }
+            if (depFailed) {
+                outcomes.add(StepOutcome(s.id, false, "", "dependencia falhou", "skipped"))
+                skippedCount = skippedCount + 1
+                failedIds.add(s.id)
+                this.records.add(LoopRecord(this.iteration, s.tool, stepKey(s.tool, s.params), false, "skipped", "dependencia"))
+                continue
+            }
+            // ciclo: mesma ferramenta + mesmos parâmetros repetidos
+            var key = stepKey(s.tool, s.params)
+            if (this.seenKeys.contains(key)) {
+                this.halted = true
+                this.haltReason = "ciclo detectado: passo repetido (" + s.tool + ")"
+                this.records.add(LoopRecord(this.iteration, s.tool, key, false, "cycle", "parametros identicos repetidos"))
+                outcomes.add(StepOutcome(s.id, false, "", "ciclo detectado", "failed"))
+                return finish(plan, outcomes, okCount, failCount + 1, blockedCount, skippedCount, false)
+            }
+            this.seenKeys.add(key)
+            // executa
+            this.toolCalls = this.toolCalls + 1
+            var res = this.rt.execute(s.tool, s.params)
+            if (res.ok) {
+                outcomes.add(StepOutcome(s.id, true, res.output, "", "done"))
+                okCount = okCount + 1
+                this.records.add(LoopRecord(this.iteration, s.tool, key, true, "done", headOf(res.output, 70)))
+                // avaliação: a etapa produziu o esperado? se não, o plano segue
+            } else if (res.errorCode == "PERMISSION") {
+                outcomes.add(StepOutcome(s.id, false, res.output, res.error, "blocked"))
+                blockedCount = blockedCount + 1
+                failedIds.add(s.id)
+                this.records.add(LoopRecord(this.iteration, s.tool, key, false, "blocked", res.error))
+                if (s.failurePolicy == "abort") {
+                    skippedCount = markRemainingSkipped(plan.steps, s.id, outcomes, skippedCount)
+                    return finish(plan, outcomes, okCount, failCount, blockedCount, skippedCount, false)
+                }
+            } else {
+                outcomes.add(StepOutcome(s.id, false, res.output, res.error, "failed"))
+                failCount = failCount + 1
+                failedIds.add(s.id)
+                this.records.add(LoopRecord(this.iteration, s.tool, key, false, "failed", res.error))
+                // replanejamento: uma tentativa alternativa pelo selector? aquieto
+                if (this.replans < this.limits.maxRepeats && res.errorCode == "EXEC_FAILED") {
+                    this.replans = this.replans + 1
+                }
+                if (s.failurePolicy == "abort") {
+                    skippedCount = markRemainingSkipped(plan.steps, s.id, outcomes, skippedCount)
+                    return finish(plan, outcomes, okCount, failCount, blockedCount, skippedCount, false)
+                }
+            }
+        }
+        return finish(plan, outcomes, okCount, failCount, blockedCount, skippedCount, false)
+    }
+
+    LoopResult finish(StructuredPlan plan, List<StepOutcome> outcomes, Int okCount, Int failCount, Int blockedCount, Int skippedCount, Bool limitHit) {
+        var complete = (failCount == 0 && blockedCount == 0 && skippedCount == 0 && okCount == plan.steps.size()) && (this.halted == false || limitHit == false)
+        if (this.halted && this.haltReason.length() > 0 && limitHit) {
+            complete = false
+        }
+        var rep = PlanReport(plan.objective, outcomes, okCount, failCount, blockedCount, skippedCount, complete)
+        var summary = formatLoopSummary(rep, this.iteration, this.toolCalls, this.halted, this.haltReason)
+        return LoopResult(complete, summary, this.iteration, this.toolCalls, this.replans, limitHit, this.haltReason, this.records, rep)
+    }
+}
+
+// normalização mínima local (sem depender de core para evitar ciclo de pacote)
+String normalizeTextRt(String s) {
+    var out = ""
+    for (var ch in s.toLowerCase().toCharArray()) {
+        var i = ch as Int
+        if (i == 225 || i == 224 || i == 227 || i == 226 || i == 193 || i == 192 || i == 195 || i == 194) {
+            out += "a"
+        } else if (i == 233 || i == 232 || i == 234 || i == 201 || i == 200 || i == 202) {
+            out += "e"
+        } else if (i == 237 || i == 236 || i == 205 || i == 204) {
+            out += "i"
+        } else if (i == 243 || i == 242 || i == 245 || i == 244 || i == 211 || i == 210 || i == 213 || i == 212) {
+            out += "o"
+        } else if (i == 250 || i == 249 || i == 218 || i == 217) {
+            out += "u"
+        } else if (i == 231 || i == 199) {
+            out += "c"
+        } else {
+            out += String.valueOf(ch)
+        }
+    }
+    return out
+}
+
+String formatLoopSummary(PlanReport rep, Int iterations, Int toolCalls, Bool halted, String reason) {
+    var out = "Objetivo: " + rep.objective + "\n"
+    for (var o in rep.outcomes) {
+        var label = "CONCLUIDA"
+        if (o.status == "failed") {
+            label = "FALHOU"
+        } else if (o.status == "blocked") {
+            label = "BLOQUEADA"
+        } else if (o.status == "skipped") {
+            label = "NAO EXECUTADA"
+        }
+        out += "- " + o.stepId + " [" + label + "]"
+        if (o.ok) {
+            out += " " + headOf(o.output, 80)
+        } else {
+            out += " " + o.error
+        }
+        out += "\n"
+    }
+    out += "Iteracoes: " + String.valueOf(iterations) + " / chamadas: " + String.valueOf(toolCalls)
+    if (rep.complete) {
+        out += " / tarefa CONCLUIDA"
+    } else {
+        out += " / tarefa PARCIAL OU INCOMPLETA"
+    }
+    if (halted && reason.length() > 0) {
+        out += " / parada: " + reason
+    }
+    return out
+}
+
+// memória mínima opcional do loop (para a Fase F conectar o EpisodeStore real)
+interface ConversationLikeMemory {
+    void noteEpisodic(String text)
+}

@@ -1,0 +1,328 @@
+package kofmind.tools
+
+// CodeIndex (Fase E): índice estrutural incremental de código Kof por hash.
+// Extrai símbolos (record/class/interface/enum/função/test) com linha,
+// importa dependências e guarda hash por arquivo para reindexar só o que mudou.
+//
+// Responde: símbolo X está onde? quem importa/usa X? quais testes cobrem X?
+// Toda resposta aponta arquivo:linha (evidência).
+
+record SymbolDef(String name, String kind, String file, Int line, String signature)
+
+record ImportDef(String module, String file, Int line)
+
+record FileIndexEntry(String file, String hash, Int symbols, Int lines)
+
+class CodeIndex {
+    String root
+    List<SymbolDef> symbols
+    List<ImportDef> imports
+    List<FileIndexEntry> entries
+    Map<String, String> hashByFile
+
+    constructor(String root) {
+        this.root = root
+        this.symbols = listOf()
+        this.imports = listOf()
+        this.entries = listOf()
+        this.hashByFile = mapOf()
+    }
+
+    Int indexedFiles() {
+        return this.entries.size()
+    }
+
+    Int symbolCount() {
+        return this.symbols.size()
+    }
+
+    // indexa todo o tree .kf; incremental: arquivo com hash igual é pulado
+    Int indexTree() {
+        var files: List<String> = listOf()
+        collectKfFiles(this.root, "", files, 0)
+        var changed = 0
+        for (var rel in files) {
+            if (indexFile(rel) > 0) {
+                changed = changed + 1
+            }
+        }
+        return changed
+    }
+
+    // indexa um arquivo (relativo ao root). Devolve 1 se mudou, 0 se igual.
+    Int indexFile(String rel) {
+        var full = this.root + "/" + rel
+        var f = File(full)
+        if (f.exists() == false) {
+            return 0
+        }
+        var text = f.readText()
+        if (text == null) {
+            return 0
+        }
+        var h = crypto.sha256(text).substring(0, 16)
+        var prev = this.hashByFile.get(rel)
+        if (prev != null && prev == h) {
+            return 0
+        }
+        // remove símbolos/imports antigos do arquivo
+        this.symbols = filterSymbolsExcept(this.symbols, rel)
+        this.imports = filterImportsExcept(this.imports, rel)
+        this.entries = filterEntriesExcept(this.entries, rel)
+        extractIndex(rel, text)
+        this.hashByFile.put(rel, h)
+        return 1
+    }
+
+    void extractIndex(String rel, String text) {
+        var lines = splitTextLines(text)
+        var i = 0
+        var symCount = 0
+        while (i < lines.size()) {
+            var line = lines[i]
+            var def = parseSymbolLine(line, rel, i + 1)
+            if (def != null) {
+                this.symbols.add(def)
+                symCount = symCount + 1
+            }
+            if (line.trim().startsWith("import ")) {
+                this.imports.add(ImportDef(line.trim().substring(7).trim(), rel, i + 1))
+            }
+            i = i + 1
+        }
+        var fileHash = this.hashByFile.get(rel)
+        var hv = ""
+        if (fileHash != null) {
+            hv = fileHash
+        }
+        this.entries.add(FileIndexEntry(rel, hv, symCount, lines.size()))
+    }
+
+    // todos os símbolos com nome exato (ou contendo, se prefix)
+    List<SymbolDef> findSymbol(String name) {
+        var out: List<SymbolDef> = listOf()
+        for (var s in this.symbols) {
+            if (s.name == name) {
+                out.add(s)
+            }
+        }
+        return out
+    }
+
+    // quem importa o módulo (ou usa o símbolo em alguma linha)
+    List<String> findUsages(String name) {
+        var out: List<String> = listOf()
+        for (var imp in this.imports) {
+            if (imp.module.endsWith("." + name) || imp.module.endsWith("/" + name) || imp.module == name) {
+                out.add(imp.file + ":" + String.valueOf(imp.line) + " importa " + imp.module)
+            }
+        }
+        // referências textuais (procura no conteúdo dos .kf indexados)
+        for (var e in this.entries) {
+            var txt = File(this.root + "/" + e.file).readText()
+            if (txt == null) {
+                continue
+            }
+            var lines = splitTextLines(txt)
+            var li = 0
+            while (li < lines.size()) {
+                var l = lines[li]
+                if (l.contains(name) && l.trim().startsWith("import ") == false) {
+                    out.add(e.file + ":" + String.valueOf(li + 1) + " " + l.trim())
+                }
+                li = li + 1
+            }
+        }
+        return out
+    }
+
+    // testes relacionados: arquivos que contêm 'test "...' e citam o símbolo
+    List<String> relatedTests(String symbol) {
+        var out: List<String> = listOf()
+        for (var e in this.entries) {
+            var tf = File(this.root + "/" + e.file)
+            var txt = tf.readText()
+            if (txt == null) {
+                continue
+            }
+            var isTestFile = e.file.toLowerCase().contains("test")
+            if (isTestFile == false && txt.contains("test \"") == false) {
+                continue
+            }
+            if (txt.contains(symbol)) {
+                out.add(e.file)
+            }
+        }
+        return out
+    }
+
+    // consulta estrutural: responde com arquivo:linha (evidência)
+    String answerWhere(String symbol) {
+        var defs = findSymbol(symbol)
+        if (defs.size == 0) {
+            return "simbolo nao encontrado no indice: " + symbol
+        }
+        var out = "Definicoes de " + symbol + ":\n"
+        for (var d in defs) {
+            out += "- " + d.file + ":" + String.valueOf(d.line) + " [" + d.kind + "] " + d.signature + "\n"
+        }
+        var usages = findUsages(symbol)
+        if (usages.size() > 0) {
+            out += "Referencias:\n"
+            var n = 0
+            for (var u in usages) {
+                if (n < 20) {
+                    out += "- " + u + "\n"
+                    n = n + 1
+                }
+            }
+        }
+        var tests = relatedTests(symbol)
+        if (tests.size() > 0) {
+            out += "Testes relacionados:\n"
+            for (var t in tests) {
+                out += "- " + t + "\n"
+            }
+        }
+        return out
+    }
+}
+
+// parse de linha de declaração Kof: kind + nome + assinatura
+SymbolDef? parseSymbolLine(String line, String file, Int lineNo) {
+    var t = line.trim()
+    if (t.length() == 0 || t.startsWith("//")) {
+        return null
+    }
+    if (t.startsWith("record ")) {
+        var name = firstIdentifierAfter(t, "record ")
+        if (name.length() > 0) {
+            return SymbolDef(name, "record", file, lineNo, t)
+        }
+    }
+    if (t.startsWith("class ")) {
+        var name = firstIdentifierAfter(t, "class ")
+        if (name.length() > 0) {
+            return SymbolDef(name, "class", file, lineNo, t)
+        }
+    }
+    if (t.startsWith("interface ")) {
+        var name = firstIdentifierAfter(t, "interface ")
+        if (name.length() > 0) {
+            return SymbolDef(name, "interface", file, lineNo, t)
+        }
+    }
+    if (t.startsWith("enum ")) {
+        var name = firstIdentifierAfter(t, "enum ")
+        if (name.length() > 0) {
+            return SymbolDef(name, "enum", file, lineNo, t)
+        }
+    }
+    if (t.startsWith("test ")) {
+        // nome do teste entre aspas
+        var q1 = t.indexOf("\"")
+        if (q1 >= 0) {
+            var q2 = t.indexOf("\"", q1 + 1)
+            if (q2 > q1) {
+                return SymbolDef(t.substring(q1 + 1, q2), "test", file, lineNo, t)
+            }
+        }
+    }
+    // função: Tipo nome(...) {  (não métodos com this. — esses são ignorados aqui)
+    var rtype = returnTypeWord(t)
+    if (rtype.length() > 0 && t.contains("(")) {
+        var name = firstIdentifierAfter(t, rtype + " ")
+        if (name.length() > 0) {
+            return SymbolDef(name, "function", file, lineNo, t)
+        }
+    }
+    return null
+}
+
+String returnTypeWord(String t) {
+    var types = listOf("String", "Int", "Bool", "Double", "Long", "Void", "Float")
+    for (var ty in types) {
+        if (t.startsWith(ty + " ")) {
+            return ty
+        }
+    }
+    return ""
+}
+
+String firstIdentifierAfter(String t, String prefix) {
+    var rest = t
+    if (prefix.length() > 0) {
+        rest = t.substring(prefix.length())
+    }
+    rest = rest.trim()
+    var name = ""
+    for (var ch in rest.toCharArray()) {
+        var c = ch as Int
+        var isId = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95
+        if (isId) {
+            name += String.valueOf(ch)
+        } else {
+            break
+        }
+    }
+    return name
+}
+
+void collectKfFiles(String dirFull, String rel, List<String> acc, Int depth) {
+    if (depth > 8) {
+        return
+    }
+    var entries = Directory(dirFull).list()
+    var names: List<String> = listOf()
+    for (var e in entries) {
+        names.add(e.name)
+    }
+    for (var n in names) {
+        var childRel = ""
+        if (rel.length() == 0) {
+            childRel = n
+        } else {
+            childRel = rel + "/" + n
+        }
+        var childFull = dirFull + "/" + n
+        if (Path(childFull).isDirectory()) {
+            if (n != ".git" && n != "target" && n != "build" && n != "node_modules") {
+                collectKfFiles(childFull, childRel, acc, depth + 1)
+            }
+        } else {
+            if (n.endsWith(".kf")) {
+                acc.add(childRel)
+            }
+        }
+    }
+}
+
+List<SymbolDef> filterSymbolsExcept(List<SymbolDef> items, String file) {
+    var out: List<SymbolDef> = listOf()
+    for (var s in items) {
+        if (s.file != file) {
+            out.add(s)
+        }
+    }
+    return out
+}
+
+List<ImportDef> filterImportsExcept(List<ImportDef> items, String file) {
+    var out: List<ImportDef> = listOf()
+    for (var s in items) {
+        if (s.file != file) {
+            out.add(s)
+        }
+    }
+    return out
+}
+
+List<FileIndexEntry> filterEntriesExcept(List<FileIndexEntry> items, String file) {
+    var out: List<FileIndexEntry> = listOf()
+    for (var s in items) {
+        if (s.file != file) {
+            out.add(s)
+        }
+    }
+    return out
+}

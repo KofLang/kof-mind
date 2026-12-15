@@ -1,0 +1,312 @@
+package kofmind.tools
+
+// Editor cirúrgico (Fase E): alterações localizadas com hash anterior,
+// diff verificável e preservação em caso de falha.
+//
+// Operações (sobre um arquivo já lido):
+//   insert  : insere texto ANTES da linha N (1-based)
+//   replace : substitui linhas [from..to] por texto novo
+//   delete  : remove linhas [from..to]
+//   apply_patch : lista de operações simples "R from to\n..." é demais;
+//                 usamos edit exato old=>new (único)
+//   replace_symbol : troca o corpo de uma função/record/classe Kof por nome
+//
+// Toda edição grava FileEditResult com hashAnterior, hashNovo, diff e ok.
+record EditResult(
+    Bool ok,
+    String path,
+    String hashBefore,
+    String hashAfter,
+    String diff,
+    String error
+)
+
+EditResult editFail(String path, String hashBefore, String message) {
+    return EditResult(false, path, hashBefore, "", "", message)
+}
+
+String fileHash(String full) {
+    var f = File(full)
+    if (f.exists() == false) {
+        return ""
+    }
+    var t = f.readText()
+    if (t == null) {
+        return ""
+    }
+    return crypto.sha256(t).substring(0, 16)
+}
+
+// diff unificado simplificado: linhas removidas (-) e adicionadas (+)
+String simpleDiff(List<String> before, List<String> after) {
+    var out = ""
+    var i = 0
+    var maxN = before.size
+    if (after.size > maxN) {
+        maxN = after.size
+    }
+    while (i < maxN) {
+        var b = ""
+        var a = ""
+        if (i < before.size) {
+            b = before[i]
+        }
+        if (i < after.size) {
+            a = after[i]
+        }
+        if (b != a) {
+            if (b.length() > 0) {
+                out += "-" + String.valueOf(i + 1) + ": " + b + "\n"
+            }
+            if (a.length() > 0) {
+                out += "+" + String.valueOf(i + 1) + ": " + a + "\n"
+            }
+        }
+        i = i + 1
+    }
+    if (out.length() == 0) {
+        return "(sem alteracao)"
+    }
+    return out
+}
+
+// insert: insere `content` antes da linha `at` (1-based); at = linhas+1 anexa
+EditResult insertLines(String full, String path, Int at, String content, String expectedHash) {
+    var before = fileHash(full)
+    if (expectedHash.length() > 0 && before != expectedHash) {
+        return editFail(path, before, "arquivo mudou desde a leitura (hash divergente)")
+    }
+    var oldText = File(full).readText()
+    if (oldText == null) {
+        return editFail(path, before, "nao foi possivel ler " + path)
+    }
+    var lines = splitTextLines(oldText)
+    if (at < 1) {
+        at = 1
+    }
+    if (at > lines.size + 1) {
+        at = lines.size + 1
+    }
+    var newLines: List<String> = listOf()
+    var i = 0
+    while (i < at - 1) {
+        newLines.add(lines[i])
+        i = i + 1
+    }
+    for (var nl in splitTextLines(content)) {
+        newLines.add(nl)
+    }
+    while (i < lines.size) {
+        newLines.add(lines[i])
+        i = i + 1
+    }
+    var newText = joinTextLines(newLines)
+    if (File(full).writeText(newText) == false) {
+        return editFail(path, before, "falha ao gravar " + path)
+    }
+    return EditResult(true, path, before, fileHash(full), simpleDiff(lines, newLines), "")
+}
+
+// replace: linhas from..to (1-based, inclusivo) -> content
+EditResult replaceLines(String full, String path, Int from, Int to, String content, String expectedHash) {
+    var before = fileHash(full)
+    if (expectedHash.length() > 0 && before != expectedHash) {
+        return editFail(path, before, "arquivo mudou desde a leitura (hash divergente)")
+    }
+    var oldText = File(full).readText()
+    if (oldText == null) {
+        return editFail(path, before, "nao foi possivel ler " + path)
+    }
+    var lines = splitTextLines(oldText)
+    if (from < 1 || to < from || to > lines.size) {
+        return editFail(path, before, "intervalo invalido: " + String.valueOf(from) + ".." + String.valueOf(to))
+    }
+    var newLines: List<String> = listOf()
+    var i = 0
+    while (i < from - 1) {
+        newLines.add(lines[i])
+        i = i + 1
+    }
+    for (var nl in splitTextLines(content)) {
+        newLines.add(nl)
+    }
+    i = to
+    while (i < lines.size) {
+        newLines.add(lines[i])
+        i = i + 1
+    }
+    var newText = joinTextLines(newLines)
+    if (File(full).writeText(newText) == false) {
+        return editFail(path, before, "falha ao gravar " + path)
+    }
+    return EditResult(true, path, before, fileHash(full), simpleDiff(lines, newLines), "")
+}
+
+// delete: remove linhas from..to (1-based, inclusivo) — conteúdo original
+// preservado em memória se a gravação falhar
+EditResult deleteLines(String full, String path, Int from, Int to, String expectedHash) {
+    var before = fileHash(full)
+    if (expectedHash.length() > 0 && before != expectedHash) {
+        return editFail(path, before, "arquivo mudou desde a leitura (hash divergente)")
+    }
+    var oldText = File(full).readText()
+    if (oldText == null) {
+        return editFail(path, before, "nao foi possivel ler " + path)
+    }
+    var lines = splitTextLines(oldText)
+    if (from < 1 || to < from || to > lines.size) {
+        return editFail(path, before, "intervalo invalido: " + String.valueOf(from) + ".." + String.valueOf(to))
+    }
+    var newLines: List<String> = listOf()
+    var i = 0
+    while (i < from - 1) {
+        newLines.add(lines[i])
+        i = i + 1
+    }
+    i = to
+    while (i < lines.size) {
+        newLines.add(lines[i])
+        i = i + 1
+    }
+    var newText = joinTextLines(newLines)
+    if (File(full).writeText(newText) == false) {
+        return editFail(path, before, "falha ao gravar " + path)
+    }
+    return EditResult(true, path, before, fileHash(full), simpleDiff(lines, newLines), "")
+}
+
+// replaceSymbol: localiza o bloco Kof iniciado por "String|Int|Bool|Void|
+// record|class|interface <nome>" pelo nome do símbolo e troca o corpo
+// (do cabeçalho até a linha de fechamento balanceada).
+EditResult replaceSymbol(String full, String path, String symbol, String newBody, String expectedHash) {
+    var before = fileHash(full)
+    if (expectedHash.length() > 0 && before != expectedHash) {
+        return editFail(path, before, "arquivo mudou desde a leitura (hash divergente)")
+    }
+    var oldText = File(full).readText()
+    if (oldText == null) {
+        return editFail(path, before, "nao foi possivel ler " + path)
+    }
+    var lines = splitTextLines(oldText)
+    var start = -1
+    var i = 0
+    while (i < lines.size && start < 0) {
+        if (startsWithSymbol(lines[i], symbol)) {
+            start = i
+        }
+        i = i + 1
+    }
+    if (start < 0) {
+        return editFail(path, before, "simbolo nao encontrado: " + symbol)
+    }
+    var end = findBlockEnd(lines, start)
+    if (end < start) {
+        return editFail(path, before, "bloco do simbolo desbalanceado: " + symbol)
+    }
+    return replaceLines(full, path, start + 1, end + 1, newBody, expectedHash)
+}
+
+Bool startsWithSymbol(String line, String symbol) {
+    var t = line.trim() + " "
+    var rest = t
+    // remove modificadores declarativos conhecidos antes do nome
+    rest = stripLeadKeyword(rest, "public")
+    rest = stripLeadKeyword(rest, "private")
+    rest = stripLeadKeyword(rest, "internal")
+    rest = stripLeadKeyword(rest, "static")
+    var types = listOf("record", "class", "interface", "enum", "String", "Int", "Bool", "Double", "Long", "Void")
+    var okType = false
+    for (var ty in types) {
+        if (rest.startsWith(ty + " ")) {
+            okType = true
+            rest = rest.substring(ty.length() + 1).trim()
+        }
+    }
+    if (okType == false) {
+        return false
+    }
+    var name = rest
+    var pool = name.indexOf("(")
+    if (pool > 0) {
+        name = name.substring(0, pool)
+    }
+    name = name.trim()
+    var sp = name.indexOf(" ")
+    if (sp > 0) {
+        name = name.substring(0, sp)
+    }
+    return name == symbol || name == symbol + "("
+}
+
+String stripLeadKeyword(String s, String kw) {
+    if (s.startsWith(kw + " ")) {
+        return s.substring(kw.length() + 1).trim()
+    }
+    return s
+}
+
+// acha a linha de fechamento: se o cabeçalho contém "{", conta chaves até
+// zero; senão a declaração termina na própria linha (record de uma linha)
+Int findBlockEnd(List<String> lines, Int start) {
+    var depth = 0
+    var opened = false
+    var i = start
+    while (i < lines.size) {
+        var line = lines[i]
+        var ch = countChar(line, '{')
+        var cl = countChar(line, '}')
+        depth = depth + ch - cl
+        if (ch > 0) {
+            opened = true
+        }
+        if (opened && depth == 0) {
+            return i
+        }
+        if (opened == false && i == start && cl == 0) {
+            // declaração de uma linha sem corpo (exende não)
+            if (line.contains(";") || line.contains("=")) {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+Int countChar(String s, Char target) {
+    var n = 0
+    for (var c in s.toCharArray()) {
+        if (c == target) {
+            n = n + 1
+        }
+    }
+    return n
+}
+
+List<String> splitTextLines(String s) {
+    var out: List<String> = listOf()
+    var cur = ""
+    for (var ch in s.toCharArray()) {
+        if (ch == '\n') {
+            out.add(cur)
+            cur = ""
+        } else {
+            cur += String.valueOf(ch)
+        }
+    }
+    out.add(cur)
+    return out
+}
+
+String joinTextLines(List<String> lines) {
+    var out = ""
+    var i = 0
+    while (i < lines.size()) {
+        if (i > 0) {
+            out += "\n"
+        }
+        out += lines[i]
+        i = i + 1
+    }
+    return out
+}

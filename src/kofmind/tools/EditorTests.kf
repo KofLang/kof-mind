@@ -1,0 +1,102 @@
+package kofmind.tools
+
+import kofmind.tools.Editor
+
+// Testes da Fase E: Editor cirúrgico + CodeIndex incremental.
+
+void seedEdit() {
+    Directory("/tmp/km-edit").createDirectories()
+    File("/tmp/km-edit/sample.kf").writeText("String ola(String nome) {\n    return \"ola \" + nome\n}\n\nrecord Ponto(Int x, Int y)\n")
+    File("/tmp/km-edit/test1.kf").writeText("import kofmind.sample\n\ntest \"ola responde\" {\n    assert(ola(\"a\") == \"ola a\", \"ok\")\n}\n")
+}
+
+test "editor: insert antes da linha com diff e hashes" {
+    seedEdit()
+    var before = fileHash("/tmp/km-edit/sample.kf")
+    var r = insertLines("/tmp/km-edit/sample.kf", "sample.kf", 1, "// comentario novo\n", before)
+    assert(r.ok, "ok")
+    assert(r.hashBefore == before, "hash antes")
+    assert(r.hashAfter != before, "hash depois mudou")
+    assert(r.diff.contains("+1: // comentario novo"), "diff mostra insercao")
+    var txt = File("/tmp/km-edit/sample.kf").readText()
+    if (txt != null) {
+        assert(txt.contains("// comentario novo"), "gravou")
+    }
+}
+
+test "editor: replace de intervalo e delete" {
+    seedEdit()
+    var txt = File("/tmp/km-edit/sample.kf").readText()
+    var h = fileHash("/tmp/km-edit/sample.kf")
+    var rep = replaceLines("/tmp/km-edit/sample.kf", "sample.kf", 2, 2, "    return \"oi \" + nome", h)
+    assert(rep.ok, "replace ok")
+    assert(rep.diff.contains("return \"oi"), "diff")
+    var h2 = fileHash("/tmp/km-edit/sample.kf")
+    var del = deleteLines("/tmp/km-edit/sample.kf", "sample.kf", 4, 5, h2)
+    assert(del.ok, "delete ok")
+    var after = File("/tmp/km-edit/sample.kf").readText()
+    if (after != null) {
+        println("EDIT-AFTER=[" + after + "]")
+        assert(after.contains("Ponto") == false, "removeu record")
+    }
+}
+
+test "editor: hash divergente recusa (alteração concorrente)" {
+    seedEdit()
+    var r = insertLines("/tmp/km-edit/sample.kf", "sample.kf", 1, "// x\n", "0000000000000000")
+    assert(r.ok == false, "recusou")
+    assert(r.error.contains("hash"), "motivo")
+    var unchanged = File("/tmp/km-edit/sample.kf").readText()
+    if (unchanged != null) {
+        assert(unchanged.contains("// x") == false, "nao alterou")
+    }
+}
+
+test "editor: replaceSymbol troca corpo da função por nome" {
+    seedEdit()
+    var r = replaceSymbol("/tmp/km-edit/sample.kf", "sample.kf", "ola",
+        "String ola(String nome) {\n    return \"bem-vindo \" + nome\n}", "")
+    assert(r.ok, "ok")
+    var after = File("/tmp/km-edit/sample.kf").readText()
+    if (after != null) {
+        println("EDIT-SYM=[" + after + "]")
+        assert(after.contains("bem-vindo"), "troca efetivada")
+        assert(after.contains("record Ponto"), "preservou o resto")
+    }
+}
+
+test "editor: replaceSymbol recusa símbolo ausente" {
+    seedEdit()
+    var r = replaceSymbol("/tmp/km-edit/sample.kf", "sample.kf", "naoExiste", "x", "")
+    assert(r.ok == false, "nao encontrado")
+    assert(r.error.contains("nao encontrado"), "motivo")
+}
+
+test "codeindex: indexa symbols, imports e responde onde está" {
+    seedEdit()
+    var idx = CodeIndex("/tmp/km-edit")
+    var n = idx.indexTree()
+    assert(n >= 2, "2 arquivos")
+    var defs = idx.findSymbol("ola")
+    assert(defs.size >= 1, "achou ola")
+    assert(defs[0].kind == "function", "function")
+    assert(defs[0].file == "sample.kf", "arquivo")
+    var where = idx.answerWhere("ola")
+    println("IDX-WHERE=[" + where.replace("\n", " | ") + "]")
+    assert(where.contains("sample.kf:"), "evidencia")
+    var tests = idx.relatedTests("ola")
+    assert(tests.contains("test1.kf"), "teste relacionado")
+}
+
+test "codeindex: incremental por hash não reindexa arquivo igual" {
+    seedEdit()
+    var idx = CodeIndex("/tmp/km-edit")
+    idx.indexTree()
+    var n = idx.indexedFiles()
+    var again = idx.indexFile("sample.kf")
+    assert(again == 0, "hash igual -> 0")
+    File("/tmp/km-edit/sample.kf").writeText("String ola(String nome) {\n    return \"ola \" + nome\n}\n")
+    var changed = idx.indexFile("sample.kf")
+    assert(changed == 1, "mudou -> 1")
+    assert(idx.indexedFiles() == n, "mesmo numero de arquivos indexados (substituiu)")
+}

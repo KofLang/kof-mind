@@ -1,0 +1,55 @@
+package kofmind.runtime
+
+import kofmind.runtime.HttpApi
+import kofmind.runtime.SessionTable
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+
+// Testes da Fase G (HTTP): autenticação opcional e isolamento de sessão.
+
+DialogueEngine apiBase() {
+    Directory("/tmp/km-api1").createDirectories()
+    deleteIfExists("/tmp/km-api1/memory.jsonl")
+    var s = MemoryStore("/tmp/km-api1")
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    return DialogueEngine(s, reg, AuditLog("/tmp/km-api1"), "mel")
+}
+
+test "api: sessão diferente tem memória separada" {
+    var base = apiBase()
+    var st = SessionTable(base)
+    var a = st.forSession("alice")
+    var b = st.forSession("bob")
+    a.memory.remember("declarative", "alice gosta de cafe", "alice", "user", 0.8, "", false)
+    var hits = b.memory.search("alice cafe", 3)
+    println("API-SEP b_hits=" + String.valueOf(hits.size()))
+    assert(hits.size == 0, "bob não vê alice")
+    var hitsA = a.memory.search("alice cafe", 3)
+    assert(hitsA.size >= 1, "alice vê")
+    assert(st.count() == 2, "2 sessões")
+}
+
+test "api: mesma sessão reutiliza o engine" {
+    var st = SessionTable(apiBase())
+    var a1 = st.forSession("carol")
+    var a2 = st.forSession("carol")
+    assert(a1 == a2, "mesmo engine")
+    assert(st.count() == 1, "1 sessão")
+    var d = st.forSession("")
+    var d2 = st.forSession("default")
+    assert(d == d2 && st.count() == 2, "default compartilhado")
+}
+
+test "api: authorized sem token configurado é aberto" {
+    // sem KOFMIND_API_TOKEN no ambiente: authorized() == true (não há header)
+    var want = expectedToken()
+    println("API-TOKEN=[" + want + "]")
+    if (want.length() == 0) {
+        assert(authorized(), "aberta sem token configurado")
+    }
+}

@@ -94,26 +94,111 @@ String firstJsonString(String body, String key) {
     return acc
 }
 
-// inicia o servidor (bloqueante). engineFactory cria o engine por sessão.
+// autenticação opcional: quando KOFMIND_API_TOKEN está definido, todo endpoint
+// (exceto /health) exige header x-api-token igual ao token. Sem token
+// configurado, a API é aberta (alerta no banner).
+String expectedToken() {
+    var t = config.env("KOFMIND_API_TOKEN")
+    if (t == null) {
+        return ""
+    }
+    return t
+}
+
+Bool authorized() {
+    var want = expectedToken()
+    if (want.length() == 0) {
+        return true
+    }
+    var got = header("x-api-token")
+    if (got == null) {
+        return false
+    }
+    return got == want
+}
+
+// sessão isolada: cada X-Session recebe o seu próprio engine (memória
+// separada). O mapa vive no processo; sessão sem header usa "default".
+class SessionTable {
+    Map<String, DialogueEngine> engines
+    DialogueEngine base
+
+    constructor(DialogueEngine base) {
+        this.base = base
+        this.engines = mapOf()
+    }
+
+    DialogueEngine forSession(String session) {
+        var key = session
+        if (key == null || key.trim().length() == 0) {
+            key = "default"
+        }
+        var existing = this.engines.get(key)
+        if (existing != null) {
+            return existing
+        }
+        // engine novo com memória própria em <home>/sessions/<sessao>
+        var dir = this.base.memory.dirPath + "/sessions/" + key
+        Directory(dir).createDirectories()
+        var store = MemoryStore(dir)
+        store.load()
+        var reg = ToolRegistry()
+        reg.register(CalculatorTool())
+        reg.register(MemoryTool(store))
+        reg.register(FileSystemTool(dir + "/files"))
+        var eng = DialogueEngine(store, reg, AuditLog(dir), key)
+        this.engines.put(key, eng)
+        return eng
+    }
+
+    Int count() {
+        return this.engines.size()
+    }
+}
+
+// inicia o servidor (bloqueante). Sessão isolada por X-Session; auth por token
+// opcional; o engine base é usado apenas para derivar os engines de sessão.
 void serveApi(String host, Int port, DialogueEngine defaultEngine) {
+    var sessions = SessionTable(defaultEngine)
     var app = web.app()
     app.get("/health") {
         return healthJson(defaultEngine.memory.count(), defaultEngine.tools.all().size())
     }
     app.post("/chat") {
-        var body = body()
-        var req = parseChatRequest(body)
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var rawBody = body()
+        var req = parseChatRequest(rawBody)
         var err = validateMessage(req.message)
         if (err.length() > 0) {
             return status(400, "{\"error\":\"" + jsonEscape(err) + "\"}")
         }
-        var r = defaultEngine.respond(req.message)
+        var sessHeader = header("x-session")
+        var sess = req.session
+        if (sessHeader != null && sessHeader.length() > 0) {
+            sess = sessHeader
+        }
+        var eng = sessions.forSession(sess)
+        var r = eng.respond(req.message)
         return chatJson(r.text, r.intent, r.toolUsed)
     }
     app.get("/memory") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
         var q = param("q")
+        if (q == null) {
+            q = ""
+        }
+        var sessHeader = header("x-session")
+        var sessKey = ""
+        if (sessHeader != null) {
+            sessKey = sessHeader
+        }
+        var eng = sessions.forSession(sessKey)
         var out = ""
-        var hits = defaultEngine.memory.search(q, 10)
+        var hits = eng.memory.search(q, 10)
         for (var h in hits) {
             out += "- " + h.entry.text + " (" + h.entry.source + ")\n"
         }
@@ -122,7 +207,11 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         }
         return "{\"items\":\"" + jsonEscape(out) + "\"}"
     }
-    println("kof-mind api em http://" + host + ":" + String.valueOf(port))
+    var authNote = "aberta"
+    if (expectedToken().length() > 0) {
+        authNote = "token exigido"
+    }
+    println("kof-mind api em http://" + host + ":" + String.valueOf(port) + " (" + authNote + ")")
     app.listen(port)
 }
 

@@ -56,6 +56,17 @@ class EngineeringAgent {
         this.loop = AgentLoop(this.runtime, LoopLimits(20, 25, 2))
     }
 
+    // true quando a frase é pedido de engenharia reconhecido
+    Bool isRequest(String request) {
+        var i = classifyEngineering(normalizeTextRt(request))
+        return i.goal != "unknown" && i.domain != "none"
+    }
+
+    // executa e devolve o relatório formatado (o DialogueEngine usa isso)
+    String handleReport(String request) {
+        return formatEngineeringReport(this.handle(request))
+    }
+
     // executa a solicitação do usuário
     EngineeringResult handle(String request) {
         var intent = classifyEngineering(normalizeTextRt(request))

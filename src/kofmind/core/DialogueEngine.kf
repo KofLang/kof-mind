@@ -21,6 +21,7 @@ import kofmind.neural.KofBlock
 import kofmind.tools.ToolResult
 import kofmind.tools.AuditLog
 import kofmind.neural.Classifier
+import kofmind.tools.EngineeringAgent
 
 // Motor de diálogo: interpreta a mensagem, consulta a memória, decide se
 // usa uma ferramenta e compõe a resposta em PT-BR. Toda decisão é explícita
@@ -49,6 +50,9 @@ class DialogueEngine {
     LongSession session
     // livro de engenharia indexado (Melissa M. Santos)
     LivroIndex livro
+    // agente de engenharia (opcional): quando configurado, pedidos de
+    // engenharia em linguagem natural rodam no ToolRuntime (Fases A-G)
+    EngineeringAgent engineering
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -253,6 +257,15 @@ class DialogueEngine {
                 this.ctx.setTopic(joinWords(words))
             }
         }
+        // agente de engenharia: pedidos de repositório/git/testes vão pelo
+        // ToolRuntime (o classificador continua sendo o ponto de entrada)
+        if (this.engineering != null && isEngineeringRequest(normalized)) {
+            var erText = this.engineering.handleReport(userText)
+            var replyE = compose("engineering", "agent", false, erText)
+            this.ctx.addAssistant(replyE.text)
+            this.episodes.recordTurn(userText, replyE.text, replyE.intent)
+            return replyE
+        }
         // MULTICONTEXTO: o modo decide o tratamento antes da intenção
         var mode = detectMode(resolved, tokenize(resolved))
         var reply = Reply("", "", "", false)
@@ -273,6 +286,15 @@ class DialogueEngine {
         this.ctx.addAssistant(reply.text)
         this.episodes.recordTurn(userText, reply.text, reply.intent)
         return reply
+    }
+
+    // pedido de engenharia: analisa projeto, git, testes, busca de símbolo
+    Bool isEngineeringRequest(String normalized) {
+        return this.engineering.isRequest(normalized)
+    }
+
+    void useEngineering(EngineeringAgent agent) {
+        this.engineering = agent
     }
 
     // Perguntas de data/hora: conhecimento local do agente (não pesquisa).

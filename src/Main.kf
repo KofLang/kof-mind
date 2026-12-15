@@ -18,6 +18,9 @@ import kofmind.bench.Bench
 import kofmind.runtime.HttpApi
 import kofmind.core.AutonomousAgent
 import kofmind.core.LongSession
+import kofmind.tools.EngineeringAgent
+import kofmind.memory.OpsMemory
+import kofmind.memory.EpisodeStore
 
 // Kof Mind — CLI REPL (entrypoint na raiz do módulo).
 //   kof run src/Main.kf                     REPL interativo
@@ -108,6 +111,15 @@ DialogueEngine kmEngine(String home) {
         } catch (String e) {
             log.warn("rede neural indisponível, usando regras: " + e)
         }
+    }
+    // agente de engenharia: trabalha no workspace configurado (kofmind.workspace)
+    var wsRoot = config.str("kofmind.workspace", "")
+    if (wsRoot != null && wsRoot.length() > 0) {
+        var opsMem = OpsMemory(EpisodeStore(store))
+        var canWrite = config.bool("kofmind.agent.write", false)
+        var canExec = config.bool("kofmind.agent.exec", false)
+        engine.useEngineering(EngineeringAgent(wsRoot, opsMem, canWrite, canExec))
+        log.debug("agente de engenharia: workspace=" + wsRoot)
     }
     return engine
 }

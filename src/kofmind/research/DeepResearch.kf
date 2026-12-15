@@ -1,0 +1,201 @@
+package kofmind.research
+
+import kofmind.core.Text
+import kofmind.research.Provider
+import kofmind.research.ProviderHit
+
+// RACIOCÍNIO DE PESQUISA COM VERIFICAÇÃO
+//
+// O problema com "pesquise e devolva o primeiro resultado": ele pode vir de
+// uma fonte fraca ou contraditória. Aqui a resposta só sai quando há
+// evidência suficiente, e a decisão é DETERMINÍSTICA (mesma pergunta, mesmas
+// fontes -> mesma resposta; o desempate é explícito).
+//
+// Pipeline:
+//   1. reformular a pergunta em consultas (termos de conteúdo)
+//   2. buscar em N fontes
+//   3. ler cada fonte
+//   4. pontuar: cobertura de termos + autoridade da fonte + consenso
+//   5. exigir quórum: pelo menos MIN_CONSENSO fontes concordam em "responder"
+//   6. montar a resposta CITANDO as fontes e o grau de confiança
+//   7. se não houver evidência -> dizer que não sabe (nunca inventar)
+
+record SourceEvidence(String url, String title, Double coverage, Double authority, Double score, String snippet)
+
+record ResearchAnswer(Bool confident, String answer, String reason, List<SourceEvidence> evidence, Int sourcesChecked, Int sourcesAgreeing)
+
+// autoridade por tipo de fonte (determinístico, declarado)
+Double authorityOf(String url) {
+    var u = url.toLowerCase()
+    if (u.contains("wikipedia.org")) {
+        return 0.8
+    }
+    if (u.contains(".gov") || u.contains(".edu") || u.contains("ibge.gov.br")) {
+        return 0.95
+    }
+    if (u.contains(".org")) {
+        return 0.7
+    }
+    if (u.contains("blog") || u.contains("medium.com") || u.contains("reddit")) {
+        return 0.4
+    }
+    return 0.6
+}
+
+Double sourceScore(Double coverage, Double authority) {
+    // 70% cobertura do que foi perguntado + 30% autoridade da fonte
+    return coverage * 0.7 + authority * 0.3
+}
+
+// termos de conteúdo da pergunta
+List<String> contentTerms(String q) {
+    var out: List<String> = listOf()
+    for (var w in tokenize(normalize(q))) {
+        var isStop = isStopword(w) || isArticle(w) || w == "?" || w == "." || w == "!"
+        if (isStop == false && out.contains(w) == false) {
+            out.add(w)
+        }
+    }
+    return out
+}
+
+// quórum de evidência: quantas fontes superam o piso de relevância
+Int countAgreeing(List<SourceEvidence> ev, Double minScore) {
+    var n = 0
+    for (var e in ev) {
+        if (e.score >= minScore) {
+            n = n + 1
+        }
+    }
+    return n
+}
+
+// ordenação determinística: score desc, depois URL asc
+List<SourceEvidence> rankEvidence(List<SourceEvidence> ev) {
+    return ev.sorted((a: SourceEvidence, b: SourceEvidence) -> {
+        if (a.score > b.score) { return -1 }
+        if (a.score < b.score) { return 1 }
+        return compareStrings(a.url, b.url)
+    })
+}
+
+Int compareStrings(String a, String b) {
+    var n = math.min(a.length(), b.length())
+    var i = 0
+    while (i < n) {
+        var x = a.charAt(i) as Int
+        var y = b.charAt(i) as Int
+        if (x < y) { return -1 }
+        if (x > y) { return 1 }
+        i = i + 1
+    }
+    if (a.length() < b.length()) { return -1 }
+    if (a.length() > b.length()) { return 1 }
+    return 0
+}
+
+// pontua a evidência de um resultado de busca + trecho lido
+SourceEvidence evidenceFor(ProviderHit h, String text, List<String> terms) {
+    var toks = tokenize(normalize(h.title + " " + h.snippet + " " + text))
+    var hit = 0
+    for (var t in terms) {
+        if (toks.contains(t)) {
+            hit = hit + 1
+        }
+    }
+    var cov = 0.0
+    if (terms.size() > 0) {
+        cov = hit * 1.0 / (terms.size * 1.0)
+    }
+    var auth = authorityOf(h.url)
+    return SourceEvidence(h.url, h.title, cov, auth, sourceScore(cov, auth), h.snippet)
+}
+
+// decide a resposta com base na evidência (puro e determinístico)
+ResearchAnswer decide(String question, List<SourceEvidence> evidence, Double minScore, Int minQuorum) {
+    var ranked = rankEvidence(evidence)
+    var agreeing = countAgreeing(ranked, minScore)
+    if (qualifies(ranked, minScore, minQuorum) == false) {
+        var why = "não encontrei fontes suficientes e confiáveis (" + String.valueOf(agreeing) + " de " + String.valueOf(minQuorum) + " com relevância >= " + String.valueOf(minScore) + ")"
+        return ResearchAnswer(false, "", why, ranked, ranked.size(), agreeing)
+    }
+    var best = ranked[0]
+    var body = "Resposta com evidência (" + String.valueOf(agreeing) + " fontes concordam):\n"
+    body += "- " + best.title + ": " + best.snippet + " (" + best.url + ")\n"
+    var taken = 1
+    var i = 1
+    while (i < ranked.size() && taken < 3) {
+        if (ranked[i].score >= minScore) {
+            body += "- " + ranked[i].title + ": " + ranked[i].snippet + " (" + ranked[i].url + ")\n"
+            taken = taken + 1
+        }
+        i = i + 1
+    }
+    var conf = String.valueOf(math.roundTo(best.score, 2))
+    body += "confiança: " + conf + " (cobertura " + String.valueOf(math.roundTo(best.coverage, 2)) + ", autoridade " + String.valueOf(math.roundTo(best.authority, 2)) + ")"
+    return ResearchAnswer(true, body, "", ranked, ranked.size(), agreeing)
+}
+
+Bool qualifies(List<SourceEvidence> ranked, Double minScore, Int minQuorum) {
+    if (ranked.size() == 0) {
+        return false
+    }
+    if (ranked[0].score < minScore) {
+        return false
+    }
+    return countAgreeing(ranked, minScore) >= minQuorum
+}
+
+test "pesquisa: fonte fraca não passa o piso" {
+    var h = ProviderHit("t", "http://blog.example.com/x", "nada")
+    var e = evidenceFor(h, "", listOf("idempotencia", "mensageria"))
+    println("RES coverage=" + String.valueOf(e.coverage) + " auth=" + String.valueOf(e.authority))
+    assert(e.coverage == 0.0, "sem cobertura")
+    assert(e.authority < 0.5, "blog tem autoridade baixa")
+}
+
+test "pesquisa: fonte oficial pesa mais que blog" {
+    var terms = listOf("idempotencia")
+    var oficial = evidenceFor(ProviderHit("t", "https://ibge.gov.br/x", "idempotencia"), "", terms)
+    var blog = evidenceFor(ProviderHit("t", "https://blog.example.com/x", "idempotencia"), "", terms)
+    println("RES oficial=" + String.valueOf(math.roundTo(oficial.score, 2)) + " blog=" + String.valueOf(math.roundTo(blog.score, 2)))
+    assert(oficial.score > blog.score, "governo/conhecida pontua mais")
+}
+
+test "pesquisa: quórum decide com confiança e cita fontes" {
+    var terms = listOf("idempotencia")
+    var ev: List<SourceEvidence> = listOf()
+    ev.add(evidenceFor(ProviderHit("A", "https://pt.wikipedia.org/wiki/Idempotencia", "idempotencia significa"), "", terms))
+    ev.add(evidenceFor(ProviderHit("B", "https://ibge.gov.br/x", "idempotencia"), "", terms))
+    var r = decide("idempotencia", ev, 0.7, 2)
+    println("RES dec=" + String.valueOf(r.confident) + " n=" + String.valueOf(r.sourcesAgreeing))
+    assert(r.confident, "duas fontes fortes concordam")
+    assert(r.answer.contains("http"), "cita URL")
+    assert(r.answer.contains("confiança"), "declara confiança")
+}
+
+test "pesquisa: sem quórum NÃO responde (não chuta)" {
+    var terms = listOf("idempotencia")
+    var ev: List<SourceEvidence> = listOf()
+    ev.add(evidenceFor(ProviderHit("A", "https://pt.wikipedia.org/wiki/X", "idempotencia"), "", terms))
+    var r = decide("idempotencia", ev, 0.7, 2)
+    println("RES noquorum=" + r.reason)
+    assert(r.confident == false, "uma fonte só não basta")
+    assert(r.reason.contains("não encontrei"), "explica o motivo")
+}
+
+test "pesquisa: determinístico (ordem e desempate estáveis)" {
+    var terms = listOf("banco")
+    var a = evidenceFor(ProviderHit("Z", "https://z.org/x", "banco"), "", terms)
+    var b = evidenceFor(ProviderHit("A", "https://a.org/x", "banco"), "", terms)
+    var ev1: List<SourceEvidence> = listOf()
+    ev1.add(a)
+    ev1.add(b)
+    var r1 = decide("banco", ev1, 0.5, 1)
+    var ev2: List<SourceEvidence> = listOf()
+    ev2.add(b)
+    ev2.add(a)
+    var r2 = decide("banco", ev2, 0.5, 1)
+    println("RES D1=" + r1.answer.substring(0, math.min(50, r1.answer.length())))
+    assert(r1.answer == r2.answer, "entrada em ordem diferente, mesma resposta")
+}

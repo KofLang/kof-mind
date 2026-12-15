@@ -46,3 +46,17 @@ Medido: dev 0.859 → **0.877**; holdout externo 19/20 → **20/20**.
 
 O mesmo corpus com rótulos ARBITRÁRIOS (compliment→thanks, trivia→fact…)
 **piorou** dev de 0.859 para 0.645 — descartado como experimento negativo.
+
+## livro/livro-engenharia.jsonl
+
+| campo | significado |
+|---|---|
+| capitulo / titulo | estrutura do livro |
+| texto | capítulo completo (texto extraído do PDF) |
+| fonte / licenca | procedência obrigatória |
+
+- **Origem:** "O Guia Amina do Java: Como se Tornar Dev de Verdade",
+  Melissa M. Santos, 2026 — PDF em `~/Documentos/`.
+- **Licença:** autoral do mantenedor; uso autorizado neste projeto.
+- **Uso:** corpus de engenharia (conceitos, decisões, trade-offs, diálogos
+  de mentoria) para memória indexada e treino.

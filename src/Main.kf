@@ -90,6 +90,8 @@ DialogueEngine kmEngine(String home) {
     var engine = DialogueEngine(store, kmRegistry(store, home, profile), AuditLog(home), "mel")
     var loaded = engine.loadDialogueBank("data/dialogos/chatterbot-ptbr.jsonl")
     var codeBlocks = engine.loadCodeCorpus("data/kof-corpus/kof-examples.jsonl")
+    var bookCaps = engine.loadBook("data/livro/livro-engenharia.jsonl")
+    log.debug("livro: " + String.valueOf(bookCaps) + " capitulos")
     log.debug("corpus Kof: " + String.valueOf(codeBlocks) + " blocos")
     log.debug("banco de diálogos: " + String.valueOf(loaded) + " pares")
     // rede neural de intenções: treina do dataset autoral no boot (~1s no JVM).

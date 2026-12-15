@@ -14,6 +14,9 @@ import kofmind.tools.Permissions
 import kofmind.tools.ToolResult
 import kofmind.runtime.DialogueBank
 import kofmind.neural.CodeRetriever
+import kofmind.runtime.LivroIndex
+import kofmind.research.DeepResearch
+import kofmind.research.SourceEvidence
 import kofmind.neural.KofBlock
 import kofmind.tools.ToolResult
 import kofmind.tools.AuditLog
@@ -44,6 +47,8 @@ class DialogueEngine {
     CodeRetriever codeRetriever
     // sessão longa: compacta a memória de trabalho
     LongSession session
+    // livro de engenharia indexado (Melissa M. Santos)
+    LivroIndex livro
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -57,6 +62,7 @@ class DialogueEngine {
         this.bank = DialogueBank()
         this.codeRetriever = CodeRetriever()
         this.session = LongSession(this.ctx, 8, 6)
+        this.livro = LivroIndex()
     }
 
     // carrega o banco de diálogos (318 pares PT-BR); devolve quantos
@@ -68,12 +74,53 @@ class DialogueEngine {
         return this.codeRetriever.load(path)
     }
 
+    Int loadBook(String path) {
+        return this.livro.load(path)
+    }
+
     // ---- modo CODE: pedido de criar/entregar código Kof ----
     // Honestidade: entrega o exemplo real do corpus com origem; se o corpus
     // não cobre o pedido, diz que não sabe em vez de inventar sintaxe.
+    // CÓDIGO DETERMINÍSTICO: todo bloco entregue é COMPILADO no workspace
+    // antes de sair. Se não compila, o agente diz isso — nunca entrega código
+    // "que parece certo". O vocabulário é fixo e a mesma pergunta devolve o
+    // mesmo bloco (recuperação determinística).
     Reply codeReply(String raw) {
-        var txt = this.codeRetriever.answerWithAttribution(raw)
-        return compose("code", "corpus-kof", false, txt)
+        var a = this.codeRetriever.ask(raw, 0.4)
+        if (a.found == false) {
+            var best = this.codeRetriever.ask(raw, 0.0)
+            if (best.found == false) {
+                return compose("code", "", false, "Não tenho exemplo de Kof para isso no corpus e não vou inventar sintaxe. Me diga o que quer e eu pesquiso a documentação.")
+            }
+            var v = this.verifyCode(best.code)
+            return compose("code", "corpus-kof+" + v, false, "Não tenho exemplo exato, mas este é o bloco mais próximo (" + best.source + "):\n\n" + best.code + "\n\n" + v)
+        }
+        var verdict = this.verifyCode(a.code)
+        return compose("code", "corpus-kof+" + verdict, false, "Usei o exemplo real " + a.source + ":\n\n" + a.code + "\n\n" + verdict)
+    }
+
+    // compila o bloco no workspace; devolve o veredito legível
+    String verifyCode(String code) {
+        var t = this.tools.find("code")
+        if (t == null) {
+            return "verificação: ferramenta de código indisponível nesta sessão"
+        }
+        var w = this.tools.execute("code", mapOf("action", "create", "path", "verificar.kf", "content", code))
+        if (w.ok == false) {
+            return "verificação: não consegui escrever o bloco (" + w.error + ")"
+        }
+        var b = this.tools.execute("code", mapOf("action", "build", "path", "verificar.kf"))
+        if (b.ok) {
+            return "verificação: COMPILA (kof check rc=0)"
+        }
+        return "verificação: NÃO COMPILA como trecho isolado — " + truncate(b.output + b.error, 200)
+    }
+
+    String truncate(String s, Int n) {
+        if (s.length() <= n) {
+            return s
+        }
+        return s.substring(0, n) + "..."
     }
 
     // ---- modo REVIEW: lê o código citado e devolve o diagnóstico ----
@@ -549,6 +596,11 @@ class DialogueEngine {
             if (key.trim().length() < 3) {
                 return compose("ask", "", false, "Sobre o que exatamente? Ainda não tenho um assunto aberto nesta conversa.")
             }
+        }
+        // livro de engenharia: se responde com evidência, usa (determinístico)
+        var bookAns = this.livro.answer(raw)
+        if (bookAns.length() > 0) {
+            return compose("ask", "livro", false, bookAns)
         }
         var hits = this.episodes.recallWithPrecedence(key, 3)
         // follow-up ("e a altura dele?"): não achou pelo texto literal, tenta

@@ -11,7 +11,10 @@ import kofmind.memory.EpisodeStore
 import kofmind.tools.ToolRegistry
 import kofmind.tools.Planner
 import kofmind.tools.Permissions
+import kofmind.tools.ToolResult
 import kofmind.runtime.DialogueBank
+import kofmind.neural.CodeRetriever
+import kofmind.neural.KofBlock
 import kofmind.tools.ToolResult
 import kofmind.tools.AuditLog
 import kofmind.neural.Classifier
@@ -37,6 +40,10 @@ class DialogueEngine {
     Planner planner
     // banco de diálogos objetivos (chatterbot PT-BR) — respostas reais
     DialogueBank bank
+    // recuperador de código Kof (corpus real) para o modo code
+    CodeRetriever codeRetriever
+    // sessão longa: compacta a memória de trabalho
+    LongSession session
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -48,11 +55,128 @@ class DialogueEngine {
         this.episodes = EpisodeStore(memory)
         this.planner = Planner(tools, Permissions(), audit)
         this.bank = DialogueBank()
+        this.codeRetriever = CodeRetriever()
+        this.session = LongSession(this.ctx, 8, 6)
     }
 
     // carrega o banco de diálogos (318 pares PT-BR); devolve quantos
     Int loadDialogueBank(String path) {
         return this.bank.load(path)
+    }
+
+    Int loadCodeCorpus(String path) {
+        return this.codeRetriever.load(path)
+    }
+
+    // ---- modo CODE: pedido de criar/entregar código Kof ----
+    // Honestidade: entrega o exemplo real do corpus com origem; se o corpus
+    // não cobre o pedido, diz que não sabe em vez de inventar sintaxe.
+    Reply codeReply(String raw) {
+        var txt = this.codeRetriever.answerWithAttribution(raw)
+        return compose("code", "corpus-kof", false, txt)
+    }
+
+    // ---- modo REVIEW: lê o código citado e devolve o diagnóstico ----
+    Reply reviewReply(String raw) {
+        // 1) endpoint/arquivo na frase: busca o código antes de revisar
+        var target = findCodeTarget(raw)
+        var name = "trecho"
+        if (target.length() > 0) {
+            var fetched = fetchCodeTarget(target)
+            if (fetched.ok == false) {
+                return compose("review", "revisor", false, "Não consegui ler " + target + ": " + fetched.error)
+            }
+            name = target
+            var rep0 = reviewCode(fetched.output, name)
+            return compose("review", "revisor", false, formatReview(rep0, name))
+        }
+        // 2) código entre crases, bloco ou depois de "... código:"
+        var code = extractCodeBlock(raw)
+        if (code.length() == 0) {
+            return compose("review", "", false, "Me passe o código (entre crases), um arquivo (`revise caminho/x.kf`) ou um endereço (`revise https://...`).")
+        }
+        var report = reviewCode(code, name)
+        return compose("review", "revisor", false, formatReview(report, name))
+    }
+
+    // acha um alvo a revisar: URL http(s) ou caminho de arquivo terminando em
+    // extensão (.kf/.kof/.java/.py/.md) na frase do usuário
+    String findCodeTarget(String raw) {
+        for (var w in raw.split(" ")) {
+            var t = w.trim()
+            if (t.startsWith("http://") || t.startsWith("https://")) {
+                return t
+            }
+            if (t.endsWith(".kf") || t.endsWith(".kof") || t.endsWith(".java") || t.endsWith(".py") || t.endsWith(".md")) {
+                return t
+            }
+        }
+        return ""
+    }
+
+    // lê o alvo: URL via http; caminho via CodeTool (confinado ao workspace)
+    ToolResult fetchCodeTarget(String target) {
+        if (target.startsWith("http://") || target.startsWith("https://")) {
+            var tool = this.tools.find("http")
+            if (tool == null) {
+                return ToolResult(false, "", "sem ferramenta http nesta sessão")
+            }
+            var params = mapOf("action", "get", "url", target, "raw", "true")
+            return this.tools.execute("http", params)
+        }
+        var codeTool = this.tools.find("code")
+        if (codeTool == null) {
+            return ToolResult(false, "", "sem ferramenta de código nesta sessão")
+        }
+        return this.tools.execute("code", mapOf("action", "read", "path", target))
+    }
+
+    String extractCodeBlock(String raw) {
+        var start = raw.indexOf("```")
+        if (start >= 0) {
+            var rest = raw.substring(start + 3)
+            var nl = rest.indexOf("\n")
+            if (nl >= 0) {
+                rest = rest.substring(nl + 1)
+            }
+            var end = rest.indexOf("```")
+            if (end >= 0) {
+                return rest.substring(0, end)
+            }
+            return rest
+        }
+        // "revise esse código: <código>" — tudo depois dos dois-pontos
+        var colon = raw.indexOf(":")
+        if (colon > 0) {
+            var after = raw.substring(colon + 1).trim()
+            if (after.contains("{") || after.contains("(") || after.contains("var ")) {
+                return after
+            }
+        }
+        // crases simples
+        var s1 = raw.indexOf("`")
+        if (s1 >= 0) {
+            var rest2 = raw.substring(s1 + 1)
+            var e2 = rest2.indexOf("`")
+            if (e2 >= 0) {
+                return rest2.substring(0, e2)
+            }
+        }
+        return ""
+    }
+
+    // ---- modo OPINION: juízo com posição declarada, não fato inventado ----
+    Reply opinionReply(String raw) {
+        var n = normalize(raw)
+        var body = ""
+        if (n.contains("kof")) {
+            body = "Minha opinião, com base no que vi construindo este projeto: Kof é boa para intenção clara e código pequeno — a sintaxe é enxuta e o compilador pega muita coisa. O custo real são as armadilhas do compilador (já abri 10 issues com repro). Para o Kof Mind, valeu a pena: deu um binário nativo de 8,5 MB."
+        } else if (n.contains("melhor") || n.contains("devo")) {
+            body = "Depende do que você quer. Se for algo que roda em CPU com pouca memória e código legível, a abordagem deste projeto (regras + memória + rede pequena) funciona. Se precisar de linguagem natural ampla, uma rede pequena não basta — e eu não vou fingir que basta."
+        } else {
+            body = "Não tenho dados suficientes para uma opinião honesta sobre isso. Se quiser, posso pesquisar e te dar uma resposta fundamentada."
+        }
+        return compose("opinion", "", false, body)
     }
 
     // concessão de permissão para ferramentas de risco (write/network/exec)
@@ -80,7 +204,23 @@ class DialogueEngine {
                 this.ctx.setTopic(joinWords(words))
             }
         }
-        var reply = dispatch(intent, userText, resolved)
+        // MULTICONTEXTO: o modo decide o tratamento antes da intenção
+        var mode = detectMode(resolved, tokenize(resolved))
+        var reply = Reply("", "", "", false)
+        if (mode.mode == "code") {
+            reply = codeReply(userText)
+        } else if (mode.mode == "review") {
+            reply = reviewReply(userText)
+        } else if (mode.mode == "opinion") {
+            reply = opinionReply(userText)
+        } else {
+            reply = dispatch(intent, userText, resolved)
+        }
+        // sessão longa: compacta quando a janela cresce
+        if (this.session.shouldCompact()) {
+            var comp = this.session.compact()
+            this.episodes.recordSessionSummary(comp.summary)
+        }
         this.ctx.addAssistant(reply.text)
         this.episodes.recordTurn(userText, reply.text, reply.intent)
         return reply
@@ -126,8 +266,25 @@ class DialogueEngine {
             || normalized.contains("data de hoje")
     }
 
+    // pedido de ajuda genérico: responde com as capacidades, não "não entendi"
+    Bool isHelpRequest(String n) {
+        return n == "me ajuda" || n == "ajuda" || n.contains("o que voce sabe fazer")
+            || n.contains("o que você sabe fazer") || n.contains("como voce funciona")
+            || n.contains("como você funciona") || n.contains("o que da pra fazer")
+    }
+
+    String capabilities() {
+        return "Posso: aprender fatos ('aprenda que ...'), responder com o que sei, calcular contas, "
+            + "pesquisar na Wikipédia, revisar código Kof (cole entre crases ou me dê um arquivo/URL), "
+            + "mostrar exemplos de código do meu corpus, dizer data e hora, e executar tarefas em cadeia "
+            + "('calcule X e salve no arquivo Y'). O que você quer?"
+    }
+
     Reply dispatch(Intent intent, String raw, String resolved) {
         var name_ = intent.name
+        if (isHelpRequest(resolved)) {
+            return compose("help", "", false, capabilities())
+        }
         if (name_ == "greeting") {
             return compose("greeting", "", false, greetBack())
         }
@@ -409,8 +566,16 @@ class DialogueEngine {
         }
         // tenta a ferramenta de pesquisa e responde com o primeiro trecho
         var tool = this.tools.find("websearch")
-        if (tool != null) {
-            var r = this.tools.execute("websearch", mapOf("query", key))
+        if (tool == null && this.tools.find("http") != null) {
+            // sem provedor de busca, a ferramenta http ainda pode ler uma URL
+            // direta que o usuário informar
+            return compose("ask", "", false, "Não sei isso de cabeça e não tenho busca configurada nesta sessão. "
+                + "Me ensine ('aprenda que ...'), cole uma URL para eu ler, ou ligue a busca (KOFMIND_ONLINE=1).")
+        }
+        if (tool == null) {
+            return composeR("ask", "", "Não sei isso e não tenho busca configurada. Me ensine com 'aprenda que ...' ou me dê uma fonte.", true)
+        }
+        var r = this.tools.execute("websearch", mapOf("query", key))
             this.audit.logCall("websearch", r.ok, r.output + r.error)
             if (r.ok == false) {
                 return composeR("ask", "websearch", "Não sei responder e a pesquisa falhou: " + r.error, true)
@@ -421,8 +586,25 @@ class DialogueEngine {
                 src += "\nGuardei " + String.valueOf(learned) + " conhecimento(s) novo(s) com fonte wikipedia (confiança 0.75)."
             }
             return compose("ask", "websearch", false, src)
+    }
+
+    // auto-consulta explícita (agente autônomo): pesquisa a internet sem
+    // passar pelo turno do usuário. Devolve a saída da ferramenta ou erro.
+    ToolResult lookUp(String question) {
+        var tool = this.tools.find("websearch")
+        if (tool == null) {
+            return ToolResult(false, "", "sem ferramenta de pesquisa")
         }
-        return composeR("ask", "", "Não sei responder a isso e não tenho ferramenta de pesquisa.", true)
+        var q = questionKeyFromAsk(question)
+        if (q.trim().length() < 2) {
+            q = question
+        }
+        var r = this.tools.execute("websearch", mapOf("query", q))
+        this.audit.logCall("websearch", r.ok, r.output + r.error)
+        if (r.ok) {
+            autoLearnFromSearch(q, r.output)
+        }
+        return r
     }
 
     // só conhecimento declarativo/semântico responde perguntas — o episódico

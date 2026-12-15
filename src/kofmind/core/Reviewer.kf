@@ -1,0 +1,217 @@
+package kofmind.core
+
+import kofmind.core.Text
+
+// REVISOR SÊNIOR: lê código Kof e devolve um diagnóstico estruturado.
+// Não é magicamente "um dev": aplica regras REAIS da linguagem, medidas neste
+// projeto (as armadilhas que custaram ciclos de compilação). Cada achado
+// carrega severidade, linha e a regra violada.
+
+record ReviewFinding(String severity, Int line, String rule, String message)
+
+record ReviewReport(List<ReviewFinding> findings, Int lines, Int tests, Int functions, String verdict)
+
+KofLint lintKof(String code) {
+    var findings: List<ReviewFinding> = listOf()
+    var linesArr = code.split("\n")
+    var lines: List<String> = listOf()
+    for (var la in linesArr) {
+        lines.add(la)
+    }
+    var n = lines.size
+    var tests = 0
+    var functions = 0
+    var i = 0
+    while (i < n) {
+        var line = lines[i]
+        var t = line.trim()
+        var ln = i + 1
+        // palavras reservadas como nome (erro PARSE037 medido)
+        if (t.startsWith("var val ") || t.contains("var val ") || t.contains("(String val")) {
+            findings.add(ReviewFinding("erro", ln, "val-e-palavra-chave", "`val` é palavra-chave: use outro nome (PARSE037)"))
+        }
+        // teto de arquivo (regra do projeto: >=600 bloqueia)
+        if (t.startsWith("test \"")) {
+            tests = tests + 1
+        }
+        if (isFunctionDecl(t)) {
+            functions = functions + 1
+        }
+        // concatenação dentro de loop (O(n^2))
+        if (t.startsWith("while (") || t.startsWith("for (")) {
+            var body = peekBody(lines, i, 8)
+            if (body.contains("+= ") && body.contains("\"")) {
+                findings.add(ReviewFinding("dica", ln, "concat-em-loop", "concatenação de string dentro de loop: O(n^2), prefira List + join"))
+            }
+        }
+        // null literal (SEM048 medido)
+        if (t.contains("= null") && t.startsWith("var ")) {
+            findings.add(ReviewFinding("erro", ln, "null-literal", "null literal não é atribuível (SEM048); use `T?` e narrowing"))
+        }
+        // top-level var (não existe em Kof)
+        if (t.startsWith("var ") && columnOf(line, t) == 0 && i > 0 && notInsideBlock(lines, i)) {
+            findings.add(ReviewFinding("erro", ln, "top-level-var", "variável de topo não existe: use função ou classe"))
+        }
+        // print para debug esquecido
+        if (t.contains("println(\"DBG") || t.contains("println(\"TODO")) {
+            findings.add(ReviewFinding("aviso", ln, "debug-esquecido", "print de debug no código final"))
+        }
+        i = i + 1
+    }
+    if (n >= 600) {
+        findings.add(ReviewFinding("aviso", 1, "arquivo-grande", "arquivo com " + String.valueOf(n) + " linhas (>=600 é bloqueio no projeto): divida por responsabilidade"))
+    }
+    if (tests == 0) {
+        findings.add(ReviewFinding("aviso", 0, "sem-testes", "nenhum `test` no arquivo: a prova não acompanha o código"))
+    }
+    return KofLint(findings, n, tests, functions)
+}
+
+record KofLint(List<ReviewFinding> findings, Int lines, Int tests, Int functions)
+
+Bool isFunctionDecl(String t) {
+    // "Type nome(" ou "nome(args) -> Type" ou "void nome("
+    if (t.startsWith("//") || t.startsWith("test ") || t.startsWith("main(")) {
+        return false
+    }
+    var hasParen = t.contains("(")
+    var hasType = t.startsWith("String ") || t.startsWith("Int ") || t.startsWith("Bool ")
+        || t.startsWith("Double ") || t.startsWith("List<") || t.startsWith("void ") || t.startsWith("Map<")
+    return hasParen && hasType && t.contains(")") && (t.endsWith("{") || t.contains("): "))
+}
+
+Int columnOf(String full, String trimmed) {
+    var c = 0
+    while (c < full.length) {
+        var ch = full.charAt(c)
+        if (ch != ' ') {
+            return c
+        }
+        c = c + 1
+    }
+    return 0
+}
+
+String peekBody(List<String> lines, Int start, Int count) {
+    var out = ""
+    var i = start + 1
+    var end = start + count
+    while (i < lines.size) {
+        if (i > end) {
+            break
+        }
+        out += lines[i] + "\n"
+        i = i + 1
+    }
+    return out
+}
+
+// heurística: a linha está dentro de uma função/classe se o texto anterior
+// tem { sem } fechado
+Bool notInsideBlock(List<String> lines, Int idx) {
+    var depth = 0
+    var i = 0
+    while (i < idx) {
+        var l = lines[i]
+        for (var ch in l.toCharArray()) {
+            if (ch == '{') {
+                depth = depth + 1
+            } else if (ch == '}') {
+                depth = depth - 1
+            }
+        }
+        i = i + 1
+    }
+    return depth <= 0
+}
+
+// compõe a resposta de revisão: achados por severidade + veredito
+ReviewReport reviewCode(String code, String fileName) {
+    var lint = lintKof(code)
+    var errors = 0
+    var warnings = 0
+    for (var f in lint.findings) {
+        if (f.severity == "erro") {
+            errors = errors + 1
+        } else if (f.severity == "aviso") {
+            warnings = warnings + 1
+        }
+    }
+    var verdict = "aprovado"
+    if (errors > 0) {
+        verdict = "reprovado (" + String.valueOf(errors) + " erro(s))"
+    } else if (warnings > 0) {
+        verdict = "aprovado com ressalvas (" + String.valueOf(warnings) + " aviso(s))"
+    }
+    return ReviewReport(lint.findings, lint.lines, lint.tests, lint.functions, verdict)
+}
+
+String formatReview(ReviewReport r, String fileName) {
+    var out = "Revisão de " + fileName + ":\n"
+    out += "Veredito: " + r.verdict + "\n"
+    out += String.valueOf(r.lines) + " linhas, " + String.valueOf(r.functions) + " funções, " + String.valueOf(r.tests) + " testes\n"
+    if (r.findings.size == 0) {
+        out += "Sem achados pelas regras aplicadas.\n"
+        return out
+    }
+    out += "\nAchados:\n"
+    for (var f in r.findings) {
+        var ln = ""
+        if (f.line > 0) {
+            ln = " (linha " + String.valueOf(f.line) + ")"
+        }
+        out += "- [" + f.severity + "] " + f.message + ln + "  [" + f.rule + "]\n"
+    }
+    return out
+}
+
+test "revisor: detecta val como nome" {
+    var r = reviewCode("String f() {\n    var val = \"x\"\n    return val\n}\n", "f.kf")
+    println("REV1 " + r.verdict)
+    assert(r.verdict.contains("reprovado"), "reprova")
+    var hasRule = false
+    for (var f in r.findings) {
+        if (f.rule == "val-e-palavra-chave") {
+            hasRule = true
+        }
+    }
+    assert(hasRule, "regra val")
+}
+
+test "revisor: detecta null literal" {
+    var r = reviewCode("String f() {\n    var x = null\n    return \"\"\n}\n", "g.kf")
+    var hasNull = false
+    for (var f in r.findings) {
+        if (f.rule == "null-literal") {
+            hasNull = true
+        }
+    }
+    assert(hasNull, "regra null")
+}
+
+test "revisor: código limpo aprovado" {
+    var clean = "String dobro(Int x) {\n    return String.valueOf(x * 2)\n}\n\ntest \"dobro\" {\n    assert(dobro(2) == \"4\", \"ok\")\n}\n"
+    var r = reviewCode(clean, "limpo.kf")
+    println("REV-CLEAN " + r.verdict)
+    assert(r.findings.size == 0, "sem achados")
+    assert(r.verdict == "aprovado", "aprovado")
+}
+
+test "revisor: aponta arquivo sem testes" {
+    var r = reviewCode("String a() {\n    return \"a\"\n}\n", "semtest.kf")
+    var hasNoTests = false
+    for (var f in r.findings) {
+        if (f.rule == "sem-testes") {
+            hasNoTests = true
+        }
+    }
+    assert(hasNoTests, "regra sem-testes")
+}
+
+test "revisor: formatReview produz relatório legível" {
+    var r = reviewCode("String f() {\n    var val = 1\n    return \"x\"\n}\n", "x.kf")
+    var txt = formatReview(r, "x.kf")
+    println(txt)
+    assert(txt.contains("Veredito"), "tem veredito")
+    assert(txt.contains("val-e-palavra-chave"), "lista a regra")
+}

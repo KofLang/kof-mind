@@ -10,7 +10,7 @@ class HttpClientTool implements MindTool {
         return ToolSpec(
             "http",
             "cliente http: faz requisicoes get e post para urls",
-            mapOf("action", "get post", "url", "string", "body", "string"),
+            mapOf("action", "get post", "url", "string", "body", "string opcional"),
             "network"
         )
     }
@@ -45,7 +45,14 @@ ToolResult httpRun(Map<String, String> params) {
     http.timeout(10000)
     http.retry(2)
     if (action == "get") {
-        return toolOk(truncateText(httpGetText(url), 8000))
+        // `raw=true` devolve o corpo INTEIRO (revisão de código precisa de
+        // todas as linhas); o padrão corta em 8000 para não encher o contexto
+        var raw = params.get("raw")
+        var body = httpGetText(url)
+        if (raw == "true") {
+            return toolOk(body)
+        }
+        return toolOk(truncateText(body, 8000))
     }
     if (action == "post") {
         var bodyN = params.get("body")

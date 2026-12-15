@@ -1,0 +1,166 @@
+package kofmind.tools
+
+import kofmind.core.Text
+import kofmind.tools.ToolSpec
+
+
+// Agente programador: trabalha em arquivos-fonte .kf dentro de um workspace
+// confinado. EscrevER e COMPILAR são as duas operações que importam — sem
+// elas "programar" é apenas digitar texto.
+//   create/overwrite : escreve um .kf
+//   read             : devolve o conteúdo
+//   appendLine       : acrescenta uma linha (ex.: um `test`)
+//   listKf           : lista os .kf do workspace
+//   build            : roda o compilador Kof no arquivo e devolve stdout/stderr
+//   test             : roda a suíte do arquivo
+class CodeTool implements MindTool {
+    String root
+    String kofBinary
+
+    constructor(String root, String kofBinary) {
+        this.root = root
+        this.kofBinary = kofBinary
+        Directory(root).createDirectories()
+    }
+
+    ToolSpec spec() {
+        return ToolSpec(
+            "code",
+            "cria, le, edita e compila arquivos Kof (.kf) dentro do workspace de programacao",
+            mapOf("action", "string", "path", "string", "content", "string opcional"),
+            "write"
+        )
+    }
+
+    String resolve(String p) {
+        var clean = p.trim()
+        if (clean.startsWith("/") || clean.contains("..")) {
+            return ""
+        }
+        if (clean.length() > 0 && clean.contains("//") == false) {
+            return this.root + "/" + clean
+        }
+        return ""
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var action = params.get("action")
+        var path = params.get("path")
+        if (action == null || path == null) {
+            return toolFail("code precisa de action e path")
+        }
+        if (action == "listKf") {
+            return toolOk(listKfFiles(this.root))
+        }
+        var full = resolve(path)
+        if (full.length() == 0) {
+            return toolFail("caminho fora do workspace ou invalido: " + path)
+        }
+        if (action == "read") {
+            var f = File(full)
+            if (f.exists() == false) {
+                return toolFail("arquivo nao existe: " + path)
+            }
+            var txt = f.readText()
+            if (txt == null) {
+                return toolFail("nao foi possivel ler " + path)
+            }
+            return toolOk(txt)
+        }
+        if (action == "create" || action == "overwrite") {
+            var content = params.get("content")
+            if (content == null) {
+                return toolFail("create precisa de content")
+            }
+            var parent = Path(full).parent()
+            if (parent != null) {
+                parent.createDirectories()
+            }
+            if (File(full).writeText(content)) {
+                return toolOk("escrito: " + path + " (" + String.valueOf(content.length()) + " chars)")
+            }
+            return toolFail("falha ao escrever " + path)
+        }
+        if (action == "appendLine") {
+            var content = params.get("content")
+            if (content == null) {
+                return toolFail("appendLine precisa de content")
+            }
+            if (File(full).appendText(content + "\n")) {
+                return toolOk("linha adicionada: " + path)
+            }
+            return toolFail("falha ao anexar " + path)
+        }
+        if (action == "build") {
+            return compileKof(this.kofBinary, this.root, path, false)
+        }
+        if (action == "test") {
+            return compileKof(this.kofBinary, this.root, path, true)
+        }
+        return toolFail("acao desconhecida: " + action)
+    }
+}
+
+String listKfFiles(String dir) {
+    var out = ""
+    var d = Directory(dir)
+    if (d.exists() == false) {
+        return "(vazio)"
+    }
+    for (var e in d.list()) {
+        var n = e.name
+        if (n.endsWith(".kf")) {
+            out += n + "\n"
+        }
+    }
+    if (out.length() == 0) {
+        return "(nenhum .kf)"
+    }
+    return out
+}
+
+// o compilador é um processo externo; nunca construímos string de comando,
+// passamos argv separado (process.run — sem shell)
+ToolResult compileKof(String kofBin, String dir, String path, Bool runTests) {
+    try {
+        if (runTests) {
+            var r = process.run(kofBin, "test", path, "--module-root", ".")
+            var out = "exit=" + String.valueOf(r.exitCode) + "\n" + r.stdout
+            if (r.stderr.length() > 0) {
+                out += "\nSTDERR:\n" + r.stderr
+            }
+            if (r.exitCode == 0) {
+                return toolOk(out)
+            }
+            return ToolResult(false, out, "testes falharam")
+        }
+        var r2 = process.run(kofBin, "check", path, "--module-root", ".")
+        var out2 = "exit=" + String.valueOf(r2.exitCode) + "\n" + r2.stdout
+        if (r2.stderr.length() > 0) {
+            out2 += "\nSTDERR:\n" + r2.stderr
+        }
+        if (r2.exitCode == 0) {
+            return toolOk(out2)
+        }
+        return ToolResult(false, out2, "compilacao falhou")
+    } catch (String e) {
+        return toolFail("compilador indisponivel: " + e)
+    }
+}
+
+test "code cria, le e lista arquivos kf" {
+    var tool = CodeTool("/tmp/km-code", "/home/mel/Kof4j/bin/kof")
+    deleteIfExists("/tmp/km-code/exemplo.kf")
+    var w = tool.run(mapOf("action", "create", "path", "exemplo.kf", "content", "String oi() { return \"oi\" }\n"))
+    assert(w.ok, "criou")
+    var r = tool.run(mapOf("action", "read", "path", "exemplo.kf"))
+    assert(r.ok && r.output.contains("oi"), "leu")
+    var l = tool.run(mapOf("action", "listKf", "path", "."))
+    assert(l.output.contains("exemplo.kf"), "listou")
+}
+
+test "code recusa escape do workspace" {
+    var tool = CodeTool("/tmp/km-code", "/home/mel/Kof4j/bin/kof")
+    assert(tool.run(mapOf("action", "read", "path", "../etc/passwd")).ok == false, "escape")
+    assert(tool.run(mapOf("action", "read", "path", "/etc/passwd")).ok == false, "absoluto")
+}

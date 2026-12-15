@@ -1,0 +1,123 @@
+package kofmind.core
+
+import kofmind.core.Text
+import kofmind.core.Intent
+import kofmind.core.Context
+
+// Sessões longas: o contexto de trabalho não cresce sem limite.
+// Quando as falas passam de `window`, o excedente é COMPACTADO num resumo
+// (tópicos + fatos citados) e a janela recente é preservada intacta para
+// resolução de referências. O resumo fica em `ctx.topic` e é persistido como
+// memória conversacional (EpisodeStore.recordSessionSummary).
+
+record CompactionResult(Int beforeTurns, Int afterTurns, String summary)
+
+class LongSession {
+    ConversationContext ctx
+    Int window
+    Int compactEvery
+
+    constructor(ConversationContext ctx, Int window, Int compactEvery) {
+        this.ctx = ctx
+        this.window = window
+        this.compactEvery = compactEvery
+    }
+
+    // deve compactar? (a cada N turnos quando passa da janela)
+    Bool shouldCompact() {
+        return this.ctx.turnCount > this.window && this.ctx.turnCount % this.compactEvery == 0
+    }
+
+    // compacta: resume os turnos antigos por tópico, mantém os `window` últimos
+    CompactionResult compact() {
+        var before = this.ctx.recentUser.size
+        var n = this.ctx.recentUser.size
+        var keep = this.window
+        if (n <= keep) {
+            return CompactionResult(before, before, this.ctx.topic)
+        }
+        var drop = n - keep
+        var summary = "resumo da sessão: "
+        var i = 0
+        while (i < drop) {
+            var u = this.ctx.recentUser[i]
+            var a = ""
+            if (i < this.ctx.recentAssistant.size) {
+                a = this.ctx.recentAssistant[i]
+            }
+            // só o assunto e os fatos, não a transcrição
+            summary += topicOf(u) + "; "
+            i = i + 1
+        }
+        // mantém a janela recente
+        var freshUser: List<String> = listOf()
+        var freshAsst: List<String> = listOf()
+        var k = drop
+        while (k < n) {
+            freshUser.add(this.ctx.recentUser[k])
+            if (k < this.ctx.recentAssistant.size) {
+                freshAsst.add(this.ctx.recentAssistant[k])
+            }
+            k = k + 1
+        }
+        this.ctx.recentUser = freshUser
+        this.ctx.recentAssistant = freshAsst
+        this.ctx.setTopic(summary)
+        return CompactionResult(before, freshUser.size, summary)
+    }
+}
+
+// assunto de um turno: os tokens de conteúdo mais informativos
+String topicOf(String userText) {
+    var tokens = tokenize(normalize(userText))
+    var out: List<String> = listOf()
+    for (var t in tokens) {
+        var ok = isStopword(t) == false && isArticle(t) == false && t != "?" && t != "." && t != "!"
+        if (ok && isNumberToken(t) == false) {
+            out.add(t)
+        }
+        if (out.size >= 4) {
+            break
+        }
+    }
+    var s = ""
+    var first = true
+    for (var w in out) {
+        if (first) {
+            first = false
+            s = w
+        } else {
+            s += " " + w
+        }
+    }
+    return s
+}
+
+test "sessão longa compacta e preserva a janela recente" {
+    var ctx = ConversationContext("mel")
+    var i = 0
+    while (i < 30) {
+        ctx.addUser("pergunta numero " + String.valueOf(i) + " sobre assuntos variados")
+        ctx.addAssistant("resposta " + String.valueOf(i))
+        i = i + 1
+    }
+    var session = LongSession(ctx, 6, 10)
+    var before = ctx.recentUser.size
+    var r = session.compact()
+    println("LONG before=" + String.valueOf(before) + " after=" + String.valueOf(ctx.recentUser.size))
+    println("LONG summary=" + r.summary.substring(0, math.min(80, r.summary.length())))
+    assert(ctx.recentUser.size == 6, "janela recente mantida")
+    assert(r.summary.contains("assunto") || r.summary.length() > 20, "resumo gerado")
+    // a última fala continua intacta para referências
+    assert(ctx.recentUser[5].contains("29"), "último turno preservado")
+}
+
+test "sessão curta não compacta" {
+    var ctx = ConversationContext("mel")
+    ctx.addUser("oi")
+    ctx.addAssistant("olá")
+    var session = LongSession(ctx, 6, 10)
+    var r = session.compact()
+    assert(ctx.recentUser.size == 1, "nada removido")
+    assert(r.beforeTurns == 1, "contagem")
+}

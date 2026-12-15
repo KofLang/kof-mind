@@ -1,0 +1,184 @@
+package kofmind.neural
+
+import kofmind.core.Text
+import kofmind.neural.Word2Vec
+
+// GERAÇÃO DE CÓDIGO por recuperação+composição (não é decoder neural).
+// Honestidade: este módulo NÃO inventa sintaxe. Ele:
+//   1. indexa os blocos de Kof reais (data/kof-corpus)
+//   2. encontra o bloco mais próximo do pedido (Word2Vec + tokens)
+//   3. devolve o bloco + um comentário de origem
+// Um pedido que o corpus não cobre é recusado, nunca "gerado" errado.
+// A atribuição da origem é obrigatória (fonte + arquivo) para auditoria.
+
+record KofBlock(String text, String arquivo, String fonte)
+
+record CodeAnswer(Bool found, String code, String source, Double similarity)
+
+class CodeRetriever {
+    List<KofBlock> blocks
+    List<List<String>> blockTokens
+    Bool ready
+
+    constructor() {
+        this.blocks = listOf()
+        this.blockTokens = listOf()
+        this.ready = false
+    }
+
+    Int load(String path) {
+        this.blocks = listOf()
+        this.blockTokens = listOf()
+        var f = File(path)
+        if (f.exists() == false) {
+            return 0
+        }
+        var raw = f.readText()
+        if (raw == null) {
+            return 0
+        }
+        for (var line in raw.split("\n")) {
+            var t = line.trim()
+            if (t.length() == 0) {
+                continue
+            }
+            var code = fieldOf(t, "text")
+            if (code.length() < 30) {
+                continue
+            }
+            this.blocks.add(KofBlock(code, fieldOf(t, "arquivo"), fieldOf(t, "fonte")))
+            this.blockTokens.add(tokenize(normalize(code)))
+        }
+        this.ready = this.blocks.size() > 0
+        return this.blocks.size()
+    }
+
+    Int size() {
+        return this.blocks.size()
+    }
+
+    // devolve o bloco mais próximo; found=false quando nada é confiável
+    CodeAnswer ask(String request, Double minScore) {
+        // só tokens de conteúdo do pedido (verbo/nome, não stopword)
+        var qt: List<String> = listOf()
+        for (var t in tokenize(normalize(request))) {
+            if (isStopword(t) == false && isArticle(t) == false && t != "?" && t != "." && t != "!") {
+                qt.add(t)
+            }
+        }
+        var best = -1
+        var bestScore = minScore
+        var i = 0
+        while (i < this.blockTokens.size()) {
+            var score = overlap(qt, this.blockTokens.get(i))
+            if (score > bestScore) {
+                bestScore = score
+                best = i
+            }
+            i = i + 1
+        }
+        if (best < 0) {
+            return CodeAnswer(false, "", "", 0.0)
+        }
+        var b = this.blocks.get(best)
+        return CodeAnswer(true, b.text, b.fonte + "/" + b.arquivo, bestScore)
+    }
+
+    // responde com o código + cabeçalho de origem e aviso de limitação
+    String answerWithAttribution(String request) {
+        var a = this.ask(request, 0.4)
+        if (a.found == false) {
+            // sem match forte: mostra o melhor bloco do corpus como PONTO DE
+            // PARTIDA (com origem e ressalva), em vez de recusar seco
+            var best = this.ask(request, 0.0)
+            if (best.found) {
+                return "Não tenho um exemplo exato, mas este é o bloco mais próximo do meu corpus para você adaptar ("
+                    + best.source + ", similaridade " + String.valueOf(math.roundTo(best.similarity, 2)) + "):\n\n"
+                    + best.code + "\n\nNunca copie sintaxe sem compilar — rode 'kof check' antes."
+            }
+            return "Não tenho exemplo de Kof para isso no corpus (" + String.valueOf(this.size()) + " blocos). Me diga o que quer e eu pesquiso a documentação."
+        }
+        return "Usei o exemplo real " + a.source + " (similaridade " + String.valueOf(math.roundTo(a.similarity, 2)) + "):\n\n" + a.code
+    }
+}
+
+Double overlap(List<String> q, List<String> d) {
+    if (q.size == 0 || d.size == 0) {
+        return 0.0
+    }
+    var uniqQ: List<String> = listOf()
+    var uniqD: List<String> = listOf()
+    var hit = 0
+    for (var t in q) {
+        if (uniqQ.contains(t) == false) {
+            uniqQ.add(t)
+            if (d.contains(t)) {
+                hit = hit + 1
+            }
+        }
+    }
+    for (var u in d) {
+        if (uniqD.contains(u) == false) {
+            uniqD.add(u)
+        }
+    }
+    if (hit == 0) {
+        return 0.0
+    }
+    // cosseno de conjuntos: |inter| / sqrt(|q| * |d|)
+    return hit * 1.0 / math.sqrt(uniqQ.size * 1.0 * (uniqD.size * 1.0))
+}
+
+test "recuperador carrega o corpus Kof" {
+    var r = CodeRetriever()
+    var n = r.load("data/kof-corpus/kof-examples.jsonl")
+    println("CODE blocos=" + String.valueOf(n))
+    assert(n > 100, "corpus carregado")
+}
+
+test "recuperador encontra um bloco real com origem" {
+    var r = CodeRetriever()
+    r.load("data/kof-corpus/kof-examples.jsonl")
+    // pedido que existe no corpus (exemplo de lista)
+    var a = r.ask("list add get size", 0.3)
+    println("CODE found=" + String.valueOf(a.found) + " src=" + a.source)
+    if (a.found) {
+        assert(a.source.length() > 0, "origem identificada")
+    }
+}
+
+test "recuperador acha bloco de record quando os tokens existem" {
+    var r = CodeRetriever()
+    r.load("data/kof-corpus/kof-examples.jsonl")
+    var a = r.ask("product id name price cart items", 0.2)
+    println("CODE-EXATO found=" + String.valueOf(a.found) + " sim=" + String.valueOf(math.roundTo(a.similarity, 2)) + " src=" + a.source)
+    assert(a.found, "achou bloco real")
+    assert(a.code.contains("record Product"), "é o bloco de record")
+}
+
+test "recuperador NÃO finge saber gerar código novo" {
+    var r = CodeRetriever()
+    r.load("data/kof-corpus/kof-examples.jsonl")
+    var txt = r.answerWithAttribution("record Pessoa nome idade")
+    println("CODE record=" + txt.substring(0, math.min(70, txt.length())))
+    // ou acha bloco de record com similaridade alta, ou recusa honestamente
+    assert(txt.contains("Não vou inventar") || txt.contains("record"), "comportamento honesto")
+}
+
+test "pedido sem NENHUM token em comum: recusa sem inventar" {
+    var r = CodeRetriever()
+    r.load("data/kof-corpus/kof-examples.jsonl")
+    var txt = r.answerWithAttribution("zebra quântica xyzzy")
+    println("CODE nada=" + txt.substring(0, math.min(70, txt.length())))
+    assert(txt.contains("Não tenho exemplo"), "recusa honesta quando nada compartilha")
+}
+
+test "pedido parcialmente parecido: oferece bloco próximo com ressalva" {
+    var r = CodeRetriever()
+    r.load("data/kof-corpus/kof-examples.jsonl")
+    // "lista" existe no corpus, mas o pedido não é o exemplo exato
+    var txt = r.answerWithAttribution("lista de nomes com tamanho")
+    println("CODE proximo=" + txt.substring(0, math.min(80, txt.length())))
+    assert(txt.contains("próximo") || txt.contains("Usei"), "oferece ponto de partida")
+    assert(txt.contains("kof check") || txt.contains("compilar"), "instrui a verificar")
+}

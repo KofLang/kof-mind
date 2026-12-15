@@ -1,0 +1,51 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.runtime.Fs
+
+// Defeito medido: o agente recusava com frequência demais.
+//   "escreva um programa em kof" -> recusa do corpus sem tentar o melhor bloco
+//   "me ajuda"                   -> "Não entendi bem"
+//   pergunta sem resposta local  -> desiste sem oferecer pesquisa
+// Estes testes exigem uma resposta ÚTIL em cada caso, mesmo que honesta.
+
+DialogueEngine recEngine(String d) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    return DialogueEngine(store, reg, AuditLog(dir), "mel")
+}
+
+test "pedido de código devolve o exemplo mais próximo, não recusa seca" {
+    var eng = recEngine("km-rec1")
+    eng.loadCodeCorpus("data/kof-corpus/kof-examples.jsonl")
+    var r = eng.respond("escreva um programa em kof")
+    println("REC1=" + r.text.substring(0, math.min(90, r.text.length())))
+    // nova política: exemplo mais próximo do corpus, com origem e ressalva
+    assert(r.text.contains("corpus") || r.text.contains("Usei"), "oferece exemplo do corpus")
+    assert(r.text.contains("kof check") || r.text.contains("compilar"), "orienta a compilar antes de usar")
+}
+
+test "'me ajuda' recebe resposta com o que ele sabe fazer" {
+    var eng = recEngine("km-rec2")
+    var r = eng.respond("me ajuda")
+    println("REC2=" + r.text)
+    assert(r.text.contains("aprender") || r.text.contains("aprenda") || r.text.contains("calcular")
+        || r.text.contains("pesquisar"), "lista capacidades")
+    assert(r.text.contains("Não entendi") == false, "não é recusa genérica")
+}
+
+test "pergunta sem conhecimento local diz o que falta e como resolver" {
+    var eng = recEngine("km-rec3")
+    var r = eng.respond("qual a receita de bolo de cenoura")
+    println("REC3=" + r.text)
+    assert(r.text.contains("pesquis") || r.text.contains("internet") || r.text.contains("aprenda"), "oferece caminho")
+}

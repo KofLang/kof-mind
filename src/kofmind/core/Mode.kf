@@ -1,0 +1,121 @@
+package kofmind.core
+
+import kofmind.core.Text
+import kofmind.core.Intent
+
+// MULTICONTEXTO: antes de responder, o agente decide em que MODO o usuário
+// está. Uma mesma frase pode ser conversa, trabalho de código ou pedido de
+// opinião — e cada modo tem tratamento próprio.
+//
+//   chat    : "oi", "obrigado", "você é linda"
+//   code    : "escreva uma função em Kof", "crie o arquivo x.kf", "compile isso"
+//   review  : "o que você acha do meu código?", "revise isso", "está bom?"
+//   opinion : "vale a pena usar Kof?", "qual a melhor abordagem?"
+//
+// A decisão é sinalizada (não adivinhada em silêncio): o modo entra no
+// `Reply.origin` para auditoria.
+
+record ModeDecision(String mode, Double confidence, String reason)
+
+String modeChat() {
+    return "chat"
+}
+
+String modeCode() {
+    return "code"
+}
+
+String modeReview() {
+    return "review"
+}
+
+String modeOpinion() {
+    return "opinion"
+}
+
+ModeDecision detectMode(String normalized, List<String> tokens) {
+    var t = normalized
+
+    // --- código: verbo de criação/programação + artefato de código ---
+    var codeVerbs = listOf("escreva", "crie", "gere", "implemente", "programe", "refatore", "corrija")
+    var codeNouns = listOf("programa", "função", "funcao", "classe", "código", "codigo", ".kf", "arquivo", "script", "método", "metodo")
+    var hasCodeVerb = false
+    for (var v in codeVerbs) {
+        if (t.contains(v + " ") || t.startsWith(v) || t.contains(" " + v + " ")) {
+            hasCodeVerb = true
+        }
+    }
+    var hasCodeNoun = false
+    for (var n in codeNouns) {
+        if (t.contains(n)) {
+            hasCodeNoun = true
+        }
+    }
+    if (hasCodeVerb && hasCodeNoun) {
+        return ModeDecision(modeCode(), 0.9, "verbo de criacao + objeto de codigo")
+    }
+    if (t.contains("compile") || t.contains("compilar") || t.contains("rode os testes") || t.contains("roda os testes")) {
+        return ModeDecision(modeCode(), 0.85, "comando de build/teste")
+    }
+
+    // --- revisão: pede avaliação de UM código específico ---
+    var reviewPhrases = listOf("revise", "revisa", "revisão", "revisao", "o que acha do meu código",
+        "o que acha do meu codigo", "está bom o código", "esta bom o codigo", "como está meu código",
+        "analise o código", "analise o codigo", "critique", "melhore esse código", "o que pode melhorar")
+    for (var rp in reviewPhrases) {
+        if (t.contains(rp)) {
+            return ModeDecision(modeReview(), 0.9, "pedido de revisao de codigo")
+        }
+    }
+
+    // --- opinião: pede juízo/alternativa, não fato nem código ---
+    var opinionPhrases = listOf("vale a pena", "o que você acha", "o que voce acha", "qual a melhor",
+        "qual melhor", "você prefere", "voce prefere", "é uma boa ideia", "e uma boa ideia",
+        "devo usar", "recomenda", "sua opinião", "sua opiniao", "o que você faria", "o que voce faria")
+    for (var op in opinionPhrases) {
+        if (t.contains(op)) {
+            return ModeDecision(modeOpinion(), 0.85, "pedido de opiniao")
+        }
+    }
+
+    // --- chat: social ---
+    var intent = classifyIntent(normalized, tokens)
+    if (intent.name == "greeting" || intent.name == "farewell" || intent.name == "thanks"
+        || intent.name == "identity" || intent.name == "statement") {
+        return ModeDecision(modeChat(), 0.8, "interacao social")
+    }
+    return ModeDecision(modeChat(), 0.5, "padrao")
+}
+
+test "modo: código" {
+    var s = "escreva um programa em Kof que calcule pi"
+    var n = normalize(s)
+    var d = detectMode(n, tokenize(n))
+    println("MODE-CODE=" + d.mode + " " + d.reason)
+    assert(d.mode == "code", "detecta criacao de codigo")
+}
+
+test "modo: revisão" {
+    var s = "revise esse código para mim"
+    var n = normalize(s)
+    assert(detectMode(n, tokenize(n)).mode == "review", "revisao")
+}
+
+test "modo: opinião" {
+    var s = "vale a pena usar Kof?"
+    var n = normalize(s)
+    assert(detectMode(n, tokenize(n)).mode == "opinion", "opiniao")
+}
+
+test "modo: chat" {
+    var s = "oi, tudo bem?"
+    var n = normalize(s)
+    assert(detectMode(n, tokenize(n)).mode == "chat", "chat")
+}
+
+test "modo: não confunde conversa com código" {
+    var s = "adoro programar no fim de semana"
+    var n = normalize(s)
+    // sem verbo de comando ("escreva/crie"), é conversa
+    assert(detectMode(n, tokenize(n)).mode != "code", "nao e code")
+}

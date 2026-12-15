@@ -6,6 +6,7 @@ import kofmind.tools.AuditLog
 import kofmind.tools.CalculatorTool
 import kofmind.tools.MemoryTool
 import kofmind.tools.FileSystemTool
+import kofmind.tools.CodeTool
 import kofmind.tools.HttpClientTool
 import kofmind.research.SearchTools
 import kofmind.research.WebSearchTool
@@ -38,11 +39,26 @@ String kmHomeDir() {
 
 // pesos de rede pesados/opcionais por alvo: no native o custo de boot é o
 // treino e o HTML da busca; o registry base é o mesmo.
+// caminho do binario kof (config ou a instalação do repo-mãe)
+String kofBinaryPath() {
+    var c = config.str("kofmind.kof.bin", "")
+    if (c != null && c.length() > 0) {
+        return c
+    }
+    var e = config.env("KOF_BIN")
+    if (e != null && e.length() > 0) {
+        return e
+    }
+    return "/home/mel/Kof4j/bin/kof"
+}
+
 ToolRegistry kmRegistry(MemoryStore store, String home, Int profile) {
     var reg = ToolRegistry()
     reg.register(CalculatorTool())
     reg.register(MemoryTool(store))
     reg.register(FileSystemTool(home + "/files"))
+    // programacao: workspace confinado em $HOME/kofmind/workspace
+    reg.register(CodeTool(home + "/workspace", kofBinaryPath()))
     if (profile != 0) {
         reg.register(HttpClientTool())
         reg.register(WebSearchTool(WikipediaPtBrProvider()))
@@ -65,6 +81,8 @@ DialogueEngine kmEngine(String home) {
     }
     var engine = DialogueEngine(store, kmRegistry(store, home, profile), AuditLog(home), "mel")
     var loaded = engine.loadDialogueBank("data/dialogos/chatterbot-ptbr.jsonl")
+    var codeBlocks = engine.loadCodeCorpus("data/kof-corpus/kof-examples.jsonl")
+    log.debug("corpus Kof: " + String.valueOf(codeBlocks) + " blocos")
     log.debug("banco de diálogos: " + String.valueOf(loaded) + " pares")
     // rede neural de intenções: treina do dataset autoral no boot (~1s no JVM).
     // No binário nativo o treino é lento (interpretação de pesos sem JIT):

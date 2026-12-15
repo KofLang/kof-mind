@@ -68,7 +68,8 @@ Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 | 5 — neural | ✅ GRU + Word2Vec + classificador (20k params, treino ~1s), dataset com procedência |
 | 6 — otimização | ✅ benchmarks; binário nativo x86-64 roda (8,5 MB RSS, 60 ms) |
 | 7 — encadeamento | ✅ Planner multi-passo com permissões ligado ao motor |
-| 8 — evolução da inteligência | 🔄 Ciclo A (diagnóstico) concluído: [docs/phase8-diagnostico.md](docs/phase8-diagnostico.md) |
+| 8 — evolução da inteligência | 🔄 diagnóstico, BPTT (+0.063 dev), corpus PT-BR, índice de memória: [docs/phase8-diagnostico.md](docs/phase8-diagnostico.md) |
+| 8+ — agente | ✅ decisão autônoma, sessões longas, multicontexto, revisor sênior, corpus Kof (856 blocos) |
 
 ## Issues de bloqueio abertas no Kof
 
@@ -82,3 +83,5 @@ Repros medidos em [KofLang/Kof4j](https://github.com/KofLang/Kof4j):
 - [#1229](https://github.com/KofLang/Kof4j/issues/1229) — nativo: `List.join` de pacote de lib não linka.
 - [#1230](https://github.com/KofLang/Kof4j/issues/1230) — nativo: `readLine()` devolve null.
 - [#1231](https://github.com/KofLang/Kof4j/issues/1231) — nativo: `main(args)` recebe lista vazia.
+- [#1232](https://github.com/KofLang/Kof4j/issues/1232) — JVM: `print()` sem newline antes de `readLine()` não aparece.
+- [#1233](https://github.com/KofLang/Kof4j/issues/1233) — JVM: VerifyError com `for` sobre `List<Double>` + helper.

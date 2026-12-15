@@ -1,0 +1,234 @@
+package kofmind.core
+
+import kofmind.core.Text
+import kofmind.core.Intent
+import kofmind.core.Context
+import kofmind.memory.MemoryStore
+import kofmind.memory.MemoryEntry
+import kofmind.memory.EpisodeStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.Planner
+import kofmind.tools.Permissions
+import kofmind.runtime.DialogueBank
+
+// Agente autônomo: recebe um OBJETIVO em linguagem natural e decide sozinho
+// os passos (sem pedir ao usuário para guiar cada ação).
+//  1. decompõe o objetivo em tarefas (splitTasks)
+//  2. para cada tarefa: tenta memória; se não sabe, pesquisa na internet;
+//     se a pesquisa falha, declara a falha e segue para o próximo objetivo
+//  3. executa ferramentas quando a tarefa pede (calcular, salvar arquivo)
+//  4. devolve um relatório com a origem de cada passo
+// Sessões longas: a memória de trabalho é resumida (nunca cresce sem limite).
+
+record AgentStep(String goal, String action, String source, Bool ok, String detail)
+
+record AgentRun(Bool done, String summary, List<AgentStep> steps, Int lookedUp)
+
+class AutonomousAgent {
+    DialogueEngine engine
+    MemoryStore memory
+    EpisodeStore episodes
+    DialogueBank bank
+    ToolRegistry tools
+    Planner planner
+
+    constructor(DialogueEngine engine, MemoryStore memory, EpisodeStore episodes, DialogueBank bank, ToolRegistry tools, Planner planner) {
+        this.engine = engine
+        this.memory = memory
+        this.episodes = episodes
+        this.bank = bank
+        this.tools = tools
+        this.planner = planner
+    }
+
+    // executa o objetivo de ponta a ponta
+    AgentRun pursue(String objective) {
+        var steps: List<AgentStep> = listOf()
+        var lookedUp = 0
+        var normalized = normalize(objective)
+        var tasks = splitObjectives(normalized)
+        // tarefa única que JÁ COMEÇA com verbo de ferramenta e contém
+        // encadeamento próprio ("calcule X e salve Y") -> Planner
+        if (tasks.size == 1 && startsWithToolVerb(tasks[0]) && tasks[0].contains(" e ")) {
+            var out = this.planner.run(objective)
+            var detail = out.answer
+            if (out.ok) {
+                return AgentRun(true, detail, listOf(AgentStep(objective, "planner", "ferramentas", true, detail)), lookedUp)
+            }
+            return AgentRun(false, detail, listOf(AgentStep(objective, "planner", "ferramentas", false, detail)), lookedUp)
+        }
+        for (var t in tasks) {
+            var goal = t.trim()
+            if (goal.length() == 0) {
+                continue
+            }
+            // 1) sei disso?
+            var key = questionKeyFromAsk(goal)
+            var hits = this.episodes.recallWithPrecedence(key, 3)
+            var known = firstKnown(hits)
+            if (known != null) {
+                steps.add(AgentStep(goal, "memory", known.source, true, known.text))
+                continue
+            }
+            // 2) banco de diálogos?
+            var br = this.bank.answer(goal, 0.8)
+            if (br.length() > 0) {
+                steps.add(AgentStep(goal, "bank", "dialogos", true, br))
+                continue
+            }
+            // 3) é trabalho de ferramenta?
+            if (needsTool(goal)) {
+                var planOut = this.planner.run(goal)
+                if (planOut.ok) {
+                    steps.add(AgentStep(goal, "planner", "ferramentas", true, planOut.answer))
+                } else {
+                    steps.add(AgentStep(goal, "planner", "ferramentas", false, planOut.failure))
+                }
+                continue
+            }
+            // 4) não sei: consultar a internet sozinho
+            var looked = this.engine.lookUp(goal)
+            lookedUp = lookedUp + 1
+            if (looked.ok) {
+                steps.add(AgentStep(goal, "research", "wikipedia", true, looked.output))
+            } else {
+                steps.add(AgentStep(goal, "research", "wikipedia", false, looked.error))
+            }
+        }
+        return finishRun(steps, lookedUp)
+    }
+
+    MemoryEntry? firstKnown(List<kofmind.memory.ScoredEntry> hits) {
+        for (var h in hits) {
+            var k = h.entry.kind
+            if ((k == "declarative" || k == "semantic") && h.score >= 0.34) {
+                return h.entry
+            }
+        }
+        return null
+    }
+
+    // compõe o relatório final; falhas aparecem como parte honesta do resumo
+    AgentRun finishRun(List<AgentStep> steps, Int lookedUp) {
+        var ok = 0
+        var failed = 0
+        var body = ""
+        for (var s in steps) {
+            if (s.ok) {
+                ok = ok + 1
+            } else {
+                failed = failed + 1
+            }
+            body += "- [" + s.source + "] " + s.goal + ": " + s.detail + "\n"
+        }
+        var done = failed == 0
+        var head = "Fiz " + String.valueOf(steps.size()) + " passo(s): " + String.valueOf(ok) + " ok"
+        if (failed > 0) {
+            head += ", " + String.valueOf(failed) + " falhou/falharam"
+        }
+        if (lookedUp > 0) {
+            head += " (consultei a internet " + String.valueOf(lookedUp) + "x)"
+        }
+        return AgentRun(done, head + ".\n" + body, steps, lookedUp)
+    }
+}
+
+// divide o objetivo em tarefas. Conectores fortes são explícitos; o "e"
+// sozinho só vem acompanhado de um verbo de tarefa à direita (o "e" bruto é
+// ambíguo com o verbo "é").
+List<String> splitObjectives(String normalized) {
+    var tasks: List<String> = listOf()
+    var rest = normalized
+    while (true) {
+        var pos = validConnector(rest)
+        if (pos < 0) {
+            tasks.add(rest)
+            return tasks
+        }
+        tasks.add(rest.substring(0, pos))
+        rest = rest.substring(pos + 3).trim()
+    }
+}
+
+// posição do primeiro " e " que REALMENTE é conjunção (a palavra seguinte é
+// verbo de tarefa). "qual e a capital..." não conta (próxima = "a").
+Int validConnector(String s) {
+    var from = 0
+    while (true) {
+        var p = s.indexOf(" e ", from)
+        if (p <= 0) {
+            return -1
+        }
+        var tail = s.substring(p + 3).trim()
+        var first = ""
+        var sp = tail.indexOf(" ")
+        if (sp < 0) {
+            first = tail
+        } else {
+            first = tail.substring(0, sp)
+        }
+        var verbs = listOf("calcule", "calcula", "some", "multiplique", "divida", "pesquise",
+            "busque", "procure", "salve", "escreva", "leia", "liste", "compile", "crie", "grave")
+        if (verbs.contains(first)) {
+            return p
+        }
+        from = p + 3
+    }
+}
+
+Int firstOf(String s, List<String> opts) {
+    var best = -1
+    for (var o in opts) {
+        var p = s.indexOf(o)
+        if (p > 0 && (best < 0 || p < best)) {
+            best = p
+        }
+    }
+    return best
+}
+
+Int lenOf(String s, Int pos) {
+    var opts = listOf(" e também ", " e depois ", " depois ")
+    for (var o in opts) {
+        if (s.substring(pos).startsWith(o)) {
+            return o.length()
+        }
+    }
+    return 3
+}
+
+// o lado esquerdo termina numa palavra que ainda pede complemento
+// ("qual e ...", "a capital do ... e ...") — não é tarefa completa
+Bool looksIncomplete(String head) {
+    var h = head.trim()
+    var ends = listOf("qual", "quais", "quem", "quando", "onde", "como", "e", "de", "do", "da", "o", "a")
+    for (var e in ends) {
+        if (h.endsWith(" " + e) || h == e) {
+            return true
+        }
+    }
+    return false
+}
+
+Bool startsWithToolVerb(String t) {
+    var w = t.trim().toLowerCase()
+    var verbs = listOf("calcule", "calcula", "some", "multiplique", "divida", "pesquise", "busque",
+        "procure", "salve", "escreva", "grave", "leia", "liste", "compile", "crie")
+    for (var v in verbs) {
+        if (w.startsWith(v + " ") || w == v) {
+            return true
+        }
+    }
+    return false
+}
+
+// a tarefa pede uma ferramenta? (verbo de ação)
+Bool needsTool(String t) {
+    var low = t.toLowerCase()
+    return low.contains("calcule") || low.contains("some") || low.contains("multiplique")
+        || low.contains("divida") || low.contains("pesquise") || low.contains("busque")
+        || low.contains("procure") || low.contains("salve") || low.contains("escreva")
+        || low.contains("grave no arquivo") || low.contains("crie o arquivo")
+        || low.contains("leia") || low.contains("listar") || low.contains("compile")
+}

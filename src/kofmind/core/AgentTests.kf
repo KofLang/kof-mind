@@ -1,0 +1,88 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.core.AutonomousAgent
+import kofmind.core.AgentRun
+import kofmind.memory.MemoryStore
+import kofmind.memory.EpisodeStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.FileSystemTool
+import kofmind.tools.Permissions
+import kofmind.tools.Planner
+import kofmind.runtime.DialogueBank
+import kofmind.runtime.Fs
+
+AutonomousAgent agentFor(String d, Bool network) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(FileSystemTool(dir + "/fs"))
+    var audit = AuditLog(dir)
+    var perms = Permissions()
+    perms.grant("write")
+    perms.grant("network")
+    var planner = Planner(reg, perms, audit)
+    var engine = DialogueEngine(store, reg, audit, "mel")
+    var episodes = EpisodeStore(store)
+    var bank = DialogueBank()
+    return AutonomousAgent(engine, store, episodes, bank, reg, planner)
+}
+
+test "agente decide sozinho: memória, ferramenta e falha honesta" {
+    var agent = agentFor("km-agent1", false)
+    agent.engine.memory.remember("declarative", "A capital do Ceará é Fortaleza", "a capital do ceara", "user", 0.9, "fortaleza", false)
+    agent.engine.memory.reindex()
+    var run = agent.pursue("qual é a capital do Ceará e calcule 7 * 6")
+    println("AGENT1 done=" + String.valueOf(run.done) + " passos=" + String.valueOf(run.steps.size()))
+    println(run.summary)
+    assert(run.steps.size >= 2, "decompôs em duas tarefas")
+    var foundMemory = false
+    var foundTool = false
+    for (var s in run.steps) {
+        // a memória reporta a ORIGEM do fato (user/wikipedia), não "memory"
+        if (s.action == "memory") {
+            foundMemory = true
+        }
+        if (s.action == "planner" && s.ok) {
+            foundTool = true
+        }
+    }
+    assert(foundMemory, "usou a memória primeiro")
+    assert(foundTool, "usou a ferramenta quando precisou")
+}
+
+test "agente decompõe objetivo sem guia do usuário" {
+    var agent = agentFor("km-agent2", false)
+    var run = agent.pursue("calcule 3 * 4 e calcule 5 + 5")
+    println("AGENT2 passos=" + String.valueOf(run.steps.size()) + " " + run.summary)
+    assert(run.steps.size == 2, "duas tarefas independentes")
+    assert(run.done, "ambas concluíram")
+}
+
+test "agente registra falha de pesquisa em vez de inventar" {
+    var agent = agentFor("km-agent3", false)
+    // sem ferramenta de pesquisa registrada: a consulta falha
+    var run = agent.pursue("quem inventou o telefone")
+    println("AGENT3 done=" + String.valueOf(run.done))
+    println(run.summary)
+    var hasFailed = false
+    for (var s in run.steps) {
+        if (s.ok == false) {
+            hasFailed = true
+        }
+    }
+    assert(hasFailed, "falha declarada, não inventada")
+}
+
+test "agente compõe relatório com origem de cada passo" {
+    var agent = agentFor("km-agent4", false)
+    var run = agent.pursue("calcule 2 + 2")
+    println("AGENT4 " + run.summary)
+    assert(run.summary.contains("["), "origem declarada no relatório")
+}

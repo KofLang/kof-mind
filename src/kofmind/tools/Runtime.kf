@@ -145,6 +145,31 @@ String checkValueType(String key, String v, String spec) {
     return ""
 }
 
+// risco efetivo da chamada: ferramentas mistas (read+write) declaram risk
+// "write" no spec, mas ações de leitura não exigem grant de escrita.
+String effectiveRisk(String toolName, String specRisk, Map<String, String> params) {
+    if (toolName == "repofs") {
+        var a = params.get("action")
+        if (a == "list_files" || a == "read_file" || a == "read_multiple_files"
+            || a == "search_files" || a == "search_content" || a == "file_metadata") {
+            return "read"
+        }
+        if (a == "delete_file") {
+            return "destructive"
+        }
+        return "write"
+    }
+    if (toolName == "git") {
+        var a2 = params.get("action")
+        if (a2 == "status" || a2 == "diff" || a2 == "log" || a2 == "show" || a2 == "branch"
+            || a2 == "blame" || a2 == "search_history") {
+            return "read"
+        }
+        return "write"
+    }
+    return specRisk
+}
+
 // Política central de permissões (requisito 9). Verificada no Runtime,
 // independente de quem pediu a execução.
 class ToolPolicy {
@@ -314,10 +339,11 @@ class ToolRuntime {
             return rtFail("TOOL_UNKNOWN", "ferramenta desconhecida: " + name, 0, name)
         }
         var spec = tool.spec()
+        var effRisk = effectiveRisk(spec.name, spec.risk, params)
         // 1) permissão NO PONTO DE EXECUÇÃO (não só no planejamento)
-        if (this.policy.allows(spec.risk) == false) {
+        if (this.policy.allows(effRisk) == false) {
             var code = "PERMISSION"
-            var cat = riskCategory(spec.risk)
+            var cat = riskCategory(effRisk)
             var msg = "permissao negada para '" + name + "' (categoria: " + cat + ")"
             this.recordEvidence(name, params, false, 0, "", code)
             return rtFail(code, msg, 0, name)

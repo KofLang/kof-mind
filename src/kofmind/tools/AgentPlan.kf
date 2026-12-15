@@ -1,0 +1,317 @@
+package kofmind.tools
+
+// Tool Selector + Planner estruturado (Fase C).
+//
+// O seletor recebe a INTENÇÃO ESTRUTURADA (objetivo, domínio, escopo, ação,
+// efeito permitido) e devolve as ferramentas candidatas por REGRA
+// determinística — nunca por semelhança de palavras solta.
+//
+// O plano estruturado declara, por etapa: id, ferramenta, parâmetros, objetivo,
+// pré-condições, dependências, resultado esperado, critério de sucesso e
+// política de falha.
+
+record Intention(
+    String goal,        // "investigate" | "fix" | "test" | "explore" | "search" | "edit" | "inspect"
+    String domain,      // "tests" | "project" | "code" | "git" | "docs" | "config"
+    String scope,       // "auth" | "all" | ...
+    String action,      // "diagnose" | "execute" | "read"
+    String allowedSide  // "read" | "read+exec" | "write"
+)
+
+record PlanStepV2(
+    String id,
+    String tool,
+    Map<String, String> params,
+    String goal,
+    List<String> preconditions,
+    List<String> dependsOn,
+    String expected,
+    String successCriterion,
+    String failurePolicy      // "abort" | "continue" | "retry"
+)
+
+record StructuredPlan(String objective, List<PlanStepV2> steps, Int maxAttempts)
+
+record StepOutcome(String stepId, Bool ok, String output, String error, String status)
+
+record PlanReport(String objective, List<StepOutcome> outcomes, Int stepsOk, Int stepsFailed, Int stepsBlocked, Int stepsSkipped, Bool complete)
+
+// ---- SELECTOR: intenção estruturada -> ferramentas ----
+// Regras determinísticas documentadas na ordem de prioridade:
+//   1. domínio "tests" + ação "diagnose"  -> detect, search_content, run_tests, inspect_test_failures, read_file
+//   2. domínio "project" + goal "explore" -> detect_project, list_files, git_status
+//   3. domínio "git" + goal "inspect"     -> git_status, git_diff, git_log
+//   4. domínio "code" + goal "search"     -> search_files, search_content, read_file
+//   5. domínio "code" + goal "fix"        -> read_file, edit_file, run_tests
+//   6. fallback: nenhuma (abstenção honesta)
+record SelectedTool(String toolId, String reason, Int priority)
+
+List<SelectedTool> selectTools(Intention intent) {
+    var out: List<SelectedTool> = listOf()
+    var g = intent.goal
+    var d = intent.domain
+    var a = intent.action
+    if (d == "tests" && a == "diagnose") {
+        out.add(SelectedTool("git", "ver estado do repo antes", 1))
+        out.add(SelectedTool("repofs", "localizar teste e codigo relacionado", 2))
+        out.add(SelectedTool("shell", "executar teste isolado", 3))
+        out.add(SelectedTool("repofs", "ler codigo relacionado apos falha", 4))
+        return out
+    }
+    if (d == "project" && g == "explore") {
+        out.add(SelectedTool("repofs", "listar arquivos do projeto", 1))
+        out.add(SelectedTool("git", "estado git do projeto", 2))
+        out.add(SelectedTool("shell", "detectar build system", 3))
+        return out
+    }
+    if (d == "git" && g == "inspect") {
+        out.add(SelectedTool("git", "status", 1))
+        out.add(SelectedTool("git", "diff", 2))
+        out.add(SelectedTool("git", "log", 3))
+        return out
+    }
+    if (d == "code" && g == "search") {
+        out.add(SelectedTool("repofs", "buscar arquivo/conteudo", 1))
+        out.add(SelectedTool("repofs", "ler trecho encontrado", 2))
+        return out
+    }
+    if (d == "code" && g == "fix") {
+        out.add(SelectedTool("repofs", "ler trecho", 1))
+        out.add(SelectedTool("repofs", "editar trecho", 2))
+        out.add(SelectedTool("shell", "rodar testes para validar", 3))
+        return out
+    }
+    return out
+}
+
+// ---- PLANO ESTRUTURADO para as intenções conhecidas ----
+// Ordem e dependências explícitas: uma etapa só executa após as dependências.
+StructuredPlan buildPlan(Intention intent, Map<String, String> ctx) {
+    var steps: List<PlanStepV2> = listOf()
+    var scope = intent.scope
+    if (scope.length() == 0) {
+        scope = "all"
+    }
+    if (intent.domain == "project" && intent.goal == "explore") {
+        steps.add(PlanStepV2("s1", "repofs", mapOf("action", "list_files", "path", "."),
+            "listar arquivos do projeto", listOf("workspace valido"), listOf(),
+            "lista de arquivos", "ok == true", "abort"))
+        steps.add(PlanStepV2("s2", "git", mapOf("action", "status"),
+            "estado git do projeto", listOf("repo git"), listOf("s1"),
+            "status do repo", "ok == true ou nao-git honesto", "continue"))
+        return StructuredPlan("explorar projeto", steps, 2)
+    }
+    if (intent.domain == "code" && intent.goal == "search") {
+        var pat = ctx.get("pattern")
+        if (pat == null) {
+            pat = ""
+        }
+        steps.add(PlanStepV2("s1", "repofs", mapOf("action", "search_content", "pattern", pat),
+            "buscar '" + pat + "' no projeto", listOf("pattern informado"), listOf(),
+            "arquivo:linha dos hits", "ok == true", "abort"))
+        return StructuredPlan("buscar no codigo", steps, 1)
+    }
+    if (intent.domain == "git" && intent.goal == "inspect") {
+        steps.add(PlanStepV2("s1", "git", mapOf("action", "status"),
+            "status git", listOf("repo git"), listOf(), "arquivos alterados", "ok == true", "abort"))
+        steps.add(PlanStepV2("s2", "git", mapOf("action", "diff"),
+            "diff das alteracoes", listOf("repo git"), listOf("s1"), "diff", "ok == true", "continue"))
+        return StructuredPlan("inspecionar git", steps, 1)
+    }
+    if (intent.domain == "tests" && intent.action == "diagnose") {
+        var testPath = ctx.get("test")
+        if (testPath == null) {
+            testPath = ""
+        }
+        steps.add(PlanStepV2("s1", "git", mapOf("action", "status"),
+            "estado do repo", listOf("repo git"), listOf(), "status", "ok == true", "continue"))
+        steps.add(PlanStepV2("s2", "shell", mapOf("action", "run", "cmd", "kof", "args", "test " + testPath),
+            "executar o teste isolado", listOf("test path informado"), listOf("s1"),
+            "exit code + saida do teste", "exit=0 -> passa ; exit!=0 -> falha", "abort"))
+        return StructuredPlan("diagnosticar falha de teste", steps, 2)
+    }
+    return StructuredPlan("nao suportado", steps, 0)
+}
+
+// qualifica uma intenção: o seletor só trabalha com intenções que têm plano
+Bool hasPlan(StructuredPlan plan) {
+    return plan.steps.size() > 0
+}
+
+// valida a ordem de dependências de um plano (determinístico)
+String checkDependencies(List<PlanStepV2> steps) {
+    var ids: List<String> = listOf()
+    for (var s in steps) {
+        for (var dep in s.dependsOn) {
+            if (ids.contains(dep) == false) {
+                return "dependencia '" + dep + "' da etapa '" + s.id + "' nao existe ou aparece depois"
+            }
+        }
+        ids.add(s.id)
+    }
+    return ""
+}
+
+// executa o plano sobre o Runtime: respeita dependências, política de falha e
+// limites de tentativa; devolve relatório honesto por etapa.
+PlanReport runStructuredPlan(StructuredPlan plan, ToolRuntime rt) {
+    var outcomes: List<StepOutcome> = listOf()
+    var okCount = 0
+    var failCount = 0
+    var blockedCount = 0
+    var skippedCount = 0
+    var depErr = checkDependencies(plan.steps)
+    if (depErr.length() > 0) {
+        return PlanReport(plan.objective, listOf(), 0, 0, 1, 0, false)
+    }
+    var failedIds: List<String> = listOf()
+    for (var s in plan.steps) {
+        // pré-requisito falhou e etapa depende dele: pula (status skipped)
+        var depFailed = false
+        for (var dep in s.dependsOn) {
+            if (failedIds.contains(dep)) {
+                depFailed = true
+            }
+        }
+        if (depFailed) {
+            outcomes.add(StepOutcome(s.id, false, "", "dependencia falhou", "skipped"))
+            skippedCount = skippedCount + 1
+            failedIds.add(s.id)
+            continue
+        }
+        var res = rt.execute(s.tool, s.params)
+        if (res.ok) {
+            outcomes.add(StepOutcome(s.id, true, res.output, "", "done"))
+            okCount = okCount + 1
+        } else if (res.errorCode == "PERMISSION") {
+            outcomes.add(StepOutcome(s.id, false, res.output, res.error, "blocked"))
+            blockedCount = blockedCount + 1
+            failedIds.add(s.id)
+            if (s.failurePolicy == "abort") {
+                skippedCount = markRemainingSkipped(plan.steps, s.id, outcomes, skippedCount)
+                return PlanReport(plan.objective, outcomes, okCount, failCount, blockedCount, skippedCount, false)
+            }
+        } else {
+            outcomes.add(StepOutcome(s.id, false, res.output, res.error, "failed"))
+            failCount = failCount + 1
+            failedIds.add(s.id)
+            if (s.failurePolicy == "abort") {
+                skippedCount = markRemainingSkipped(plan.steps, s.id, outcomes, skippedCount)
+                return PlanReport(plan.objective, outcomes, okCount, failCount, blockedCount, skippedCount, false)
+            }
+        }
+    }
+    var complete = failCount == 0 && blockedCount == 0 && skippedCount == 0 && okCount == plan.steps.size()
+    return PlanReport(plan.objective, outcomes, okCount, failCount, blockedCount, skippedCount, complete)
+}
+
+// após abort, as etapas restantes aparecem como NAO EXECUTADA
+Int markRemainingSkipped(List<PlanStepV2> steps, String failedId, List<StepOutcome> outcomes, Int skippedCount) {
+    var seen = false
+    var n = skippedCount
+    for (var st in steps) {
+        if (st.id == failedId) {
+            seen = true
+            continue
+        }
+        if (seen) {
+            outcomes.add(StepOutcome(st.id, false, "", "abortada apos falha em " + failedId, "skipped"))
+            n = n + 1
+        }
+    }
+    return n
+}
+
+// relatório legível com status explícito por operação (requisito 13)
+String formatPlanReport(PlanReport report) {
+    var out = "Objetivo: " + report.objective + "\n"
+    var done = 0
+    var failed = 0
+    var blocked = 0
+    var skipped = 0
+    for (var o in report.outcomes) {
+        var label = "CONCLUIDA"
+        if (o.status == "failed") {
+            label = "FALHOU"
+            failed = failed + 1
+        } else if (o.status == "blocked") {
+            label = "BLOQUEADA"
+            blocked = blocked + 1
+        } else if (o.status == "skipped") {
+            label = "NAO EXECUTADA"
+            skipped = skipped + 1
+        } else {
+            done = done + 1
+        }
+        out += "- " + o.stepId + " [" + label + "]"
+        if (o.ok) {
+            out += " " + headOf(o.output, 80)
+        } else {
+            out += " " + o.error
+        }
+        out += "\n"
+    }
+    out += "Resumo: " + String.valueOf(done) + " concluidas, " + String.valueOf(failed) + " falharam, "
+        + String.valueOf(blocked) + " bloqueadas, " + String.valueOf(skipped) + " nao executadas"
+    if (report.complete == false) {
+        out += " (tarefa INCOMPLETA)"
+    } else {
+        out += " (tarefa CONCLUIDA)"
+    }
+    return out
+}
+
+String headOf(String s, Int n) {
+    if (s.length() <= n) {
+        return s.replace("\n", " ")
+    }
+    return s.substring(0, n).replace("\n", " ") + "..."
+}
+
+// ---- classificação determinística de intenção de engenharia ----
+// Prioridade explícita; nada por semelhança de descrição.
+Intention classifyEngineering(String normalized) {
+    var t = normalized
+    // testes
+    if (t.contains("testes") || t.contains("teste") || t.contains("test ")) {
+        if (t.contains("falh") || t.contains("quebr") || t.contains("investig") || t.contains("por que")) {
+            return Intention("investigate", "tests", scopeOf(t), "diagnose", "read+exec")
+        }
+        if (t.contains("rod") || t.contains("execut") || t.contains("pass")) {
+            return Intention("test", "tests", scopeOf(t), "execute", "read+exec")
+        }
+    }
+    // git
+    if (t.contains("branch") || t.contains("git") || t.contains("commit") || t.contains("diff") || t.contains("repositorio")) {
+        return Intention("inspect", "git", "repo", "read", "read")
+    }
+    // explorar projeto
+    if (t.contains("organiz") || t.contains("estrutura") || t.contains("projeto") && (t.contains("analisa") || t.contains("explora") || t.contains("como esta"))) {
+        return Intention("explore", "project", "repo", "read", "read")
+    }
+    // buscar no código
+    if (t.contains("onde") || t.contains("encontr") || t.contains("busca") || t.contains("procura") || t.contains("implementada") || t.contains("quem chama")) {
+        return Intention("search", "code", scopeOf(t), "read", "read")
+    }
+    // editar
+    if (t.contains("refator") || t.contains("corrig") || t.contains("adiciona testes") || t.contains("modific")) {
+        return Intention("fix", "code", scopeOf(t), "write", "write")
+    }
+    return Intention("unknown", "none", "", "none", "read")
+}
+
+// escopo: primeira palavra significativa após "de/do/da/em/no" (simples e estável)
+String scopeOf(String normalized) {
+    var words = normalized.split(" ")
+    var i = 0
+    while (i < words.size) {
+        var w = words[i]
+        if (w.length() > 3 && w != "qual" && w != "onde" && w != "como" && w != "para" && w != "esta") {
+            if (w != "teste" && w != "testes" && w != "projeto" && w != "codigo" && w != "arquivo" && w != "branch") {
+                return w
+            }
+        }
+        i = i + 1
+    }
+    return "all"
+}

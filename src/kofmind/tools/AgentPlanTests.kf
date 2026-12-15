@@ -1,0 +1,112 @@
+package kofmind.tools
+
+import kofmind.tools.AgentPlan
+
+// Testes da Fase C: Tool Selector determinístico e Planner estruturado.
+
+test "selector: intenção de diagnóstico de testes escolhe ferramentas certas" {
+    var i = Intention("investigate", "tests", "auth", "diagnose", "read+exec")
+    var sel = selectTools(i)
+    assert(sel.size >= 3, "selecao")
+    assert(sel[0].toolId == "git", "primeiro git")
+    var ids = ""
+    for (var s in sel) {
+        ids += s.toolId + ","
+    }
+    assert(ids.contains("repofs"), "tem repofs")
+    assert(ids.contains("shell"), "tem shell")
+}
+
+test "selector: explorar projeto" {
+    var i = Intention("explore", "project", "repo", "read", "read")
+    var sel = selectTools(i)
+    assert(sel.size == 3, "3 ferramentas")
+    assert(sel[0].toolId == "repofs", "primeiro repofs")
+}
+
+test "selector: intenção desconhecida não escolhe nada (abstenção)" {
+    var i = Intention("unknown", "none", "", "none", "read")
+    var sel = selectTools(i)
+    assert(sel.size == 0, "vazio")
+}
+
+test "plano: dependências válidas passam" {
+    var plan = buildPlan(Intention("explore", "project", "repo", "read", "read"), mapOf())
+    var err = checkDependencies(plan.steps)
+    assert(err.length() == 0, "ok")
+    assert(plan.steps.size == 2, "2 etapas")
+    assert(plan.steps[1].dependsOn.contains("s1"), "s2 depende de s1")
+}
+
+test "plano: dependência inexistente é detectada" {
+    var steps: List<PlanStepV2> = listOf()
+    steps.add(PlanStepV2("a", "git", mapOf(), "x", listOf(), listOf("zz"), "e", "ok", "abort"))
+    var err = checkDependencies(steps)
+    assert(err.contains("zz"), "detecta")
+}
+
+test "plano: execução real explora projeto temporário" {
+    Directory("/tmp/km-plan-explore/src").createDirectories()
+    File("/tmp/km-plan-explore/src/Main.kf").writeText("String f() { return \"x\" }\n")
+    var reg = ToolRegistry()
+    reg.register(RepoFsTool("/tmp/km-plan-explore"))
+    var pol = ToolPolicy()
+    pol.grant("write")
+    var rt = ToolRuntime(reg, pol)
+    var plan = buildPlan(Intention("explore", "project", "repo", "read", "read"), mapOf())
+    var report = runStructuredPlan(plan, rt)
+    println("PLAN1 " + formatPlanReport(report).replace("\n", " | "))
+    assert(report.stepsOk >= 1, "ao menos list_files")
+    assert(report.outcomes[0].output.contains("Main.kf"), "listou")
+}
+
+test "plano: etapa sem permissão fica BLOQUEADA e dependente NAO EXECUTADA" {
+    var reg = ToolRegistry()
+    reg.register(ShellTool("/tmp/km-plan-explore"))
+    var rt = ToolRuntime(reg, ToolPolicy())
+    var steps: List<PlanStepV2> = listOf()
+    steps.add(PlanStepV2("s1", "shell", mapOf("action", "run", "cmd", "ls"),
+        "listar", listOf(), listOf(), "lista", "ok", "abort"))
+    steps.add(PlanStepV2("s2", "shell", mapOf("action", "run", "cmd", "pwd"),
+        "pwd", listOf(), listOf("s1"), "dir", "ok", "abort"))
+    var rep = runStructuredPlan(StructuredPlan("teste", steps, 1), rt)
+    println("PLAN2 " + formatPlanReport(rep).replace("\n", " | "))
+    assert(rep.complete == false, "incompleta")
+    assert(rep.stepsBlocked == 1, "uma bloqueada")
+    assert(rep.outcomes[0].status == "blocked", "status blocked")
+    assert(rep.outcomes[1].status == "skipped", "dependente nao executada")
+}
+
+test "plano: relatório diferencia concluída, falha, bloqueada, não executada" {
+    var rep = PlanReport("x", listOf(
+        StepOutcome("s1", true, "ok", "", "done"),
+        StepOutcome("s2", false, "", "erro", "failed"),
+        StepOutcome("s3", false, "", "sem perm", "blocked"),
+        StepOutcome("s4", false, "", "dep", "skipped")), 1, 1, 1, 1, false)
+    var txt = formatPlanReport(rep)
+    assert(txt.contains("CONCLUIDA"), "concluida")
+    assert(txt.contains("FALHOU"), "falhou")
+    assert(txt.contains("BLOQUEADA"), "bloqueada")
+    assert(txt.contains("NAO EXECUTADA"), "nao executada")
+    assert(txt.contains("INCOMPLETA"), "incompleta")
+}
+
+test "classificação de engenharia: por que os testes falham" {
+    var i = classifyEngineering("descubra por que os testes de autenticacao estao falhando")
+    println("ENG1=" + i.goal + " " + i.domain + " " + i.action)
+    assert(i.domain == "tests", "tests")
+    assert(i.goal == "investigate", "investigate")
+    assert(i.action == "diagnose", "diagnose")
+}
+
+test "classificação de engenharia: estado do git" {
+    var i = classifyEngineering("mostra o status do git e compara minha branch com a main")
+    assert(i.domain == "git", "git")
+    assert(i.goal == "inspect", "inspect")
+}
+
+test "classificação de engenharia: explorar projeto" {
+    var i = classifyEngineering("analisa esse projeto e me diz como ele esta organizado")
+    assert(i.domain == "project", "project")
+    assert(i.goal == "explore", "explore")
+}

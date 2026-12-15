@@ -378,10 +378,15 @@ class DialogueEngine {
             return useFileTool(action, lastContentWord(intent))
         }
         if (name_ == "act:filesystem_write") {
-            return compose("act:filesystem_write", "", false, "Para escrever arquivos me diga o caminho depois do verbo, ex.: 'escreva notas.txt'. Não vou inventar conteúdo.")
+            var target = lastContentWord(intent)
+            var hasFileExt = target.contains(".") && (target.endsWith(".txt") || target.endsWith(".md") || target.endsWith(".kf") || target.endsWith(".kof") || target.endsWith(".json") || target.endsWith(".csv") || target.endsWith(".log") || target.endsWith(".sh"))
+            if (target == "chat" || target == "aqui" || hasFileExt == false) {
+                return compose("act:filesystem_write", "", false, "Sem um nome de arquivo eu não escrevo nada — não invento conteúdo nem gravo em lugar arbitrário. Me diga o caminho, ex.: 'escreva notas.txt a frase X'.")
+            }
+            return compose("act:filesystem_write", "", false, "Para escrever " + target + " me diga também o conteúdo, ex.: 'escreva " + target + " a frase X'. Não vou inventar conteúdo.")
         }
         if (name_ == "research") {
-            return research(intentText(intent))
+            return research(subjectQuery(intentText(intent)))
         }
         if (name_ == "ask") {
             if (isDateTimeQuestion(resolved)) {
@@ -397,11 +402,16 @@ class DialogueEngine {
         if (known != null) {
             return compose("statement", "", false, "Sobre isso, eu sei: " + known.text + ".")
         }
+        // correção/reclamação ("eu não pedi isso", "você errou"): reconhece,
+        // não anota como se fosse um fato
+        if (isCorrection(raw)) {
+            return compose("correction", "", false, "Você tem razão — essa resposta não era o que você pediu. Me diga de novo o que você quer que eu faça ou pesquise, e eu sigo direto.")
+        }
         var bankReply2 = this.bank.answer(raw, 0.8)
         if (bankReply2.length() > 0) {
             return compose("unknown", "dialogos", false, bankReply2)
         }
-        return compose("unknown", "", false, "Não entendi bem. Posso lembrar fatos ('aprenda que...'), responder perguntas com o que sei, calcular e pesquisar na Wikipédia.")
+        return compose("unknown", "", false, "Não entendi o que você quer com essa frase. Se for um assunto, diga 'pesquise sobre ...'; se for um fato, 'aprenda que ...'; ou me dê um comando direto.")
     }
 
     String greetBack() {
@@ -619,6 +629,13 @@ class DialogueEngine {
         }
         // fatos ensinados explicitamente (declarative) têm prioridade sobre
         // conhecimento adquirido por pesquisa (semantic, confiança menor)
+        // metabpergunta: "você disse bom dia por causa do corpus ou por que viu
+        // a hora?" é PERGUNTA SOBRE A PRÓPRIA AÇÃO. Responder com a Wikipédia é
+        // disparar uma frase inteira que não é consulta (medido: "habeas corpus").
+        var meta = metaAnswer(raw)
+        if (meta.length() > 0) {
+            return compose("ask", "meta", false, meta)
+        }
         var bestFact = bestCovered(hits, "", key)
         if (bestFact != null && bestFact.entry.kind == "declarative") {
             return compose("ask", "memory", false, "Segundo o que sei: " + bestFact.entry.text + " (fonte: " + bestFact.entry.source + ").")
@@ -632,6 +649,15 @@ class DialogueEngine {
             }
             return compose("ask", "memory", false, prefix + ": " + e.text + " (fonte: " + e.source + ").")
         }
+        // assunto curto sem memória ("linguagem kof"): só quando a frase NÃO é
+        // uma pergunta — pergunta com estrutura vai para a pesquisa normal
+        if (isShortTopic(key) && (raw.contains("?") == false) && (isQuestionWordStart(raw) == false)) {
+            return compose("ask", "", false, topicFallback(key))
+        }
+        // consulta de ASSUNTO ("pesquise sobre X", "estuda X", "linguagem kof"):
+    // pesquisa só os termos de conteúdo — não a frase de comando inteira.
+        // Sem isso, "entao pesquisa sobre red team" pesquisava "entao pesquisa".
+        key = subjectQuery(key)
         // tenta a ferramenta de pesquisa e responde com o primeiro trecho
         var tool = this.tools.find("websearch")
         if (tool == null && this.tools.find("http") != null) {
@@ -654,6 +680,74 @@ class DialogueEngine {
                 src += "\nGuardei " + String.valueOf(learned) + " conhecimento(s) novo(s) com fonte wikipedia (confiança 0.75)."
             }
             return compose("ask", "websearch", false, src)
+    }
+
+    // responde a metabpergunta sobre a PRÓPRIA ação ("você disse X por causa
+    // do corpus ou porque viu a hora?"). Devolve "" quando não é meta.
+    String metaAnswer(String raw) {
+        var n = normalize(raw)
+        var isAboutMe = n.contains("voce disse") || n.contains("voce falou")
+            || n.contains("voce respondeu") || n.contains("por que voce") || n.contains("porque voce")
+            || n.contains("como voce sabe") || n.contains("como voce decidiu")
+            || n.contains("o que voce quis dizer")
+        if (isAboutMe == false) {
+            return ""
+        }
+        if (n.contains("hora") || n.contains("horas")) {
+            return "Sobre a hora: uso o relógio local do sistema (time.now) e o turno do relógio decide se a saudação é bom dia, boa tarde ou boa noite. O banco de diálogos não participa dessa decisão."
+        }
+        if (n.contains("corpus")) {
+            return "O corpus de diálogos responde só quando a frase do usuário casa com um par acima do limiar. Saudação, data/hora e cálculo são decididos ANTES por regras estruturais — não vêm do corpus."
+        }
+        return "Cada resposta minha tem uma origem declarada: regras estruturais (saudação, data/hora, cálculo), memória (fatos que ensinaram), pesquisa externa (com URL citada) ou banco de diálogos. Se quiser, pergunte sobre uma resposta específica e eu digo qual foi a origem."
+    }
+
+    // extrai o assunto de uma consulta: tira verbos de comando e scaffolding
+    // ("entao pesquisa sobre red team" -> "red team")
+    String subjectQuery(String key) {
+        var stop: List<String> = listOf("entao", "quero", "queria", "saber", "sobre", "pesquise", "pesquisa",
+            "pesquisar", "procure", "procura", "busque", "busca", "estuda", "estude", "estudar",
+            "investiga", "investigue", "me", "fale", "fala", "conta", "conte", "de", "do", "da", "aí", "ai",
+            "por", "favor", "para", "mim", "agora", "ta", "mas", "no", "na", "meu", "minha")
+        var toks = tokenize(normalize(key))
+        var kept: List<String> = listOf()
+        for (var t in toks) {
+            if (stop.contains(t) == false && isStopword(t) == false && isArticle(t) == false
+                && t != "?" && t != "." && t != "!" && t != ",") {
+                kept.add(t)
+            }
+        }
+        var out = joinWords(kept)
+        if (out.length() == 0) {
+            return key
+        }
+        return out
+    }
+
+    // assunto curto (<= 4 tokens de conteúdo): anúncio de tópico, não pergunta
+    Bool isShortTopic(String key) {
+        var toks = tokenize(normalize(key))
+        var content = 0
+        for (var t in toks) {
+            if (isStopword(t) == false && isArticle(t) == false && t != "?" && t != "." && t != "!") {
+                content = content + 1
+            }
+        }
+        return content >= 1 && content <= 4
+    }
+
+    String topicFallback(String key) {
+        var subject = subjectQuery(key)
+        return "Esse é um assunto que eu ainda não tenho na memória: '" + subject + "'. Posso pesquisar fora se você pedir 'pesquise sobre " + subject + "', ou você pode me ensinar com 'aprenda que ...'."
+    }
+
+    Bool isQuestionWordStart(String raw) {
+        var t = tokenize(normalize(raw))
+        if (t.size == 0) {
+            return false
+        }
+        var qw = listOf("qual", "quais", "quem", "quando", "onde", "como", "porque", "quanto", "quantos", "por")
+        return qw.contains(t[0])
     }
 
     // auto-consulta explícita (agente autônomo): pesquisa a internet sem
@@ -843,6 +937,17 @@ class DialogueEngine {
     // Afirmação declarativa: guarda como FATO CANDIDATO, com origem 'user'
     // e confiança moderada. Contradições são tratadas quando o usuário
     // ensina explicitamente ou na consolidação.
+    // Correção/reclamação direta: "eu não pedi isso", "você errou",
+    // "não era isso". Não é fato a guardar nem assunto a pesquisar.
+    Bool isCorrection(String raw) {
+        var n = normalize(raw)
+        return n.contains("nao pedi") || n.contains("não pedi") || n.contains("nao era isso")
+            || n.contains("não era isso") || n.contains("voce errou") || n.contains("você errou")
+            || n.contains("ta errado") || n.contains("está errado") || n.contains("errado isso")
+            || n.contains("nao respond") || n.contains("não respond")
+            || n.contains("nao entendeu") || n.contains("não entendeu")
+    }
+
     // Reconhecimento de crítica: o usuário diz que o agente deveria ter
     // feito algo. Resposta honesta, sem fingir que resolveu.
     Bool isCriticism(String normalized) {

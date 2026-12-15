@@ -158,10 +158,11 @@ Intent classifyIntent(String normalized, List<String> tokens) {
         || first == "divida") {
         return makeIntent("act:calculator", tailWords(tokens, 1), 0.95, normalized)
     }
-    if (first == "pesquise" || first == "pesquisa" || first == "procure" || first == "busque"
-        || words.contains("pesquise na internet") || words.contains("busque na internet")
-        || words.contains("procure na internet")) {
-        return makeIntent("research", tailWords(tokens, 1), 0.9, normalized)
+    // o verbo de comando não precisa abrir a frase: "então pesquisa sobre X ai"
+    // e "quero que você pesquise X" são o mesmo pedido
+    var rv = researchVerbIndex(tokens)
+    if (rv >= 0) {
+        return makeIntent("research", tailWords(tokens, rv + 1), 0.9, normalized)
     }
     if (first == "leia" || first == "mostre" || first == "abra" || first == "exiba") {
         return makeIntent("act:filesystem", tailWords(tokens, 1), 0.85, normalized)
@@ -176,6 +177,17 @@ Intent classifyIntent(String normalized, List<String> tokens) {
     // aritmética em linguagem de pergunta: "quanto é 5+5", "quanto fica 2*8"
     if (containsArithmetic(normalized)) {
         return makeIntent("act:calculator", content, 0.95, normalized)
+    }
+
+    // pedido de assunto ("quero saber sobre X", "fala de X", "linguagem kof"):
+    // é um pedido de conhecimento — responde/pesquisa, nunca "anotado" nem
+    // "não entendi"
+    if (isTopicRequest(normalized)) {
+        return makeIntent("ask", content, 0.8, normalized)
+    }
+    // consulta nominal curta ("linguagem kof", "red team"): assunto, não frase
+    if (isNominalQuery(normalized, tokens)) {
+        return makeIntent("ask", content, 0.7, normalized)
     }
 
     // follow-up ("e a altura dela?", "e deles?"): é pergunta, não fato
@@ -233,6 +245,74 @@ Bool looksCopular(List<String> tokens) {
         i = i + 1
     }
     return leftContent >= 2 && rightContent >= 1
+}
+
+// índice do verbo de pesquisa na frase (-1 se não houver). "estuda/PESQUISA
+// sobre X" é pedido de conhecimento: o agente precisa ir buscar, não anotar.
+Int researchVerbIndex(List<String> tokens) {
+    var verbs: List<String> = listOf("pesquise", "pesquisa", "pesquisar", "procure", "procura", "busque",
+        "busca", "estuda", "estude", "estudar", "investiga", "investigue")
+    var i = 0
+    for (var t in tokens) {
+        if (verbs.contains(t)) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// "quero saber sobre X", "me fala de X", "fala sobre X", "me conta de X":
+// pedido de conhecimento sobre um assunto
+Bool isTopicRequest(String normalized) {
+    var n = normalized
+    return n.contains("quero saber sobre") || n.contains("queria saber sobre")
+        || n.contains("me fala de") || n.contains("me fale de") || n.contains("me fala sobre")
+        || n.contains("me fale sobre") || n.contains("fala de ") || n.contains("fala sobre")
+        || n.contains("me conta sobre") || n.contains("me conte sobre")
+        || n.contains("me conta de") || n.contains("me conte de")
+        || n.contains("me explique") || n.contains("me explica")
+        || n.startsWith("sobre ") || n.startsWith("fale de ")
+}
+
+// consulta nominal: frase curta (<= 5 tokens) só de palavras de conteúdo,
+// sem verbo conjugado/cópula — "linguagem kof", "red team", "banco de dados".
+// Nunca captura saudações/agradecimentos (já classificados antes).
+Bool isNominalQuery(String normalized, List<String> tokens) {
+    if (tokens.size < 1 || tokens.size > 5) {
+        return false
+    }
+    // não é consulta nominal se termina em "?" (já é pergunta) ou contém
+    // verbo conjugado ("voce disse", "eu nao pedi")
+    if (normalized.endsWith("?")) {
+        return false
+    }
+    var verbs = listOf("disse", "pedi", "viu", "fez", "foi", "era", "sou", "sao", "esta", "estou",
+        "fala", "falou", "quer", "quero", "queria", "tem", "tinha", "vou", "vai", "fiz", "faz",
+        "acha", "pode", "preciso", "gostaria", "entendi", "achei")
+    var content = 0
+    for (var t in tokens) {
+        if (t == "." || t == "," || t == "!" || t == ";") {
+            continue
+        }
+        if (verbs.contains(t)) {
+            return false
+        }
+        if (isStopword(t) == false) {
+            content = content + 1
+        }
+    }
+    return content >= 1 && content == countNonPunct(tokens)
+}
+
+Int countNonPunct(List<String> tokens) {
+    var n = 0
+    for (var t in tokens) {
+        if (t != "." && t != "," && t != "!" && t != ";" && t != "?") {
+            n = n + 1
+        }
+    }
+    return n
 }
 
 // palavras após o verbo de comando (entidades do comando)

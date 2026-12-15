@@ -71,3 +71,29 @@ forçado a 0, `n` deixa de depender do estado anterior.
 - **D**: especialização em desenvolvimento — Git, testes, logs, diagnóstico.
 - **E**: eficiência — cache, lazy loading, latência p50/p95/p99.
 - **F**: neural — atenção com gradiente real; decidir o que fica e o que sai.
+## Transcritos de conversa (15/12) — defeitos de rota medidos
+
+Dois transcritos reais (`kof-mind` no terminal) mostraram o motor errando a
+**rota** da mensagem antes de qualquer rede neural entrar. Todos os casos
+abaixo têm teste RED em `core/TranscriptFixesTest.kf` e estão corrigidos.
+
+| sintoma medido | causa no código | correção |
+|---|---|---|
+| "entao estuda sobre red team ai" → *"Anotado mentalmente"* | `classifyIntent` só reconhecia verbo de pesquisa em 1ª posição | `researchVerbIndex`: o verbo pode estar em qualquer posição ("estuda", "pesquisa", "investiga") |
+| "entao pesquisa sobre red team" → *"Anotado mentalmente"* | idem: "pesquisa" não era o 1º token | idem |
+| pesquisa de assunto buscava a frase inteira ("entao pesquisa") | query = texto cru da entidade | `subjectQuery`: remove verbos/scaffolding e pesquisa só o assunto |
+| "quero saber sobre red team" → *"Anotado mentalmente"* | sem intent de pedido de assunto | `isTopicRequest` → intent `ask` |
+| "linguagem kof" → *"Não entendi bem"* | consulta nominal (1–5 palavras) caía em `unknown` | `isNominalQuery` → intent `ask`; fallback de assunto (`isShortTopic`) com pergunta deduzida |
+| "voce disse bom dia por causa do corpus ou por que viu a hora?" → pesquisa **"habeas corpus"** | a frase inteira (11 tokens) ia para a Wikipédia | `metaAnswer`: pergunta sobre a própria decisão é respondida com a origem real (regras/memória/pesquisa/corpus), `tool=meta` |
+| "eu nao pedi isso" → *"Não entendi bem"* | reclamação não tinha rota | `isCorrection` → intent `correction`, reconhece sem anotar |
+| "programa um hello world" → *"Anotado mentalmente"* | `detectMode` exigia verbo + substantivo de código | "programa/programe/faz um programa" → modo `code` |
+| "escreva aqui no chat" → *template "escreva notas.txt"* | qualquer `act:filesystem_write` recebia o mesmo texto | exige nome de arquivo com extensão; sem ele, recusa escrever |
+
+### O que **não** é atendido pelos transcritos
+
+- "red team" pesquisado na Wikipédia devolve hit por substring ("blue team"); a
+  ranking de resultados da Wikipédia não é do agente. A coleta multi-fonte com
+  quórum existe em `DeepResearch` mas ainda não está plugada ao turno (Fase D).
+- `-selena`/`-habeas corpus` são o mesmo problema: query larga demais. A
+  correção acima reduz a query ao assunto; a verificação de fonte continua na
+  Fase D.

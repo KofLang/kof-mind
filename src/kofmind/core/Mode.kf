@@ -37,6 +37,12 @@ ModeDecision detectMode(String normalized, List<String> tokens) {
     var t = normalized
 
     // --- código: verbo de criação/programação + artefato de código ---
+    // "programa um hello world": "programa" frequentemente vem como verbo de
+    // COMANDO ("programa X") sem o substantivo "programa" separado
+    if (t.startsWith("programa ") || t.startsWith("programe ") || t.startsWith("faz um programa")
+        || t.startsWith("faz um app") || t.startsWith("faça um programa")) {
+        return ModeDecision(modeCode(), 0.85, "pedido explicito de programa")
+    }
     var codeVerbs = listOf("escreva", "crie", "gere", "implemente", "programe", "refatore", "corrija")
     var codeNouns = listOf("programa", "função", "funcao", "classe", "código", "codigo", ".kf", "arquivo", "script", "método", "metodo")
     var hasCodeVerb = false

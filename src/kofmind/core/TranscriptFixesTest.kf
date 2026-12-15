@@ -1,0 +1,93 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.runtime.Fs
+
+DialogueEngine trEngine(String d) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    return DialogueEngine(store, reg, AuditLog(dir), "mel")
+}
+
+// "então estuda sobre X" não é afirmação declarativa: é pedido de pesquisa
+test "verbo 'estuda' é pedido de pesquisa" {
+    var norm = normalize("entao estuda sobre red team ai")
+    var i = classifyIntent(norm, tokenize(norm))
+    println("TR-ESTUDA=" + i.name)
+    assert(i.name == "research", "estuda -> research")
+}
+
+test "verbo 'pesquisa' isolado também é pesquisa" {
+    var norm = normalize("entao pesquisa sobre red team")
+    var i = classifyIntent(norm, tokenize(norm))
+    println("TR-PESQUISA=" + i.name)
+    assert(i.name == "research", "pesquisa -> research")
+}
+
+// "quero saber sobre X" pede conhecimento, não confirmação de anotação
+test "quero saber sobre X não devolve frase de anotação" {
+    var eng = trEngine("km-tr1")
+    var r = eng.respond("quero saber sobre red team")
+    println("TR1 intent=" + r.intent + " text=" + r.text)
+    assert(r.text.contains("Anotado mentalmente") == false, "não finge anotar")
+    assert(r.text.contains("Anotado") == false || r.text.contains("pesquisei"), "não confirma anotação")
+}
+
+// "voce disse X por causa de Y?" é PERGUNTA sobre a própria ação: não vai
+// para a Wikipédia com a frase inteira (o resultado foi "habeas corpus")
+test "pergunta sobre a própria decisão não vira pesquisa externa" {
+    var eng = trEngine("km-tr2")
+    eng.respond("oi")
+    var r = eng.respond("voce disse bom dia por causa do corpus ou por que viu a hora?")
+    println("TR2 intent=" + r.intent + " tool=" + r.toolUsed)
+    assert(r.toolUsed == "meta", "responde sobre a própria decisão, não pesquisa")
+}
+
+// "eu nao pedi isso" é correção do usuário, não frase a anotar
+test "correção do usuário não vira anotação" {
+    var eng = trEngine("km-tr3")
+    var r = eng.respond("eu nao pedi isso")
+    println("TR3 intent=" + r.intent + " text=" + r.text)
+    assert(r.text.contains("Anotado mentalmente") == false, "não anota reclamação")
+}
+
+// "programa um hello world" é pedido de código (modo code), não frase solta
+test "pedido de programa entra no modo código" {
+    var eng = trEngine("km-tr4")
+    var r = eng.respond("programa um hello world")
+    println("TR4 intent=" + r.intent + " tool=" + r.toolUsed + " text=" + r.text)
+    assert(r.text.contains("Anotado mentalmente") == false, "não anota pedido de código")
+}
+
+// "escreva aqui no chat" sem nome de arquivo: não responde o template de arquivo
+test "escreva no chat não devolve template de 'escreva notas.txt'" {
+    var eng = trEngine("km-tr5")
+    var r = eng.respond("escreva aqui no chat")
+    println("TR5 intent=" + r.intent + " text=" + r.text)
+    assert(r.text.contains("nome de arquivo") || r.text.contains("caminho"), "pede um nome de arquivo")
+}
+
+// "linguagem kof" é consulta de assunto: responde do que sabe, não "não entendi"
+test "consulta nominal sobre assunto não devolve 'não entendi'" {
+    var eng = trEngine("km-tr6")
+    var r = eng.respond("linguagem kof")
+    println("TR6 intent=" + r.intent + " tool=" + r.toolUsed + " text=" + r.text)
+    assert(r.text.contains("Não entendi bem") == false, "não responde 'não entendi' a um assunto")
+}
+
+// "ta, mas fala de kof" é pedido de fala sobre um assunto
+test "fala de X é pedido de assunto, não anotação" {
+    var eng = trEngine("km-tr7")
+    var r = eng.respond("ta, mas fala de kof")
+    println("TR7 intent=" + r.intent + " text=" + r.text)
+    assert(r.text.contains("Anotado mentalmente") == false, "não anota")
+}

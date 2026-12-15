@@ -94,7 +94,17 @@ class ShellTool implements MindTool {
             return toolFail("shell: cwd fora do workspace: " + cwd)
         }
         var argsRaw = params.get("args")
-        var argv = listOf(clean)
+        // binário configurado (kofmind.kof.bin) tem prioridade para "kof":
+        // o PATH do processo pode não conter a instalação
+        var program = clean
+        if (clean == "kof") {
+            // KOF_BIN pode ser um diretório; só kofmind.kof.bin é um executável
+            var configured = config.str("kofmind.kof.bin", "")
+            if (configured != null && configured.length() > 0) {
+                program = configured
+            }
+        }
+        var argv = listOf(program)
         if (argsRaw != null && argsRaw.trim().length() > 0) {
             argv = appendArgs(argv, argsRaw.trim())
         }

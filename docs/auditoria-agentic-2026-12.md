@@ -77,3 +77,46 @@
 - Conteúdo externo (arquivos, logs, docs) é dado não confiável: nunca vira comando nem autorização.
 - Determinismo: ordenação estável, seleção por regra, sem aleatoriedade.
 - Sem LLM, sem Transformers, sem Java/Python.
+
+---
+
+## Estado da implementação (15/12, branch `lab`)
+
+| fase | entrega | commit | prova |
+|---|---|---|---|
+| A | Tool Runtime (contrato, validação tipada, permissão no execute, evidência, saída limitada) | `713dc6c` | `RuntimeTests` 10 |
+| B | ShellTool (allowlist, argv direto, cwd confinado), GitTool (nunca reset/force), RepoFsTool (list/read parcial/search/metadata/move/copy/edit/delete) | `c3c079b` | `ShellTests` 8, `GitTests` 8, `RepoFsTests` 10 |
+| C | Tool Selector determinístico, Planner estruturado (deps, precondições, sucesso, política de falha) | `3b7c667` | `AgentPlanTests` 12 |
+| D | Agent Loop (limites, detecção de ciclo, relatório done/failed/blocked/skipped) | `3149caa` | `AgentLoopTests` 6 |
+| E | Editor cirúrgico (hash anterior, diff) + CodeIndex incremental por hash | `5974728` | `EditorTests` 7 |
+| F | Memória operacional (episódio completo, recall como evidência) + EngineeringAgent + Workspace Context | `75a08fa` | `OpsMemoryTests` 4, `EngineeringAgentTests` 6 |
+| G | Interface conversacional (DialogueEngine + Main), HTTP com sessão isolada e token | `57886e7` | `ApiSessionTest` 3 |
+| H | Benchmark de tarefas reais no repo | `5b04e52` | `AgenticBenchTest` 9/9 |
+
+### Validação manual pelo CLI (medida, não simulada)
+
+```
+KOF_KOFMIND_WORKSPACE=/home/mel/kof-mind kof run src/Main.kf --once "analisa esse projeto..."
+  -> Intencao: explore/project; listou o repo; git status exit=0; CONCLUIDA
+
+... "mostra o status do git e compara a branch com a main"
+  -> inspect/git; status + diff; CONCLUIDA
+
+... "executa os testes e verifica se alguma coisa regrediu"  (sem grant exec)
+  -> s1 [BLOQUEADA] permissao negada para 'shell' (categoria: exec)
+```
+
+Achados dessa validação (corrigidos e cobertos por teste): a intenção
+`tests/execute` existia sem plano nem seleção; o binário `kof` não está no
+PATH e passou a ser resolvido por `kofmind.kof.bin`.
+
+### Limitações honestas
+
+- `detectBuildSystem` na raiz do kof-mind devolve `desconhecido` porque o
+  Maven vive em `kof-compiler/`, não na raiz — o agente reporta isso em vez de
+  inventar. Detecção multi-raiz fica como próximo incremento.
+- O detector de intenção de engenharia é por regras de palavra-chave, não
+  semântico; frases fora dos padrões caem em abstenção honesta.
+- A busca estrutural cobre Kof (.kf) por parser de linha; outras linguagens
+  usam o texto (sem AST).
+- O ShellTool limita a 4 argumentos por chamada (argv via `kof.shell`).

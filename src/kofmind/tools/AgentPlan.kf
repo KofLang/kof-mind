@@ -58,6 +58,11 @@ List<SelectedTool> selectTools(Intention intent) {
         out.add(SelectedTool("repofs", "ler codigo relacionado apos falha", 4))
         return out
     }
+    if (d == "tests" && a == "execute") {
+        out.add(SelectedTool("shell", "rodar a suite de testes", 1))
+        out.add(SelectedTool("git", "verificar regressao no estado git", 2))
+        return out
+    }
     if (d == "project" && g == "explore") {
         out.add(SelectedTool("repofs", "listar arquivos do projeto", 1))
         out.add(SelectedTool("git", "estado git do projeto", 2))
@@ -117,6 +122,20 @@ StructuredPlan buildPlan(Intention intent, Map<String, String> ctx) {
         steps.add(PlanStepV2("s2", "git", mapOf("action", "diff"),
             "diff das alteracoes", listOf("repo git"), listOf("s1"), "diff", "ok == true", "continue"))
         return StructuredPlan("inspecionar git", steps, 1)
+    }
+    if (intent.domain == "tests" && intent.action == "execute") {
+        var execTest = ctx.get("test")
+        var testArg = "."
+        if (execTest != null && execTest.length() > 0) {
+            testArg = execTest
+        }
+        steps.add(PlanStepV2("s1", "shell", mapOf("action", "run", "cmd", "kof", "args", "test " + testArg + " --tests-only --module-root " + testArg),
+            "executar a suite de testes", listOf("projeto kof", "grant exec"), listOf(),
+            "resultado da suite", "exit=0 -> passa ; exit!=0 -> falha", "abort"))
+        steps.add(PlanStepV2("s2", "git", mapOf("action", "status"),
+            "estado do repo apos a execucao", listOf("repo git"), listOf("s1"),
+            "arquivos alterados", "ok == true", "continue"))
+        return StructuredPlan("executar testes e verificar regressao", steps, 2)
     }
     if (intent.domain == "tests" && intent.action == "diagnose") {
         var testPath = ctx.get("test")

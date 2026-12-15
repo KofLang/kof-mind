@@ -110,3 +110,14 @@ test "classificação de engenharia: explorar projeto" {
     assert(i.domain == "project", "project")
     assert(i.goal == "explore", "explore")
 }
+
+test "classificação de engenharia: executar testes tem plano" {
+    var i = classifyEngineering("executa os testes e verifica se alguma coisa regrediu")
+    assert(i.domain == "tests", "tests")
+    assert(i.action == "execute", "execute")
+    var sel = selectTools(i)
+    assert(sel.size >= 1, "seleciona shell")
+    var plan = buildPlan(i, mapOf())
+    assert(plan.steps.size == 2, "2 etapas (rodar + git)")
+    assert(plan.steps[0].tool == "shell", "shell primeiro")
+}

@@ -1,0 +1,104 @@
+package kofmind.neural
+
+import kofmind.neural.Gru
+import kofmind.neural.GruGrads
+import kofmind.neural.BpttCache
+
+// VALIDAÇÃO NUMÉRICA DA GRU (checkpoint de gradiente)
+//
+// Compara o gradiente ANALÍTICO (gruBackward) com o gradiente NUMÉRICO
+// (diferença finita central) de uma função de perda simples: L = Σ h_final.
+// Se o backward estiver errado (ex.: reset gate aplicado de forma errada),
+// os dois divergem e o teste falha. É o teste que a auditoria pediu.
+
+Double lossOf(Gru g, List<List<Double>> xs) {
+    var h = g.forward(xs)
+    var s = 0.0
+    for (var v in h) {
+        s = s + v
+    }
+    return s
+}
+
+// perturba um parâmetro (matriz) por epsilon, mede L, volta
+Double dLossForMat(Gru g, List<List<Double>> m, Int r, Int c, List<List<Double>> xs, Double eps) {
+    var orig = m[r][c]
+    m[r].set(c, orig + eps)
+    var lp = lossOf(g, xs)
+    m[r].set(c, orig - eps)
+    var lm = lossOf(g, xs)
+    m[r].set(c, orig)
+    return (lp - lm) / (2.0 * eps)
+}
+
+Double dLossForVec(Gru g, List<Double> v, Int i, List<List<Double>> xs, Double eps) {
+    var orig = v[i]
+    v.set(i, orig + eps)
+    var lp = lossOf(g, xs)
+    v.set(i, orig - eps)
+    var lm = lossOf(g, xs)
+    v.set(i, orig)
+    return (lp - lm) / (2.0 * eps)
+}
+
+// gradiente analítico para L = Σ h_final: dh_final = 1 vetor
+GruGrads analyticGrads(Gru g, List<List<Double>> xs) {
+    var cache = gruForwardCache(g, xs)
+    var dh = zeros(g.hidden)
+    var i = 0
+    while (i < g.hidden) {
+        dh.set(i, 1.0)
+        i = i + 1
+    }
+    var grads = GruGrads(g.inputSize, g.hidden)
+    gruBackward(g, cache, dh, grads)
+    return grads
+}
+
+test "GRU: gradiente analítico == numérico (reset gate e bias)" {
+    var g = Gru(3, 4, 42)
+    var xs: List<List<Double>> = listOf()
+    xs.add(listOf(0.3, -0.2, 0.5))
+    xs.add(listOf(-0.1, 0.7, 0.2))
+    var grads = analyticGrads(g, xs)
+    var eps = 1e-6
+    // checa em vários sítios de cada matriz
+    var checks: List<Double> = listOf()
+    checks.add(math.abs(dLossForMat(g, g.uz, 0, 1, xs, eps) - grads.uz[0][1]))
+    checks.add(math.abs(dLossForMat(g, g.ur, 1, 2, xs, eps) - grads.ur[1][2]))
+    checks.add(math.abs(dLossForMat(g, g.uhn, 2, 0, xs, eps) - grads.uhn[2][0]))
+    checks.add(math.abs(dLossForVec(g, g.bhn, 1, xs, eps) - grads.bhn[1]))
+    checks.add(math.abs(dLossForVec(g, g.bz, 0, xs, eps) - grads.bz[0]))
+    var worst = 0.0
+    for (var c in checks) {
+        if (c > worst) {
+            worst = c
+        }
+    }
+    println("GRU-GRAD pior_diff=" + String.valueOf(worst))
+    assert(worst < 1e-4, "gradiente analítico confere com o numérico")
+}
+
+test "GRU: o reset gate realmente multiplica Un·h" {
+    // se r=0, o estado prévio h não deve influenciar n (só entra via z).
+    // Com um r pequeno, a saída deve ficar próxima de tanh(Wn·x + bxn).
+    var g = Gru(2, 2, 7)
+    // zera os pesos para fixar o caso: z=0.5, r=0 (bias do reset muito negativo)
+    for (var row in g.ur) {
+        var j = 0
+        while (j < row.size()) {
+            row.set(j, 0.0)
+            j = j + 1
+        }
+    }
+    g.br.set(0, -1000.0)
+    g.br.set(1, -1000.0)
+    var h = listOf(5.0, -5.0)
+    var x = listOf(0.1, 0.2)
+    var s = g.step(h, x)
+    // com r=0, n deveria ser tanh(Wn·x + bxn) — independente de h
+    var h2 = listOf(-5.0, 5.0)
+    var s2 = g.step(h2, x)
+    println("GRU-R0 n1=" + String.valueOf(math.roundTo(s.n[0], 4)) + " n2=" + String.valueOf(math.roundTo(s2.n[0], 4)))
+    assert(math.abs(s.n[0] - s2.n[0]) < 1e-6, "com r=0, n não depende de h")
+}

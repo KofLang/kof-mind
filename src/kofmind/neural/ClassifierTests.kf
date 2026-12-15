@@ -81,6 +81,7 @@ test "classificador: contagem de parâmetros" {
     var c = IntentClassifier(8, 10, 1)
     c.prepare(toyDataset())
     // embedding vocab*8 + gru(8,10) 4*(10*8)+4*(10*10)+5*10 + out 4*10+4
-    var expected = c.vocab.size() * 8 + 4 * 10 * 8 + 4 * 10 * 10 + 5 * 10 + 4 * 10 + 4
+    // GRU: 3*W + 3*U + 5 vieses (wx/ux mortos removidos) + out + vocab*emb
+    var expected = c.vocab.size() * 8 + 3 * 10 * 8 + 3 * 10 * 10 + 5 * 10 + 4 * 10 + 4
     assert(c.paramCount() == expected, "params")
 }

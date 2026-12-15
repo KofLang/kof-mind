@@ -55,11 +55,9 @@ record GruStep(List<Double> h, List<Double> z, List<Double> r, List<Double> n, L
 class Gru {
     Int inputSize
     Int hidden
-    List<List<Double>> wx
     List<List<Double>> wz
     List<List<Double>> wr
     List<List<Double>> whn
-    List<List<Double>> ux
     List<List<Double>> uz
     List<List<Double>> ur
     List<List<Double>> uhn
@@ -74,11 +72,9 @@ class Gru {
         this.hidden = hidden
         var rng = Rng(seed)
         var b = math.sqrt(6.0 / (inputSize + hidden))
-        this.wx = randomMat(rng, hidden, inputSize, b)
         this.wz = randomMat(rng, hidden, inputSize, b)
         this.wr = randomMat(rng, hidden, inputSize, b)
         this.whn = randomMat(rng, hidden, inputSize, b)
-        this.ux = randomMat(rng, hidden, hidden, b)
         this.uz = randomMat(rng, hidden, hidden, b)
         this.ur = randomMat(rng, hidden, hidden, b)
         this.uhn = randomMat(rng, hidden, hidden, b)
@@ -98,8 +94,10 @@ class Gru {
         var rPre = addVecs(addVecs(matVec(this.wr, x), matVec(this.ur, h)), this.br)
         var z = sigmoidVec(zPre)
         var r = sigmoidVec(rPre)
-        var nPre = addVecs(addVecs(matVec(this.whn, x), matVec(this.uhn, h)), this.bxn)
-        var nGate = addVecs(nPre, elementMul(r, this.bhn))
+        // GRU canônica: n = tanh(Wn·x + bxn + r ⊙ (Un·h + bhn))
+        var nPre = this.nPrePart(x)
+        var uhnH = matVec(this.uhn, h)
+        var nGate = addVecs(nPre, elementMul(r, addVecs(uhnH, this.bhn)))
         var n = tanhVec(nGate)
         var out: List<Double> = listOf()
         var i = 0
@@ -108,6 +106,10 @@ class Gru {
             i = i + 1
         }
         return GruStep(out, z, r, n, nGate)
+    }
+
+    List<Double> nPrePart(List<Double> x) {
+        return addVecs(matVec(this.whn, x), this.bxn)
     }
 
     // forward sobre uma sequência de vetores de entrada
@@ -130,11 +132,9 @@ class Gru {
 
     Int paramCount() {
         var p = 0
-        p += this.wx.size * this.inputSize
         p += this.wz.size * this.inputSize
         p += this.wr.size * this.inputSize
         p += this.whn.size * this.inputSize
-        p += this.ux.size * this.hidden
         p += this.uz.size * this.hidden
         p += this.ur.size * this.hidden
         p += this.uhn.size * this.hidden
@@ -145,11 +145,9 @@ class Gru {
     // snapshot compacto (um valor por linha, todas as matrizes na ordem)
     String saveJson() {
         var parts: List<String> = listOf()
-        parts.add(matJson(this.wx))
         parts.add(matJson(this.wz))
         parts.add(matJson(this.wr))
         parts.add(matJson(this.whn))
-        parts.add(matJson(this.ux))
         parts.add(matJson(this.uz))
         parts.add(matJson(this.ur))
         parts.add(matJson(this.uhn))
@@ -247,11 +245,9 @@ String joinSemicolon(List<String> parts) {
 record BpttCache(List<List<Double>> hs, List<GruStep> steps, List<List<Double>> xs)
 
 class GruGrads {
-    List<List<Double>> wx
     List<List<Double>> wz
     List<List<Double>> wr
     List<List<Double>> whn
-    List<List<Double>> ux
     List<List<Double>> uz
     List<List<Double>> ur
     List<List<Double>> uhn
@@ -262,11 +258,9 @@ class GruGrads {
     List<Double> bhn
 
     constructor(Int input, Int hidden) {
-        this.wx = zeroMat(hidden, input)
         this.wz = zeroMat(hidden, input)
         this.wr = zeroMat(hidden, input)
         this.whn = zeroMat(hidden, input)
-        this.ux = zeroMat(hidden, hidden)
         this.uz = zeroMat(hidden, hidden)
         this.ur = zeroMat(hidden, hidden)
         this.uhn = zeroMat(hidden, hidden)
@@ -331,7 +325,17 @@ void vecAddInto(List<Double> dst, List<Double> v) {
 // dh: gradiente da saída da GRU (último h). Acumula em grads; retorna dh
 // do h inicial (não usado pelo classificador).
 List<Double> gruBackward(Gru g, BpttCache cache, List<Double> dh, GruGrads grads) {
-    var dH = dh
+    // BPTT completo da GRU (Cho 2014), com a equação do forward que este
+    // módulo usa:
+    //   z = sigmoid(Wz·x + Uz·h + bz)
+    //   r = sigmoid(Wr·x + Ur·h + br)
+    //   nGate = Wn·x + bxn + r ⊙ (Un·h + bhn)
+    //   n = tanh(nGate)
+    //   h' = (1-z) ⊙ n + z ⊙ h
+    var dH: List<Double> = listOf()
+    for (var v0 in dh) {
+        dH.add(v0)
+    }
     var t = cache.steps.size() - 1
     while (t >= 0) {
         var step = cache.steps[t]
@@ -340,42 +344,36 @@ List<Double> gruBackward(Gru g, BpttCache cache, List<Double> dh, GruGrads grads
         var z = step.z
         var r = step.r
         var n = step.n
-        var h = step.h
-        var det = listOf()
         var dhPrev = zeros(g.hidden)
-        var dn = listOf()
-        var dz = listOf()
-        var dr = listOf()
-        var i = 0
-        // dn, dz, dz, dhPrev preliminar
         var dnList: List<Double> = listOf()
         var dzList: List<Double> = listOf()
         var drList: List<Double> = listOf()
-        var uhnHprev = matVec(g.uhn, hPrev)
+        var uhnHprev = addVecs(matVec(g.uhn, hPrev), g.bhn)
+        var i = 0
         while (i < g.hidden) {
             var dhi = dH[i]
-            // h' = (1-z)*n + z*hprev
-            var d1 = dhi * z[i]
-            dhPrev.set(i, d1)
-            var dnI = dhi * (1.0 - z[i]) * (1.0 - n[i] * n[i])
-            var dzI = dhi * (n[i] - hPrev[i]) * z[i] * (1.0 - z[i])
-            var drI = dhi * (1.0 - z[i]) * (uhnHprev[i] + g.bhn[i]) * (1.0 - n[i] * n[i]) * r[i] * (1.0 - r[i])
-            dnList.add(dnI)
-            dzList.add(dzI)
-            drList.add(drI)
+            // h' = (1-z)*n + z*hPrev  ->  ∂h'/∂z = hPrev - n
+            dzList.add(dhi * (hPrev[i] - n[i]) * z[i] * (1.0 - z[i]))
+            var dn = dhi * (1.0 - z[i]) * (1.0 - n[i] * n[i])
+            dnList.add(dn)
+            // d(nGate)/dr_i = (Un·h + bhn)_i ; dr_i/drPre_i = r*(1-r)
+            drList.add(dn * uhnHprev[i] * r[i] * (1.0 - r[i]))
+            // contribuição direta de hPrev
+            dhPrev.set(i, dhi * z[i])
             i = i + 1
         }
-        // grads das matrizes de entrada (W·x) e bias
+        // gradientes das matrizes de entrada e vieses
         matVecTransposeAddInto(grads.wz, dzList, x)
         vecAddInto(grads.bz, dzList)
         matVecTransposeAddInto(grads.wr, drList, x)
         vecAddInto(grads.br, drList)
         matVecTransposeAddInto(grads.whn, dnList, x)
         vecAddInto(grads.bxn, dnList)
-        // Wx e bx são fixos=0 na forward (não existem), só uz/ur/uhn usam hPrev
+        // dz entra em hPrev via Uz·h
         matVecTransposeAddInto(grads.uz, dzList, hPrev)
+        // dr entra via Ur·h
         matVecTransposeAddInto(grads.ur, drList, hPrev)
-        // Uh: gradient via r ⊙ (Un hPrev + bhn) -> dn * r
+        // dn entra em (Un·h) com fator r
         var dnR: List<Double> = listOf()
         var k = 0
         while (k < g.hidden) {
@@ -384,7 +382,7 @@ List<Double> gruBackward(Gru g, BpttCache cache, List<Double> dh, GruGrads grads
         }
         matVecTransposeAddInto(grads.uhn, dnR, hPrev)
         vecAddInto(grads.bhn, dnR)
-        // dhPrev recebe também contribuição das matrizes U
+        // dhPrev += Uz^T·dz + Ur^T·dr + Un^T·(r ⊙ dn)
         var dzH = matVecTranspose(g.uz, dzList)
         var drH = matVecTranspose(g.ur, drList)
         var dnH = matVecTranspose(g.uhn, dnR)
@@ -526,8 +524,8 @@ test "gru: saída determinística e sensível à entrada" {
 
 test "gru: param count" {
     var g = Gru(5, 8, 1)
-    // 4*(8*5) + 4*(8*8) + 5*8 = 160 + 256 + 40 = 456
-    assert(g.paramCount() == 456, "456 params")
+    // 3*(8*5) + 3*(8*8) + 5*8 = 120 + 192 + 40 = 352 (wx/ux removidos: mortos)
+    assert(g.paramCount() == 352, "352 params")
 }
 
 test "gru: snapshot tem tamanho estável" {

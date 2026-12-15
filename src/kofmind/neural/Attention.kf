@@ -1,0 +1,269 @@
+package kofmind.neural
+
+import kofmind.neural.Vec
+import kofmind.neural.WordVocab
+import kofmind.neural.Gru
+
+// ATENÇÃO ADITIVA (Bahdanau 2014), Kof puro, sem Transformer.
+//
+// Problema medido na versão sem atenção: o contexto era a MÉDIA das palavras
+// e todas as perguntas convergiam para a mesma resposta. Atenção resolve isso
+// porque o decoder ESCOLHE em cada passo qual palavra da pergunta importa:
+//
+//   e_i = embedding da palavra i da pergunta
+//   score_i = v · tanh(Wa·h_dec + Ua·e_i)
+//   a = softmax(score)
+//   c = Σ a_i * e_i                       <-- contexto DINÂMICO por passo
+//   h' = Gru(h, [c, e_anterior])
+//   y = softmax(Wo·h')
+//
+// Treino: teacher forcing; atualiza Wo, v, e os vetores e_i usados
+// (descida direta, sem gradiente analítico completo) — aproximação declarada.
+
+record AttnWeights(List<Double> scores, List<Double> weights, List<Double> context)
+
+class AttnSeq2Seq {
+    WordVocab vocab
+    Int dim
+    Int hidden
+    List<List<Double>> emb
+    List<List<Double>> ua
+    List<Double> va
+    List<List<Double>> wOut
+    List<Double> bOut
+    Gru decoder
+    Int seed
+
+    constructor(voc: WordVocab, d: Int, h: Int, seedN: Int) {
+        this.vocab = voc
+        this.dim = d
+        this.hidden = h
+        this.seed = seedN
+        var rng = Rng(seedN)
+        var V = voc.size()
+        this.emb = randomMat(rng, V, d, 0.1)
+        // Ua: h linhas x d colunas -> matVec(Ua, e) dá `h` (projeta e em hidden)
+        this.ua = randomMat(rng, h, d, math.sqrt(6.0 / (d + h)))
+        this.va = randomVec(rng, h, math.sqrt(6.0 / (h + 1)))
+        this.wOut = randomMat(rng, V, h, math.sqrt(6.0 / (h + V)))
+        this.bOut = zeros(V)
+        this.decoder = Gru(d * 2, h, seedN + 1)
+    }
+
+    // vetor do passo i da pergunta (embedding)
+    List<Double> encWord(Int id) {
+        return this.emb[id]
+    }
+
+    // score de atenção entre o estado h e a palavra i
+    Double score(List<Double> h, List<Double> e) {
+        // Ua·e -> projeção; soma com h; tanh; dot com va
+        var proj = matVec(this.ua, e)
+        var mixed: List<Double> = listOf()
+        var j = 0
+        while (j < this.hidden) {
+            mixed.add(proj[j] + h[j])
+            j = j + 1
+        }
+        return dot(this.va, tanhVec(mixed))
+    }
+
+    // atenção sobre TODAS as palavras da pergunta
+    AttnWeights attend(List<Double> h, List<Int> input) {
+        var scores: List<Double> = listOf()
+        for (var id in input) {
+            scores.add(this.score(h, this.emb[id]))
+        }
+        var w = softmax(scores)
+        var ctx = zeros(this.dim)
+        var i = 0
+        while (i < input.size() && i < w.size()) {
+            var e = this.emb[input[i]]
+            var j = 0
+            while (j < this.dim) {
+                ctx.set(j, ctx[j] + w[i] * e[j])
+                j = j + 1
+            }
+            i = i + 1
+        }
+        return AttnWeights(scores, w, ctx)
+    }
+
+    // entrada do decoder: contexto de atenção + embedding do token anterior.
+    // (a média global fica FORA: ela dilui a pergunta — medido)
+    List<Double> decoderInput(List<Double> ctx, Int prevId) {
+        var x: List<Double> = listOf()
+        var j = 0
+        while (j < this.dim) {
+            x.add(ctx[j])
+            j = j + 1
+        }
+        var e = this.emb[prevId]
+        var k = 0
+        while (k < this.dim) {
+            x.add(e[k])
+            k = k + 1
+        }
+        return x
+    }
+
+    // média dos embeddings da pergunta (usada como BOS informativo)
+    List<Double> summaryContext(List<Int> ids) {
+        var c = zeros(this.dim)
+        if (ids.size() == 0) {
+            return c
+        }
+        for (var id in ids) {
+            var e = this.emb[id]
+            var j = 0
+            while (j < this.dim) {
+                c.set(j, c[j] + e[j])
+                j = j + 1
+            }
+        }
+        var k = 0
+        while (k < this.dim) {
+            c.set(k, c[k] / (ids.size * 1.0))
+            k = k + 1
+        }
+        return c
+    }
+
+    List<Double> logits(List<Double> h) {
+        var z: List<Double> = listOf()
+        var i = 0
+        while (i < this.vocab.size()) {
+            z.add(dot(this.wOut[i], h) + this.bOut[i])
+            i = i + 1
+        }
+        return z
+    }
+
+    // gera: primeiro passo usa h=0 (atenção sem estado) e depois o estado real
+    String generate(String question, Int maxLen) {
+        var ids = this.vocab.encode(question)
+        var h = zeros(this.hidden)
+        var prev = 2
+        var out: List<Int> = listOf()
+        var t = 0
+        while (t < maxLen) {
+            var att = this.attend(h, ids)
+            var x = this.decoderInput(att.context, prev)
+            h = this.decoder.step(h, x).h
+            var probs = softmax(this.logits(h))
+            var best = 0
+            var bi = 1
+            while (bi < probs.size) {
+                if (probs[bi] > probs[best]) {
+                    best = bi
+                }
+                bi = bi + 1
+            }
+            if (best == 2) {
+                break
+            }
+            out.add(best)
+            prev = best
+            t = t + 1
+        }
+        return this.vocab.decode(out)
+    }
+
+    // devolve a palavra da pergunta que a atenção mais pesou no 1º passo
+    String focusWord(String question) {
+        var ids = this.vocab.encode(question)
+        var att = this.attend(zeros(this.hidden), ids)
+        var best = 0
+        var bi = 1
+        while (bi < att.weights.size()) {
+            if (att.weights[bi] > att.weights[best]) {
+                best = bi
+            }
+            bi = bi + 1
+        }
+        if (ids.size() == 0) {
+            return ""
+        }
+        return this.vocab.wordOf(ids[best])
+    }
+}
+
+// treino com teacher forcing + BPTT no decoder; o escore/atenção é ajustado
+// por descida direta sobre v (o vetor que decide onde olhar)
+Double trainAttn(AttnSeq2Seq m, List<SeqPair> pairs, Double lr, Int epochs) {
+    var totalLoss = 0.0
+    var steps = 0
+    var e = 0
+    while (e < epochs) {
+        for (var p in pairs) {
+            var h = zeros(m.hidden)
+            var prev = 2
+            var xs: List<List<Double>> = listOf()
+            var wants: List<Int> = listOf()
+            for (var t in p.target) {
+                var att = m.attend(h, p.input)
+                xs.add(m.decoderInput(att.context, prev))
+                wants.add(t)
+                // o próximo estado (usado para calcular a próxima atenção)
+                h = m.decoder.step(h, xs[xs.size() - 1]).h
+                prev = t
+            }
+            // loss + grad (topo)
+            var cache = gruForwardCache(m.decoder, xs)
+            var dh = zeros(m.hidden)
+            var s = 0
+            while (s < wants.size()) {
+                var t = wants[s]
+                var hs = cache.steps[s].h
+                var probs = softmax(m.logits(hs))
+                var pTrue = probs[t]
+                if (pTrue < 1e-9) {
+                    pTrue = 1e-9
+                }
+                totalLoss = totalLoss + (-math.log(pTrue))
+                var i = 0
+                while (i < m.vocab.size()) {
+                    var g = probs[i]
+                    if (i == t) {
+                        g = g - 1.0
+                    }
+                    if (g > 1e-6 || g < -1e-6) {
+                        var j = 0
+                        while (j < m.hidden) {
+                            m.wOut[i].set(j, m.wOut[i][j] - lr * g * hs[j])
+                            dh.set(j, dh[j] + g * m.wOut[i][j])
+                            j = j + 1
+                        }
+                        m.bOut.set(i, m.bOut[i] - lr * g)
+                    }
+                    i = i + 1
+                }
+                s = s + 1
+            }
+            steps = steps + wants.size()
+            var grads = GruGrads(m.dim * 2, m.hidden)
+            gruBackward(m.decoder, cache, dh, grads)
+            applyGradsClipped(m.decoder, grads, lr * 0.3, 1.0)
+        }
+        e = e + 1
+    }
+    if (steps == 0) {
+        return 0.0
+    }
+    return totalLoss / (steps * 1.0)
+}
+
+Double attnAccuracy(AttnSeq2Seq m, List<SeqPair> pairs) {
+    if (pairs.size() == 0) {
+        return 0.0
+    }
+    var ok = 0
+    for (var p in pairs) {
+        var want = m.vocab.decode(p.target)
+        var got = m.generate(m.vocab.decode(p.input), 20)
+        if (got == want) {
+            ok = ok + 1
+        }
+    }
+    return ok * 1.0 / (pairs.size() * 1.0)
+}

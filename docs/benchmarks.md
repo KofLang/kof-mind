@@ -185,3 +185,32 @@ treinado de ponta a ponta — mudança de arquitetura, não de hiperparâmetro.
 O agente **não usa** o seq2seq para responder: as respostas vêm de memória,
 banco de diálogos citado, ferramentas ou recusa honesta. O seq2seq fica como
 experimento isolado, com a medição acima.
+
+## Fase 8 D2: atenção aditiva (Bahdanau) — segunda medição
+
+> 15/12/2026 · `AttnSeq2Seq` (Kof puro, sem Transformer)
+
+| métrica | sem atenção | com atenção |
+|---|---|---|
+| foco por pergunta | n/a | **correto** ("tchau"→"tchau", "qual seu nome"→"qual") |
+| loss (1 época → 300) | 1.39 estável | **2.95 → 1.90** (aprende) |
+| acerto exato, 6 pares | 0–33% | 0–17% |
+| 1 par único | 100% | 100% |
+
+**A atenção funciona como mecanismo**, e isso é medido: ela escolhe a palavra
+certa da pergunta e a loss cai de 2.95 para 1.90. Mas o acerto exato em 6
+pares não subiu — o gargalo restante é a **capacidade de codificar a
+resposta** (o estado do decoder e o vocabulário de saída), não a seleção do
+que ler na pergunta.
+
+Varredura medida (d=24..32, h=32..48, lr=0.15..0.8, 200..1200 épocas):
+melhor 0.17. Não é falta de tuning; é tamanho/arquitetura.
+
+### Conclusão honesta da Fase 8 D
+
+Um encoder-decoder recorrente em Kof puro, pequeno e em CPU, aprende
+mapeamentos **um a um** (1 par = exato) e **lê a pergunta corretamente**
+(atenção), mas não tem capacidade para memorizar 318 respostas distintas
+sem crescer muito além do que roda confortavelmente em CPU. Para o produto,
+o agente continua usando memória + banco de diálogos + ferramentas; o
+seq2seq permanece experimento isolado e rotulado.

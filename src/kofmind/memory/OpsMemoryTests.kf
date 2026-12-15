@@ -1,0 +1,51 @@
+package kofmind.memory
+
+import kofmind.memory.OpsMemory
+
+// Testes da Fase F: memória operacional (episódio completo e recall).
+
+MemoryStore memOps(String d) {
+    Directory("/tmp/" + d).createDirectories()
+    deleteIfExists("/tmp/" + d + "/memory.jsonl")
+    var s = MemoryStore("/tmp/" + d)
+    s.load()
+    return s
+}
+
+test "ops: grava episódio e recupera como evidência" {
+    var s = memOps("km-ops1")
+    var om = OpsMemory(EpisodeStore(s))
+    om.rememberOps(OpsEpisode("ops", "descubra por que os testes de autenticacao estao falhando",
+        "investigate", "kof-mind", "git,repofs,shell", "git,repofs,shell", "teste falhou: assertEqual",
+        "", "", "failed", time.now(), 0.8))
+    var r = om.recall("por que os testes de autenticacao falham", 3)
+    println("OPS-RECALL n=" + String.valueOf(r.size()))
+    assert(r.size >= 1, "recuperou")
+    assert(r[0].episode.request.contains("autenticacao"), "solicitação certa")
+    assert(r[0].episode.outcome == "failed", "outcome")
+    var txt = om.formatRecall(r)
+    assert(txt.contains("Experiencias anteriores"), "formata")
+}
+
+test "ops: busca sem resultado devolve vazio (sem invenção)" {
+    var s = memOps("km-ops2")
+    var om = OpsMemory(EpisodeStore(s))
+    om.rememberOps(OpsEpisode("ops", "descubra por que os testes de autenticacao estao falhando",
+        "investigate", "kof-mind", "", "git,repofs,shell", "x", "", "", "failed", time.now(), 0.8))
+    var r = om.recall("receita de bolo de cenoura", 3)
+    assert(r.size == 0, "não inventa")
+    assert(om.formatRecall(r) == "", "vazio")
+}
+
+test "ops: episódio não vira fato declarativo" {
+    var s = memOps("km-ops3")
+    var om = OpsMemory(EpisodeStore(s))
+    om.rememberOps(OpsEpisode("ops", "corrige o teste x", "fix", "proj", "", "repofs", "ok", "", "", "done", time.now(), 0.7))
+    assert(s.byKind("declarative").size == 0, "não é declarativo")
+    assert(s.byKind("episodic_ops").size == 1, "é episódico operacional")
+}
+
+test "ops: determina campo entre marcadores" {
+    assert(fieldBetween("a|intent=investigate|project=x", "intent=", "|project=") == "investigate", "campo")
+    assert(fieldBetween("semmarcador", "x=", "y=") == "", "ausente")
+}

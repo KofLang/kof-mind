@@ -22,6 +22,7 @@ record LoopResult(
     Int toolCalls,
     Int replans,
     Bool haltedByLimit,
+    Bool halted,
     String haltReason,
     List<LoopRecord> records,
     PlanReport lastReport
@@ -74,20 +75,20 @@ class AgentLoop {
         if (intent.goal == "unknown") {
             this.halted = true
             this.haltReason = "intencao de engenharia nao reconhecida (abstencao honesta)"
-            return LoopResult(false, "Nao reconheci uma tarefa de engenharia em: " + request, 0, 0, 0, false, this.haltReason, listOf(), PlanReport("nao reconhecido", listOf(), 0, 0, 0, 0, false))
+            return LoopResult(false, "Nao reconheci uma tarefa de engenharia em: " + request, 0, 0, 0, false, true, this.haltReason, listOf(), PlanReport("nao reconhecido", listOf(), 0, 0, 0, 0, false))
         }
         var ctx = mapOf()
         var sel = selectTools(intent)
         if (sel.size == 0) {
             this.halted = true
             this.haltReason = "nenhuma ferramenta selecionada para '" + intent.goal + "'"
-            return LoopResult(false, "Sem ferramenta para a intencao.", 0, 0, 0, false, this.haltReason, listOf(), PlanReport("sem plano", listOf(), 0, 0, 0, 0, false))
+            return LoopResult(false, "Sem ferramenta para a intencao.", 0, 0, 0, false, true, this.haltReason, listOf(), PlanReport("sem plano", listOf(), 0, 0, 0, 0, false))
         }
         var plan = buildPlan(intent, ctx)
         if (hasPlan(plan) == false) {
             this.halted = true
             this.haltReason = "intencao '" + intent.goal + "' sem plano estruturado"
-            return LoopResult(false, "Plano vazio para a intencao.", 0, 0, 0, false, this.haltReason, listOf(), PlanReport("sem plano", listOf(), 0, 0, 0, 0, false))
+            return LoopResult(false, "Plano vazio para a intencao.", 0, 0, 0, false, true, this.haltReason, listOf(), PlanReport("sem plano", listOf(), 0, 0, 0, 0, false))
         }
         return executePlan(plan)
     }
@@ -180,7 +181,7 @@ class AgentLoop {
         }
         var rep = PlanReport(plan.objective, outcomes, okCount, failCount, blockedCount, skippedCount, complete)
         var summary = formatLoopSummary(rep, this.iteration, this.toolCalls, this.halted, this.haltReason)
-        return LoopResult(complete, summary, this.iteration, this.toolCalls, this.replans, limitHit, this.haltReason, this.records, rep)
+        return LoopResult(complete, summary, this.iteration, this.toolCalls, this.replans, limitHit, this.halted, this.haltReason, this.records, rep)
     }
 }
 

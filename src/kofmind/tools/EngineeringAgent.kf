@@ -1,0 +1,125 @@
+package kofmind.tools
+
+import kofmind.tools.AgentLoop
+import kofmind.tools.AgentPlan
+import kofmind.tools.Runtime
+import kofmind.memory.OpsMemory
+import kofmind.memory.OpsEpisode
+import kofmind.memory.OpsRecall
+
+// EngineeringAgent (Fase F+G): o agente de engenharia que o usuário aciona
+// em linguagem natural. Liga o AgentLoop (Fase D), a memória operacional
+// (Fase F), o Workspace Context (G) e o índice estrutural (E).
+//
+// Fluxo: solicitação -> intenção de engenharia -> recall de episódios
+// anteriores (evidência) -> plano -> execução com limites -> relatório
+// honesto -> grava o episódio operacional (aprendizado).
+
+record EngineeringResult(
+    String request,
+    String intent,
+    String workspaceSummary,
+    String priorEvidence,
+    String report,
+    Bool done,
+    Int iterations,
+    Int toolCalls,
+    Bool halted,
+    String haltReason
+)
+
+class EngineeringAgent {
+    String root
+    AgentLoop loop
+    ToolRuntime runtime
+    OpsMemory opsMemory
+    Bool writeEnabled
+    Bool execEnabled
+
+    constructor(String root, OpsMemory opsMemory, Bool writeEnabled, Bool execEnabled) {
+        this.root = root
+        this.opsMemory = opsMemory
+        this.writeEnabled = writeEnabled
+        this.execEnabled = execEnabled
+        var reg = ToolRegistry()
+        reg.register(RepoFsTool(root))
+        reg.register(GitTool(root))
+        reg.register(ShellTool(root))
+        var pol = ToolPolicy()
+        if (writeEnabled) {
+            pol.grant("write")
+        }
+        if (execEnabled) {
+            pol.grant("exec")
+        }
+        this.runtime = ToolRuntime(reg, pol)
+        this.loop = AgentLoop(this.runtime, LoopLimits(20, 25, 2))
+    }
+
+    // executa a solicitação do usuário
+    EngineeringResult handle(String request) {
+        var intent = classifyEngineering(normalizeTextRt(request))
+        var ws = loadWorkspace(this.root)
+        var wsText = formatWorkspace(ws)
+        // memória como evidência: episódios anteriores parecidos (não é regra)
+        var prior = ""
+        if (this.opsMemory != null) {
+            var recalls = this.opsMemory.recall(request, 3)
+            prior = this.opsMemory.formatRecall(recalls)
+        }
+        var result = this.loop.run(request)
+        var intentLabel = intent.goal + "/" + intent.domain
+        // grava o episódio operacional (aprendizado da execução)
+        if (this.opsMemory != null) {
+            var toolsUsed = ""
+            for (var rec in result.records) {
+                if (toolsUsed.contains(rec.toolId) == false) {
+                    if (toolsUsed.length() > 0) {
+                        toolsUsed += ","
+                    }
+                    toolsUsed += rec.toolId
+                }
+            }
+            var outcome = "done"
+            if (result.done == false) {
+                outcome = "failed"
+            }
+            var planText = result.lastReport.objective
+            var firstErr = ""
+            for (var rec2 in result.records) {
+                if (rec2.ok == false && firstErr.length() == 0) {
+                    firstErr = rec2.detail
+                }
+            }
+            this.opsMemory.rememberOps(OpsEpisode("ops", request, intentLabel, ws.projectName,
+                planText, toolsUsed, headOf(result.summary, 200), firstErr, "", outcome, time.now(), 0.7))
+        }
+        var evidenceLine = ""
+        if (prior.length() > 0) {
+            evidenceLine = prior
+        }
+        return EngineeringResult(request, intentLabel, wsText, evidenceLine, result.summary,
+            result.done, result.iterations, result.toolCalls, result.halted, result.haltReason)
+    }
+}
+
+// relatório legível de uma execução de engenharia (requisito 13)
+String formatEngineeringReport(EngineeringResult r) {
+    var out = "Solicitacao: " + r.request + "\n"
+    out += "Intencao: " + r.intent + "\n"
+    out += r.workspaceSummary
+    if (r.priorEvidence.length() > 0) {
+        out += r.priorEvidence
+    }
+    out += "Relatorio:\n" + r.report + "\n"
+    out += "Iteracoes: " + String.valueOf(r.iterations) + " | Chamadas: " + String.valueOf(r.toolCalls)
+    if (r.done) {
+        out += " | Resultado: CONCLUIDA"
+    } else {
+        out += " | Resultado: NAO CONCLUIDA"
+        if (r.haltReason.length() > 0) {
+            out += " (" + r.haltReason + ")"
+        }
+    }
+    return out
+}

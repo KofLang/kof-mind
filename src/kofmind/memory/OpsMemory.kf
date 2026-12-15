@@ -1,0 +1,133 @@
+package kofmind.memory
+
+import kofmind.memory.EpisodeStore
+import kofmind.memory.MemoryEntry
+import kofmind.memory.MemoryStore
+import kofmind.memory.ScoredEntry
+
+// Fase F — memória operacional: aprende com as próprias execuções.
+// Registra o episódio COMPLETO de uma execução de engenharia:
+//   solicitação, intenção, projeto, plano, ferramentas, parâmetros,
+//   resultados, erros, correções, resultado final.
+// Recupera experiências anteriores como EVIDÊNCIA (com origem, contexto e
+// confiança) — nunca vira regra universal automaticamente.
+
+record OpsEpisode(
+    String id,
+    String request,
+    String intent,
+    String project,
+    String plan,
+    String tools,
+    String result,
+    String errors,
+    String corrections,
+    String outcome,     // "done" | "partial" | "failed"
+    Long ts,
+    Double confidence
+)
+
+record OpsRecall(OpsEpisode episode, Double score, String why)
+
+class OpsMemory {
+    EpisodeStore episodes
+    MemoryStore memory
+
+    constructor(EpisodeStore episodes) {
+        this.episodes = episodes
+        this.memory = episodes.memory
+    }
+
+    // grava o episódio como kind "episodic_ops" (não é fato declarativo)
+    MemoryEntry rememberOps(OpsEpisode ep) {
+        var text = "OPS|req=" + ep.request + "|intent=" + ep.intent + "|project=" + ep.project
+            + "|outcome=" + ep.outcome + "|tools=" + ep.tools + "|result=" + trim120(ep.result)
+        var topic = ep.request
+        var entities = ep.intent + ";" + ep.outcome + ";" + ep.tools
+        var e = this.memory.remember("episodic_ops", text, topic, "agent", ep.confidence, entities, false)
+        return e
+    }
+
+    // recupera episódios com confiança determinística: busca lexical no store
+    // e restringe a kind episodic_ops; ordena por score desc e ts desc.
+    List<OpsRecall> recall(String request, Int limit) {
+        var hits = this.memory.search(request, limit * 4)
+        var out: List<OpsRecall> = listOf()
+        for (var h in hits) {
+            if (h.entry.kind != "episodic_ops") {
+                continue
+            }
+            if (h.score < 0.3) {
+                continue
+            }
+            out.add(OpsRecall(parseEpisode(h.entry), h.score, "similaridade lexical " + String.valueOf(round2(h.score))))
+            if (out.size() >= limit) {
+                break
+            }
+        }
+        return out
+    }
+
+    OpsEpisode parseEpisode(MemoryEntry e) {
+        var req = fieldBetween(e.text, "req=", "|intent=")
+        var intent = fieldBetween(e.text, "intent=", "|project=")
+        var project = fieldBetween(e.text, "project=", "|outcome=")
+        var outcome = fieldBetween(e.text, "outcome=", "|tools=")
+        var tools = fieldBetween(e.text, "tools=", "|result=")
+        var result = ""
+        var p = e.text.indexOf("|result=")
+        if (p >= 0) {
+            result = e.text.substring(p + 8)
+        }
+        // erros/correções não vão no texto curto; reconstruídos vazios aqui
+        return OpsEpisode(e.id, req, intent, project, "", tools, result, "", "", outcome, e.ts, e.confidence)
+    }
+
+    String formatRecall(List<OpsRecall> recalls) {
+        if (recalls.size() == 0) {
+            return ""
+        }
+        var out = "Experiencias anteriores similares:\n"
+        for (var r in recalls) {
+            out += "- " + r.episode.request + " [" + r.episode.outcome + ", " + r.episode.intent + ", conf "
+                + String.valueOf(round2(r.score)) + "] ferramentas=" + r.episode.tools + "\n"
+        }
+        return out
+    }
+}
+
+String fieldBetween(String text, String startMark, String endMark) {
+    var p = text.indexOf(startMark)
+    if (p < 0) {
+        return ""
+    }
+    var from = p + startMark.length()
+    var q = text.indexOf(endMark)
+    if (q < 0 || q < from) {
+        return text.substring(from)
+    }
+    return text.substring(from, q)
+}
+
+String trim120(String s) {
+    var out = ""
+    var i = 0
+    while (i < s.length() && i < 120) {
+        var ch = s.charAt(i)
+        if (ch != '\n') {
+            out += String.valueOf(ch)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+Double round2(Double v) {
+    return math.roundTo(v, 2)
+}
+
+// resumo do episódio a partir de um LoopResult — a cola entre o AgentLoop e a
+// memória operacional (usada pela Fase G)
+OpsEpisode episodeFromLoop(String request, String intent, String project, String planText, String tools, String outcome, String result, String errors) {
+    return OpsEpisode("ops", request, intent, project, planText, tools, result, errors, "", outcome, time.now(), 0.7)
+}

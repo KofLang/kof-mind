@@ -1,0 +1,150 @@
+package kofmind.tools
+
+// Workspace Context (Fase G / requisito 10): estado vivo do projeto onde o
+// agente trabalha. Carregado sob demanda (não recarrega tudo a cada turno).
+record WorkspaceContext(
+    String root,
+    String projectName,
+    String buildSystem,
+    String language,
+    String gitBranch,
+    Bool dirty,
+    List<String> modifiedFiles,
+    List<String> filesObserved
+)
+
+record WorkspaceUpdate(WorkspaceContext ctx, String change, String evidence)
+
+// detecta o sistema de build por arquivos reais no root (não pelo nome do dir)
+String detectBuildSystem(String root) {
+    if (File(root + "/pom.xml").exists()) {
+        return "maven"
+    }
+    if (File(root + "/build.gradle").exists() || File(root + "/build.gradle.kts").exists()) {
+        return "gradle"
+    }
+    if (File(root + "/package.json").exists()) {
+        return "npm"
+    }
+    if (File(root + "/Cargo.toml").exists()) {
+        return "cargo"
+    }
+    if (File(root + "/go.mod").exists()) {
+        return "go"
+    }
+    if (File(root + "/Makefile").exists()) {
+        return "make"
+    }
+    return "desconhecido"
+}
+
+// detecta a linguagem dominante por extensão dos arquivos do tree
+String detectLanguage(String root) {
+    var counts: Map<String, Int> = mapOf()
+    var files: List<String> = listOf()
+    collectKfFiles(root, "", files, 0)
+    if (files.size() > 0) {
+        return "kof"
+    }
+    // procura extensões conhecidas em qualquer subdiretório (1 nível de listagem
+    // já basta para o root de um projeto)
+    var entries = Directory(root).list()
+    var names: List<String> = listOf()
+    for (var e in entries) {
+        names.add(e.name)
+    }
+    for (var n in names) {
+        if (n.endsWith(".kf")) {
+            return "kof"
+        }
+        if (n.endsWith(".java")) {
+            return "java"
+        }
+        if (n.endsWith(".py")) {
+            return "python"
+        }
+        if (n.endsWith(".js") || n.endsWith(".ts")) {
+            return "javascript"
+        }
+    }
+    return "desconhecida"
+}
+
+// estado git: branch atual e arquivos modificados (por git status --porcelain)
+WorkspaceContext loadWorkspace(String root) {
+    var build = detectBuildSystem(root)
+    var lang = detectLanguage(root)
+    var branch = ""
+    var dirty = false
+    var modified: List<String> = listOf()
+    var res = shell.runWith(listOf("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD"), root, mapOf())
+    if (res.exitCode == 0) {
+        branch = res.stdout.trim()
+    }
+    var st = shell.runWith(listOf("git", "-C", root, "status", "--porcelain"), root, mapOf())
+    if (st.exitCode == 0) {
+        for (var line in splitLines(st.stdout)) {
+            if (line.trim().length() > 2) {
+                var p = line.trim().substring(2).trim()
+                modified.add(p)
+                dirty = true
+            }
+        }
+    }
+    return WorkspaceContext(root, projectNameOf(root), build, lang, branch, dirty, modified, listOf())
+}
+
+String projectNameOf(String root) {
+    var p = root.lastIndexOf("/")
+    if (p >= 0 && p + 1 < root.length()) {
+        return root.substring(p + 1)
+    }
+    return root
+}
+
+List<String> splitLines(String s) {
+    var out: List<String> = listOf()
+    var cur = ""
+    for (var ch in s.toCharArray()) {
+        if (ch == '\n') {
+            out.add(cur)
+            cur = ""
+        } else {
+            cur += String.valueOf(ch)
+        }
+    }
+    if (cur.length() > 0) {
+        out.add(cur)
+    }
+    return out
+}
+
+String formatWorkspace(WorkspaceContext w) {
+    var out = "Workspace: " + w.root + "\n"
+    out += "Projeto: " + w.projectName + "\n"
+    out += "Build: " + w.buildSystem + " | Linguagem: " + w.language + "\n"
+    out += "Git: branch=" + w.gitBranch + " dirty=" + String.valueOf(w.dirty) + "\n"
+    if (w.modifiedFiles.size() > 0) {
+        out += "Arquivos modificados:\n"
+        for (var f in w.modifiedFiles) {
+            out += "- " + f + "\n"
+        }
+    }
+    return out
+}
+
+// atualiza o contexto após operação relevante (ex.: grant de escrita)
+WorkspaceUpdate withObservedFile(WorkspaceContext w, String file) {
+    var files: List<String> = listOf()
+    for (var f in w.filesObserved) {
+        files.add(f)
+    }
+    if (files.contains(file) == false) {
+        files.add(file)
+    }
+    return WorkspaceUpdate(
+        WorkspaceContext(w.root, w.projectName, w.buildSystem, w.language, w.gitBranch, w.dirty, w.modifiedFiles, files),
+        "arquivo observado: " + file,
+        "file=" + file
+    )
+}

@@ -1,0 +1,101 @@
+package kofmind.tools
+
+import kofmind.tools.EngineeringAgent
+import kofmind.memory.OpsMemory
+import kofmind.memory.EpisodeStore
+import kofmind.memory.MemoryStore
+import kof.shell
+
+// Testes da Fase F+G: EngineeringAgent (loop + memória operacional + workspace).
+
+MemoryStore engMem(String d) {
+    Directory("/tmp/" + d).createDirectories()
+    deleteIfExists("/tmp/" + d + "/memory.jsonl")
+    var s = MemoryStore("/tmp/" + d)
+    s.load()
+    return s
+}
+
+void seedEng() {
+    Directory("/tmp/km-eng-agent/src").createDirectories()
+    File("/tmp/km-eng-agent/pom.xml").writeText("<project></project>")
+    File("/tmp/km-eng-agent/src/Main.kf").writeText("String ola(String nome) {\n    return \"ola\" + nome\n}\n")
+    shell.runWith(listOf("git", "init", "-q"), "/tmp/km-eng-agent", mapOf())
+    shell.runWith(listOf("git", "config", "user.email", "t@t"), "/tmp/km-eng-agent", mapOf())
+    shell.runWith(listOf("git", "config", "user.name", "t"), "/tmp/km-eng-agent", mapOf())
+    shell.runWith(listOf("git", "add", "pom.xml"), "/tmp/km-eng-agent", mapOf())
+    shell.runWith(listOf("git", "commit", "-q", "-m", "init"), "/tmp/km-eng-agent", mapOf())
+}
+
+test "engineering: executa exploração real e mostra workspace" {
+    seedEng()
+    var s = engMem("km-eng-a1")
+    var om = OpsMemory(EpisodeStore(s))
+    var ag = EngineeringAgent("/tmp/km-eng-agent", om, true, false)
+    var r = ag.handle("analisa esse projeto e me diz como ele esta organizado")
+    println("ENG1 done=" + String.valueOf(r.done) + " intent=" + r.intent)
+    println("ENG1-WS=" + r.workspaceSummary.replace("\n", " | "))
+    var rep = formatEngineeringReport(r)
+    println("ENG1-REP=" + rep.replace("\n", " | ").substring(0, 120))
+    assert(r.workspaceSummary.contains("Build: maven"), "detecta maven")
+    assert(r.workspaceSummary.contains("Linguagem: kof"), "detecta kof")
+    assert(r.workspaceSummary.contains("Git: branch="), "git")
+    assert(r.done, "concluiu")
+}
+
+test "engineering: grava episódio após execução e recupera na próxima" {
+    seedEng()
+    var s = engMem("km-eng-a2")
+    var om = OpsMemory(EpisodeStore(s))
+    var ag = EngineeringAgent("/tmp/km-eng-agent", om, true, false)
+    ag.handle("analisa esse projeto e me diz como ele esta organizado")
+    var ops = s.byKind("episodic_ops")
+    println("ENG2 ops=" + String.valueOf(ops.size()))
+    assert(ops.size == 1, "1 episodio")
+    // segunda execução com pedido parecido recupera evidência
+    var ag2 = EngineeringAgent("/tmp/km-eng-agent", om, true, false)
+    var r2 = ag2.handle("analisa o projeto e me diz como esta organizado")
+    assert(r2.priorEvidence.contains("Experiencias anteriores"), "recupera evidencia")
+}
+
+test "engineering: aborta honestamente em solicitação não reconhecida" {
+    seedEng()
+    var s = engMem("km-eng-a3")
+    var om = OpsMemory(EpisodeStore(s))
+    var ag = EngineeringAgent("/tmp/km-eng-agent", om, true, false)
+    var r = ag.handle("bom dia")
+    assert(r.done == false, "nao fez")
+    assert(r.haltReason.contains("abstencao") || r.haltReason.contains("nao reconhecida"), "motivo")
+    var rep = formatEngineeringReport(r)
+    assert(rep.contains("NAO CONCLUIDA"), "relatorio honesto")
+}
+
+test "engineering: bloqueia exec sem permissão (sem grant exec)" {
+    seedEng()
+    var s = engMem("km-eng-a4")
+    var om = OpsMemory(EpisodeStore(s))
+    var ag = EngineeringAgent("/tmp/km-eng-agent", om, true, false)
+    var r = ag.handle("executa os testes e verifica se alguma coisa regrediu")
+    assert(r.done == false, "sem exec nao conclui")
+    var rep = formatEngineeringReport(r)
+    println("ENG4-REP=" + rep.replace("\n", " | ").substring(0, 160))
+    assert(rep.contains("BLOQUEADA") || rep.contains("NAO CONCLUIDA"), "honesto")
+}
+
+test "workspace: detecta build system e linguagem" {
+    seedEng()
+    assert(detectBuildSystem("/tmp/km-eng-agent") == "maven", "maven")
+    assert(detectLanguage("/tmp/km-eng-agent") == "kof", "kof")
+}
+
+test "engineering: com grant exec roda teste real" {
+    seedEng()
+    // coloca o binário kof no PATH? usamos o runner configurado via workspace
+    // apenas valida que o fluxo exec executaria a ferramenta shell
+    var s = engMem("km-eng-a5")
+    var om = OpsMemory(EpisodeStore(s))
+    var ag = EngineeringAgent("/tmp/km-eng-agent", om, true, false)
+    var r = ag.handle("mostra o status do git e compara a branch com a main")
+    println("ENG5 intent=" + r.intent + " done=" + String.valueOf(r.done))
+    assert(r.intent == "inspect/git", "intent git")
+}

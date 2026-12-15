@@ -1,0 +1,151 @@
+package kofmind.tools
+
+import kofmind.tools.Runtime
+
+// Testes do Tool Runtime (Fase A): contrato, validação tipada, permissão no
+// ponto de execução, evidência, erro padronizado e descoberta determinística.
+
+class ProbeEcho implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec("probe_echo", "ecoa texto", mapOf("text", "string", "n", "int opcional", "flag", "bool opcional"), "readonly")
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var t = params.get("text")
+        if (t == null) {
+            return toolFail("sem text")
+        }
+        return toolOk("eco:" + t)
+    }
+}
+
+class ProbeWriter implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec("probe_write", "escreve algo", mapOf("path", "path"), "write")
+    }
+
+    ToolResult run(Map<String, String> params) {
+        return toolOk("escreveu " + params.get("path"))
+    }
+}
+
+class ProbeExec implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec("probe_exec", "executa algo", mapOf("cmd", "string"), "exec")
+    }
+
+    ToolResult run(Map<String, String> params) {
+        return toolOk("executou")
+    }
+}
+
+ToolRuntime probeRuntime() {
+    var reg = ToolRegistry()
+    reg.register(ProbeEcho())
+    reg.register(ProbeWriter())
+    reg.register(ProbeExec())
+    return ToolRuntime(reg, ToolPolicy())
+}
+
+test "runtime: contrato completo e descoberta determinística" {
+    var rt = probeRuntime()
+    var cat = rt.catalog()
+    assert(cat.size == 3, "3 contratos")
+    assert(cat[0].id == "probe_echo", "id")
+    assert(cat[0].risk == "read", "risco normalizado")
+    assert(cat[1].risk == "write", "write")
+    assert(cat[2].risk == "exec", "exec")
+    assert(cat[0].timeoutMs == 30000, "timeout declarado")
+    var found = rt.discover("eco")
+    assert(found.size == 1, "descoberta por descricao")
+}
+
+test "runtime: validação tipada rejeita tipo errado" {
+    var rt = probeRuntime()
+    var r = rt.execute("probe_echo", mapOf("text", "oi", "n", "abc"))
+    assert(r.ok == false, "falhou")
+    assert(r.errorCode == "PARAM_TYPE", "codigo PARAM_TYPE")
+    var r2 = rt.execute("probe_echo", mapOf("text", "oi", "n", "5", "flag", "talvez"))
+    assert(r2.ok == false, "flag invalida")
+    assert(r2.errorCode == "PARAM_TYPE", "bool")
+    var r3 = rt.execute("probe_echo", mapOf("text", "oi", "n", "5", "flag", "true"))
+    assert(r3.ok, "tipos corretos")
+}
+
+test "runtime: parâmetro obrigatório ausente" {
+    var rt = probeRuntime()
+    var r = rt.execute("probe_echo", mapOf())
+    assert(r.ok == false, "falhou")
+    assert(r.errorCode == "PARAM_MISSING", "codigo")
+}
+
+test "runtime: permissão negada NO PONTO DE EXECUÇÃO" {
+    var rt = probeRuntime()
+    var r = rt.execute("probe_write", mapOf("path", "x.txt"))
+    assert(r.ok == false, "write negado sem grant")
+    assert(r.errorCode == "PERMISSION", "codigo PERMISSION")
+    var r2 = rt.execute("probe_exec", mapOf("cmd", "ls"))
+    assert(r2.ok == false, "exec negado sem grant")
+    rt.policy.grant("write")
+    var r3 = rt.execute("probe_write", mapOf("path", "x.txt"))
+    assert(r3.ok, "write liberado com grant")
+}
+
+test "runtime: path traversal rejeitado na validação" {
+    var rt = probeRuntime()
+    rt.policy.grant("write")
+    var r = rt.execute("probe_write", mapOf("path", "../fora.txt"))
+    assert(r.ok == false, "escape")
+    assert(r.errorCode == "INVALID_PATH", "codigo")
+    var r2 = rt.execute("probe_write", mapOf("path", "/etc/passwd"))
+    assert(r2.ok == false, "absoluto")
+}
+
+test "runtime: ferramenta desconhecida" {
+    var rt = probeRuntime()
+    var r = rt.execute("nao_existe", mapOf())
+    assert(r.ok == false, "falha")
+    assert(r.errorCode == "TOOL_UNKNOWN", "codigo")
+}
+
+test "runtime: evidência registrada com digest e duração" {
+    var rt = probeRuntime()
+    var r = rt.execute("probe_echo", mapOf("text", "ola"))
+    assert(r.ok, "ok")
+    assert(rt.evidenceCount() == 1, "1 evidencia")
+    var ev = rt.evidence[0]
+    assert(ev.toolId == "probe_echo", "tool")
+    assert(ev.paramsDigest.length() == 16, "digest 16 chars")
+    assert(ev.ok, "ok")
+    var r2 = rt.execute("probe_echo", mapOf("text", "ola"))
+    assert(rt.evidence[1].paramsDigest == ev.paramsDigest, "mesmos params = mesmo digest")
+}
+
+test "runtime: saída limitada" {
+    var rt = probeRuntime()
+    rt.maxOutputChars = 10
+    var r = rt.execute("probe_echo", mapOf("text", "uma frase bem comprida aqui"))
+    assert(r.ok, "ok")
+    assert(r.output.length() < 80, "truncou")
+    assert(r.output.contains("truncada"), "marcou truncamento")
+}
+
+test "runtime: política de aprovação humana registra pendente" {
+    var pol = ToolPolicy()
+    assert(pol.hasPending() == false, "nada pendente")
+    var id = pol.requestApproval("apagar arquivo x")
+    assert(id.startsWith("approval-"), "id")
+    assert(pol.hasPending(), "pendente")
+    assert(pol.pendingSummary().contains("apagar arquivo x"), "descricao")
+    pol.approveFirst()
+    assert(pol.hasPending() == false, "aprovada")
+}
+
+test "runtime: categoria de risco compatível com legado" {
+    assert(riskCategory("none") == "read", "none")
+    assert(riskCategory("readonly") == "read", "readonly")
+    assert(riskCategory("write") == "write", "write")
+    assert(riskCategory("network") == "external", "network")
+    assert(riskCategory("exec") == "exec", "exec")
+    assert(riskCategory("destructive") == "destructive", "destructive")
+}

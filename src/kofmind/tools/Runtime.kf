@@ -1,0 +1,476 @@
+package kofmind.tools
+
+// Tool Runtime (Fase A): contrato completo + validação tipada + permissão
+// verificada NO PONTO DE EXECUÇÃO + limite de saída + evidência + erro
+// padronizado. Aditivo: as ferramentas existentes (MindTool/ToolSpec) continuam
+// funcionando; o Runtime as envolve.
+
+// Taxonomia de risco (requisito 9). A ordem é crescente de poder:
+//   read  -> consulta (sempre permitido)
+//   write -> cria/altera arquivos (grant "write")
+//   exec  -> executa processo (grant "exec")
+//   destructive -> apaga/restaura (grant "destructive")
+//   external -> rede/serviço remoto (grant "external" ou "network")
+// Mapa de compatibilidade: o risk legado ("none", "readonly", "write",
+// "network", "exec") é traduzido para a categoria nova.
+String riskCategory(String risk) {
+    if (risk == "none" || risk == "readonly" || risk == "read") {
+        return "read"
+    }
+    if (risk == "write") {
+        return "write"
+    }
+    if (risk == "exec") {
+        return "exec"
+    }
+    if (risk == "destructive") {
+        return "destructive"
+    }
+    if (risk == "network" || risk == "external") {
+        return "external"
+    }
+    return "write"
+}
+
+// Um contrato de ferramenta explícito (descoberta sem conhecer a implementação)
+record ToolContract(
+    String id,
+    String name,
+    String description,
+    String category,
+    Map<String, String> inputSchema,
+    Map<String, String> outputSchema,
+    String risk,
+    String sideEffects,
+    Int timeoutMs,
+    Bool available
+)
+
+// Erro padronizado: código estável + mensagem legível.
+// Códigos: TOOL_UNKNOWN | PARAM_MISSING | PARAM_TYPE | PERMISSION | TIMEOUT |
+//          OUTPUT_LIMIT | EXEC_FAILED | UNAVAILABLE | INVALID_PATH
+record ToolError(String code, String message)
+
+record ToolEvidence(String toolId, String paramsDigest, Bool ok, Int durationMs, String outputHead, String errorCode)
+
+// Resultado estruturado do runtime
+record RuntimeResult(
+    Bool ok,
+    String output,
+    String error,
+    String errorCode,
+    Int durationMs,
+    String toolId
+)
+
+RuntimeResult rtOk(String output, Int durationMs, String toolId) {
+    return RuntimeResult(true, output, "", "", durationMs, toolId)
+}
+
+RuntimeResult rtFail(String code, String message, Int durationMs, String toolId) {
+    return RuntimeResult(false, "", message, code, durationMs, toolId)
+}
+
+// limite de saída: corta no meio sem quebrar o string
+String clampOutput(String s, Int maxChars) {
+    if (s.length() <= maxChars) {
+        return s
+    }
+    return s.substring(0, maxChars) + "\n...[saida truncada em " + String.valueOf(maxChars) + " chars]"
+}
+
+// validação tipada: cada campo do schema declara o tipo no prefixo:
+//   "string" | "int" | "bool" | "path" | "enum:a|b|c"
+// sufixo " opcional" marca campo não obrigatório.
+String validateTyped(MindTool tool, Map<String, String> params) {
+    var schema = tool.spec().inputSchema
+    var keys = schemaKeys(schema)
+    for (var k in keys) {
+        var spec = schema.get(k)
+        if (spec == null) {
+            continue
+        }
+        var optional = spec.contains("opcional")
+        var v = params.get(k)
+        if (v == null || v.trim().length() == 0) {
+            if (optional) {
+                continue
+            }
+            return "PARAM_MISSING: parametro obrigatorio ausente: " + k + " (ferramenta " + tool.spec().name + ")"
+        }
+        var typeErr = checkValueType(k, v, spec)
+        if (typeErr.length() > 0) {
+            return typeErr
+        }
+    }
+    return ""
+}
+
+String checkValueType(String key, String v, String spec) {
+    var s = spec.trim()
+    if (s.startsWith("int")) {
+        var digits = 0
+        for (var ch in v.toCharArray()) {
+            var c = ch as Int
+            if (c >= 48 && c <= 57) {
+                digits = digits + 1
+            } else if (ch != '-' || digits > 0) {
+                return "PARAM_TYPE: " + key + " espera int, veio '" + v + "'"
+            }
+        }
+        if (digits == 0) {
+            return "PARAM_TYPE: " + key + " espera int, veio '" + v + "'"
+        }
+        return ""
+    }
+    if (s.startsWith("bool")) {
+        if (v == "true" || v == "false") {
+            return ""
+        }
+        return "PARAM_TYPE: " + key + " espera bool (true/false), veio '" + v + "'"
+    }
+    if (s.startsWith("enum:")) {
+        var rest = s.substring(5)
+        if (listContainsText(rest.split("|"), v) == false) {
+            return "PARAM_TYPE: " + key + " espera um de [" + rest + "], veio '" + v + "'"
+        }
+        return ""
+    }
+    if (s.startsWith("path")) {
+        if (v.contains("..") || v.startsWith("/")) {
+            return "INVALID_PATH: " + key + " nao pode sair do diretorio permitido: '" + v + "'"
+        }
+        return ""
+    }
+    return ""
+}
+
+// Política central de permissões (requisito 9). Verificada no Runtime,
+// independente de quem pediu a execução.
+class ToolPolicy {
+    List<String> granted
+    Bool requireApproval
+    // aprovações pendentes: id da operação -> descrição (aguardando decisão humana)
+    List<String> pendingApprovals
+
+    constructor() {
+        this.granted = listOf("read")
+        this.requireApproval = false
+        this.pendingApprovals = listOf()
+    }
+
+    void grant(String category) {
+        var c = riskCategory(category)
+        if (this.granted.contains(c) == false) {
+            this.granted.add(c)
+        }
+        // compatibilidade: "network" libera "external"; "external" libera "network"
+        if (category == "network" || category == "external") {
+            if (this.granted.contains("external") == false) {
+                this.granted.add("external")
+            }
+        }
+    }
+
+    Bool allows(String risk) {
+        var c = riskCategory(risk)
+        return this.granted.contains(c)
+    }
+
+    // aprovação humana: registra a operação pendente e devolve o id
+    String requestApproval(String description) {
+        var id = "approval-" + String.valueOf(time.now())
+        this.pendingApprovals.add(id + ": " + description)
+        return id
+    }
+
+    Bool hasPending() {
+        return this.pendingApprovals.size() > 0
+    }
+
+    // aprova a primeira pendente (o chamador humano decide)
+    void approveFirst() {
+        if (this.pendingApprovals.size() > 0) {
+            var rest: List<String> = listOf()
+            var i = 1
+            while (i < this.pendingApprovals.size()) {
+                rest.add(this.pendingApprovals.get(i))
+                i = i + 1
+            }
+            this.pendingApprovals = rest
+        }
+    }
+
+    String pendingSummary() {
+        return joinList(this.pendingApprovals, "\n")
+    }
+}
+
+String joinList(List<String> items, String sep) {
+    var out = ""
+    var first = true
+    for (var s in items) {
+        if (first) {
+            first = false
+            out = s
+        } else {
+            out += sep + s
+        }
+    }
+    return out
+}
+
+// Tool Runtime: descoberta + validação + permissão + execução limitada +
+// evidência. O registry legado continua funcionando; este é o ponto único
+// por onde o agente novo executa.
+class ToolRuntime {
+    ToolRegistry registry
+    ToolPolicy policy
+    Int maxOutputChars
+    List<ToolEvidence> evidence
+
+    constructor(ToolRegistry registry, ToolPolicy policy) {
+        this.registry = registry
+        this.policy = policy
+        this.maxOutputChars = 20000
+        this.evidence = listOf()
+    }
+
+    ToolContract contractOf(MindTool tool) {
+        var s = tool.spec()
+        var cat = "general"
+        if (s.name == "calculator") {
+            cat = "math"
+        } else if (s.name == "filesystem" || s.name == "code") {
+            cat = "filesystem"
+        } else if (s.name == "websearch" || s.name == "webreader" || s.name == "http") {
+            cat = "network"
+        } else if (s.name == "memory") {
+            cat = "memory"
+        }
+        return ToolContract(
+            s.name,
+            s.name,
+            s.description,
+            cat,
+            s.inputSchema,
+            mapOf("output", "string"),
+            riskCategory(s.risk),
+            sideEffectOf(s.risk),
+            30000,
+            true
+        )
+    }
+
+    String sideEffectOf(String risk) {
+        var c = riskCategory(risk)
+        if (c == "read") {
+            return "none"
+        }
+        if (c == "external") {
+            return "network"
+        }
+        return "filesystem"
+    }
+
+    // descoberta por capacidade: busca no contrato (nome/descrição/categoria),
+    // ordenada de forma determinística (nome asc)
+    List<ToolContract> discover(String query) {
+        var out: List<ToolContract> = listOf()
+        var q = query.toLowerCase().trim()
+        for (var t in this.registry.all()) {
+            var c = this.contractOf(t)
+            var hay = (c.name + " " + c.description + " " + c.category).toLowerCase()
+            if (q.length() == 0 || hay.contains(q) || nameMatches(c.name, q)) {
+                out.add(c)
+            }
+        }
+        return out
+    }
+
+    Bool nameMatches(String name, String q) {
+        var parts = name.toLowerCase().split("_")
+        for (var p in parts) {
+            if (p.length() > 1 && q.contains(p)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    List<ToolContract> catalog() {
+        var out: List<ToolContract> = listOf()
+        for (var t in this.registry.all()) {
+            out.add(this.contractOf(t))
+        }
+        return out
+    }
+
+    // executa com todas as garantias do Runtime
+    RuntimeResult execute(String name, Map<String, String> params) {
+        var started = time.now()
+        var tool = this.registry.find(name)
+        if (tool == null) {
+            return rtFail("TOOL_UNKNOWN", "ferramenta desconhecida: " + name, 0, name)
+        }
+        var spec = tool.spec()
+        // 1) permissão NO PONTO DE EXECUÇÃO (não só no planejamento)
+        if (this.policy.allows(spec.risk) == false) {
+            var code = "PERMISSION"
+            var cat = riskCategory(spec.risk)
+            var msg = "permissao negada para '" + name + "' (categoria: " + cat + ")"
+            this.recordEvidence(name, params, false, 0, "", code)
+            return rtFail(code, msg, 0, name)
+        }
+        // 2) validação tipada
+        var verr = validateTyped(tool, params)
+        if (verr.length() > 0) {
+            var ecode = verr.substring(0, verr.indexOf(":"))
+            this.recordEvidence(name, params, false, 0, "", ecode)
+            return rtFail(ecode, verr, 0, name)
+        }
+        // 3) execução
+        var res = tool.run(params)
+        var elapsed = 0
+        var raw = 0L
+        var raw2 = time.now()
+        if (raw2 > started) {
+            elapsed = (raw2 - started) as Int
+        }
+        var out = clampOutput(res.output, this.maxOutputChars)
+        var ok = res.ok
+        var ecode = ""
+        var err = res.error
+        if (ok == false) {
+            ecode = "EXEC_FAILED"
+        }
+        this.recordEvidence(name, params, ok, elapsed, out, ecode)
+        if (ok) {
+            return rtOk(out, elapsed, name)
+        }
+        return RuntimeResult(false, out, err, ecode, elapsed, name)
+    }
+
+    // evidência: resumo determinístico (hash dos parâmetros + cabeçalho da saída)
+    void recordEvidence(String toolId, Map<String, String> params, Bool ok, Int durationMs, String output, String errorCode) {
+        var digest = paramsDigest(params)
+        var head = output
+        if (head.length() > 120) {
+            head = head.substring(0, 120)
+        }
+        this.evidence.add(ToolEvidence(toolId, digest, ok, durationMs, head, errorCode))
+    }
+
+    String paramsDigest(Map<String, String> params) {
+        var keys = sortedKeys(params)
+        var acc = ""
+        for (var k in keys) {
+            var v = params.get(k)
+            if (v != null) {
+                acc += k + "=" + v + ";"
+            }
+        }
+        if (acc.length() == 0) {
+            return ""
+        }
+        return crypto.sha256(acc).substring(0, 16)
+    }
+
+    String evidenceSummary() {
+        var out = ""
+        for (var e in this.evidence) {
+            out += e.toolId + " ok=" + String.valueOf(e.ok) + " " + String.valueOf(e.durationMs) + "ms digest=" + e.paramsDigest + "\n"
+        }
+        return out
+    }
+
+    Int evidenceCount() {
+        return this.evidence.size()
+    }
+}
+
+// chaves de Map ordenadas (determinismo em digest e relatórios)
+List<String> sortedKeys(Map<String, String> m) {
+    var enc = json.encode(m)
+    var keys: List<String> = listOf()
+    var i = 1
+    var n = enc.length()
+    while (i < n) {
+        if (enc.charAt(i) == '"') {
+            i = i + 1
+            var start = i
+            while (i < n && enc.charAt(i) != '"') {
+                i = i + 1
+            }
+            var key = enc.substring(start, i)
+            if (key != "") {
+                keys.add(key)
+            }
+            while (i < n && enc.charAt(i) != ':') {
+                i = i + 1
+            }
+            i = i + 1
+            while (i < n && enc.charAt(i) == ' ') {
+                i = i + 1
+            }
+            if (i < n && enc.charAt(i) == '"') {
+                i = i + 1
+                while (i < n && enc.charAt(i) != '"') {
+                    if (enc.charAt(i) == '\\') {
+                        i = i + 1
+                    }
+                    i = i + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    // insertion sort determinístico
+    var j = 1
+    while (j < keys.size()) {
+        var cur = keys.get(j)
+        var k = j - 1
+        while (k >= 0 && compareText(keys.get(k), cur) > 0) {
+            keys.set(k + 1, keys.get(k))
+            k = k - 1
+        }
+        keys.set(k + 1, cur)
+        j = j + 1
+    }
+    return keys
+}
+
+Bool listContainsText(String[] items, String v) {
+    var n = items.length
+    var i = 0
+    while (i < n) {
+        if (items[i] == v) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+Int compareText(String a, String b) {
+    var n = math.min(a.length(), b.length())
+    var i = 0
+    while (i < n) {
+        var x = a.charAt(i) as Int
+        var y = b.charAt(i) as Int
+        if (x < y) {
+            return -1
+        }
+        if (x > y) {
+            return 1
+        }
+        i = i + 1
+    }
+    if (a.length() < b.length()) {
+        return -1
+    }
+    if (a.length() > b.length()) {
+        return 1
+    }
+    return 0
+}

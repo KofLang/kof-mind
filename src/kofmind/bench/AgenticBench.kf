@@ -1,0 +1,117 @@
+package kofmind.bench
+
+import kofmind.tools.CodeIndex
+import kofmind.tools.RepoFsTool
+import kofmind.tools.GitTool
+import kofmind.tools.EngineeringAgent
+import kofmind.memory.OpsMemory
+import kofmind.memory.EpisodeStore
+import kofmind.memory.MemoryStore
+
+// Benchmark de tarefas reais (Fase H) sobre o PRÓPRIO repositório kof-mind.
+// Nenhum caso artificial: são operações que o agente executa para trabalhar.
+// Mede latência (time.now, ms) e sucesso verificável por evidência.
+
+record AgenticCase(String task, Bool ok, Int ms, String evidence)
+
+String runAgenticBench(String root) {
+    var cases: List<AgenticCase> = listOf()
+    // 1) indexação estrutural do repositório
+    var t0 = time.now()
+    var idx = CodeIndex(root)
+    var changed = idx.indexTree()
+    var t1 = time.now()
+    var symOk = idx.symbolCount() > 50
+    cases.add(AgenticCase("indexar simbolos do repo", symOk, msBetween(t0, t1),
+        String.valueOf(idx.indexedFiles()) + " arquivos, " + String.valueOf(idx.symbolCount()) + " simbolos, "
+        + String.valueOf(changed) + " indexados"))
+    // 2) reindex incremental (hash igual deve ser 0)
+    var t2 = time.now()
+    var again = idx.indexTree()
+    var t3 = time.now()
+    cases.add(AgenticCase("reindex incremental (sem mudanca)", again == 0, msBetween(t2, t3),
+        "reindexados=" + String.valueOf(again)))
+    // 3) encontrar onde um símbolo está definido (evidência arquivo:linha)
+    var t4 = time.now()
+    var where = idx.answerWhere("DialogueEngine")
+    var t5 = time.now()
+    cases.add(AgenticCase("achar definicao de DialogueEngine", where.contains("DialogueEngine") && where.contains(".kf:"),
+        msBetween(t4, t5), headLine(where)))
+    // 4) detectar projeto e build
+    var t6 = time.now()
+    var build = detectBuildSystem(root)
+    var lang = detectLanguage(root)
+    var t7 = time.now()
+    cases.add(AgenticCase("detectar projeto/build", lang == "kof", msBetween(t6, t7),
+        "build=" + build + " lang=" + lang))
+    // 5) git status real
+    var t8 = time.now()
+    var g = GitTool(root)
+    var gr = g.run(mapOf("action", "status"))
+    var t9 = time.now()
+    cases.add(AgenticCase("git status", gr.ok, msBetween(t8, t9), headLine(gr.output)))
+    // 6) leitura parcial de arquivo grande
+    var t10 = time.now()
+    var fs = RepoFsTool(root)
+    var rf = fs.run(mapOf("action", "read_file", "path", "src/kofmind/core/DialogueEngine.kf", "offset", "1", "limit", "5"))
+    var t11 = time.now()
+    cases.add(AgenticCase("leitura parcial (5 linhas)", rf.ok && rf.output.contains("1: "), msBetween(t10, t11),
+        "tamanho=" + String.valueOf(rf.output.length())))
+    // 7) busca de conteúdo no repo
+    var t12 = time.now()
+    var sc = fs.run(mapOf("action", "search_content", "pattern", "Reply respond(String userText)"))
+    var t13 = time.now()
+    cases.add(AgenticCase("buscar conteudo no repo", sc.ok && sc.output.contains("DialogueEngine.kf:"),
+        msBetween(t12, t13), headLine(sc.output)))
+    // 8) EngineeringAgent em tarefa real de exploração
+    Directory("/tmp/km-bench-ops").createDirectories()
+    deleteIfExists("/tmp/km-bench-ops/memory.jsonl")
+    var store = MemoryStore("/tmp/km-bench-ops")
+    store.load()
+    var om = OpsMemory(EpisodeStore(store))
+    var ag = EngineeringAgent(root, om, false, false)
+    var t14 = time.now()
+    var er = ag.handle("analisa esse projeto e me diz como ele esta organizado")
+    var t15 = time.now()
+    cases.add(AgenticCase("agente: explorar o proprio repo", er.done, msBetween(t14, t15),
+        "iter=" + String.valueOf(er.iterations) + " chamadas=" + String.valueOf(er.toolCalls)))
+    // 9) episódio operacional gravado
+    var ops = store.byKind("episodic_ops")
+    cases.add(AgenticCase("memoria operacional gravou episodio", ops.size >= 1, 0,
+        "episodios=" + String.valueOf(ops.size())))
+    return formatBench(cases)
+}
+
+Int msBetween(Long a, Long b) {
+    if (b <= a) {
+        return 0
+    }
+    return (b - a) as Int
+}
+
+String headLine(String s) {
+    var p = s.indexOf("\n")
+    var line = s
+    if (p >= 0) {
+        line = s.substring(0, p)
+    }
+    if (line.length() > 70) {
+        return line.substring(0, 70) + "..."
+    }
+    return line
+}
+
+String formatBench(List<AgenticCase> cases) {
+    var ok = 0
+    var out = "Benchmark agentic (tarefas reais no repo kof-mind):\n"
+    for (var c in cases) {
+        var tag = "FAIL"
+        if (c.ok) {
+            tag = "PASS"
+            ok = ok + 1
+        }
+        out += tag + " " + c.task + " [" + String.valueOf(c.ms) + "ms] " + c.evidence + "\n"
+    }
+    out += "Resultado: " + String.valueOf(ok) + "/" + String.valueOf(cases.size) + " PASS\n"
+    return out
+}

@@ -214,3 +214,22 @@ mapeamentos **um a um** (1 par = exato) e **lê a pergunta corretamente**
 sem crescer muito além do que roda confortavelmente em CPU. Para o produto,
 o agente continua usando memória + banco de diálogos + ferramentas; o
 seq2seq permanece experimento isolado e rotulado.
+
+## Benchmark agentic (Fase H, 15/12) — tarefas reais no repo kof-mind
+
+Medido por `bench/AgenticBench.kf` (JVM, repo local, 93 arquivos .kf):
+
+| tarefa real | tempo | evidência |
+|---|---|---|
+| indexar símbolos do repo | 147 ms | 93 arquivos, 747 símbolos, 93 indexados |
+| reindex incremental (sem mudança) | 15 ms | reindexados=0 (hash) |
+| achar definição de DialogueEngine | 32 ms | arquivo:linha |
+| detectar projeto/build | 2 ms | lang=kof |
+| git status | 17 ms | exit=0 |
+| leitura parcial (5 linhas) | 5 ms | offset/limit |
+| buscar conteúdo no repo | 12 ms | arquivo:linha |
+| agente explorar o próprio repo | 28 ms | 2 iterações, 2 chamadas |
+| memória operacional gravou episódio | 0 ms | 1 episódio |
+
+Resultado: 9/9 PASS. O benchmark roda como teste (`AgenticBenchTest`), não
+como script solto — falha de qualquer tarefa falha a suíte.

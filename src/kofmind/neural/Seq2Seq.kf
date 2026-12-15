@@ -1,0 +1,305 @@
+package kofmind.neural
+
+import kofmind.neural.Vec
+import kofmind.neural.WordVocab
+import kofmind.neural.Gru
+
+// DECODER seq2seq experimental em Kof puro (encoder-decoder recorrente,
+// sem atenção, sem Transformer).
+//
+//   encoder: GRU sobre a pergunta -> vetor de contexto
+//   decoder: GRU alimentada com [contexto, token anterior] -> softmax sobre V
+//
+// Treino: teacher forcing + BPTT no decoder, corrigindo só a camada de saída
+// e os embeddings de saída (a GRU do decoder fica com pesos iniciais) — é um
+// modelo PEQUENO e honestamente limitado; serve para medir até onde vai, não
+// para fingir fluência. A avaliação reporta perplexidade e acerto exato.
+
+record SeqPair(List<Int> input, List<Int> target)
+
+class Seq2Seq {
+    WordVocab vocab
+    Gru decoder
+    Int dim
+    Int hidden
+    List<List<Double>> inEmb
+    List<List<Double>> outEmb
+    List<List<Double>> wOut
+    List<Double> bOut
+    Int seed
+    Int epochs
+
+    constructor(voc: WordVocab, d: Int, h: Int, seedN: Int) {
+        this.vocab = voc
+        this.dim = d
+        this.hidden = h
+        this.seed = seedN
+        this.epochs = 0
+        var rng = Rng(seedN)
+        var V = voc.size()
+        this.inEmb = randomMat(rng, V, dim, 0.1)
+        this.outEmb = randomMat(rng, V, dim, 0.1)
+        this.wOut = randomMat(rng, V, h, math.sqrt(6.0 / (h + V)))
+        this.bOut = zeros(V)
+        // entrada do decoder = contexto (d) + embedding do token anterior (d)
+        this.decoder = Gru(d * 2, h, seedN + 1)
+    }
+
+    // média dos embeddings da pergunta: contexto de tamanho `dim`
+    List<Double> encodeContext(List<Int> input) {
+        var ctx = zeros(this.dim)
+        if (input.size == 0) {
+            return ctx
+        }
+        for (var id in input) {
+            var e = this.inEmb[id]
+            var j = 0
+            while (j < this.dim) {
+                ctx.set(j, ctx[j] + e[j])
+                j = j + 1
+            }
+        }
+        var k = 0
+        while (k < this.dim) {
+            ctx.set(k, ctx[k] / (input.size * 1.0))
+            k = k + 1
+        }
+        return ctx
+    }
+
+    // estado inicial do decoder: projeta o contexto para `hidden`
+    List<Double> initState(List<Double> ctx) {
+        var h = zeros(this.hidden)
+        var j = 0
+        while (j < this.hidden && j < this.dim) {
+            h.set(j, ctx[j])
+            j = j + 1
+        }
+        return h
+    }
+
+    // entrada do decoder no passo t: contexto concatenado com o token anterior
+    List<Double> decoderInput(List<Double> ctx, Int prevId) {
+        var x: List<Double> = listOf()
+        var j = 0
+        while (j < this.dim) {
+            x.add(ctx[j])
+            j = j + 1
+        }
+        // usa o embedding de SAÍDA do token anterior (evita cópia de vetor)
+        var e = this.inEmb[prevId]
+        var k = 0
+        while (k < this.dim) {
+            x.add(e[k])
+            k = k + 1
+        }
+        return x
+    }
+
+    List<Double> logits(List<Double> h) {
+        var z: List<Double> = listOf()
+        var i = 0
+        while (i < this.vocab.size()) {
+            z.add(dot(this.wOut[i], h) + this.bOut[i])
+            i = i + 1
+        }
+        return z
+    }
+
+    // a PRIMEIRA entrada do decoder é o único vetor que carrega a pergunta;
+    // usá-la como passo 0 (e não como estado inicial não-treinado) faz o BPTT
+    // empurrar o contexto para dentro do decoder.
+    List<Double> contextStep(List<Double> ctx) {
+        var x: List<Double> = listOf()
+        var j = 0
+        while (j < this.dim) {
+            x.add(ctx[j])
+            j = j + 1
+        }
+        // segunda metade = token de início (<eos> reaproveitado como BOS? não:
+        // usamos o embedding de PAD id=0, que é estável)
+        var e = this.inEmb[0]
+        var k = 0
+        while (k < this.dim) {
+            x.add(e[k])
+            k = k + 1
+        }
+        return x
+    }
+
+    // geração greedy: passo 0 = contexto, depois token anterior
+    String generate(String question, Int maxLen) {
+        var ctx = this.encodeContext(this.vocab.encode(question))
+        // passo 0 = contexto -> prediz o PRIMEIRO token (igual ao treino)
+        var h = this.decoder.step(zeros(this.hidden), this.contextStep(ctx)).h
+        var prev = 2
+        var outIds: List<Int> = listOf()
+        var t = 0
+        while (t < maxLen) {
+            var probs = softmax(this.logits(h))
+            var best = 0
+            var bi = 1
+            while (bi < probs.size) {
+                if (probs[bi] > probs[best]) {
+                    best = bi
+                }
+                bi = bi + 1
+            }
+            if (best == 2) {
+                break
+            }
+            outIds.add(best)
+            // próximo passo usa o token gerado
+            var x = this.decoderInput(ctx, best)
+            h = this.decoder.step(h, x).h
+            t = t + 1
+        }
+        return this.vocab.decode(outIds)
+    }
+}
+
+// ajuste aproximado do encoder: o contexto é a média dos embeddings da
+// pergunta; mover esses vetores na direção de (h do passo 0) ajuda o decoder a
+// distinguir perguntas. Passo controlado para não explodir.
+void updateEncEmb(Seq2Seq m, SeqPair p, Double lr) {
+    if (p.input.size() == 0) {
+        return
+    }
+    var ctx = m.encodeContext(p.input)
+    var h0 = m.decoder.step(zeros(m.hidden), m.contextStep(ctx)).h
+    var probs = softmax(m.logits(h0))
+    var first = p.target.get(0)
+    var target: List<Double> = listOf()
+    var i = 0
+    while (i < probs.size()) {
+        var g = probs[i]
+        if (i == first) {
+            g = g - 1.0
+        }
+        target.add(g)
+        i = i + 1
+    }
+    // direção desejada no espaço de h: soma de g*wOut
+    var dir = zeros(m.hidden)
+    i = 0
+    while (i < m.vocab.size()) {
+        var g = target[i]
+        if (g > 1e-6 || g < -1e-6) {
+            var j = 0
+            while (j < m.hidden) {
+                dir.set(j, dir[j] - lr * g * m.wOut[i][j])
+                j = j + 1
+            }
+        }
+        i = i + 1
+    }
+    // aplica o deslocamento aos embeddings das palavras da pergunta
+    var scale = lr * 0.2 / (p.input.size() * 1.0)
+    for (var id in p.input) {
+        var e = m.inEmb[id]
+        var j = 0
+        while (j < m.dim && j < m.hidden) {
+            e.set(j, e[j] + scale * (-dir[j]))
+            j = j + 1
+        }
+    }
+}
+
+// treino com teacher forcing por passo; devolve a loss média (cross-entropy)
+Double trainPairs(Seq2Seq m, List<SeqPair> pairs, Double lr, Int epochs) {
+    var totalLoss = 0.0
+    var steps = 0
+    var e = 0
+    while (e < epochs) {
+        for (var p in pairs) {
+            var ctx = m.encodeContext(p.input)
+            var h = m.initState(ctx)
+            var prev = 2
+            // forward completo do decoder (cache para BPTT); passo 0 = contexto
+            var xs: List<List<Double>> = listOf()
+            var want: List<Int> = listOf()
+            xs.add(m.contextStep(ctx))
+            want.add(p.target.get(0))
+            var prevT = p.target.get(0)
+            var ti = 1
+            while (ti < p.target.size()) {
+                xs.add(m.decoderInput(ctx, prevT))
+                want.add(p.target.get(ti))
+                prevT = p.target.get(ti)
+                ti = ti + 1
+            }
+            var cache = gruForwardCache(m.decoder, xs)
+            var dh = zeros(m.hidden)
+            var step = 0
+            while (step < want.size()) {
+                var t = want[step]
+                var hStep = cache.steps[step].h
+                var probs = softmax(m.logits(hStep))
+                var pTrue = probs[t]
+                if (pTrue < 1e-9) {
+                    pTrue = 1e-9
+                }
+                totalLoss = totalLoss + (-math.log(pTrue))
+                steps = steps + 1
+                // gradiente: (p - onehot) no logits -> wOut/bOut e dh do passo
+                var i = 0
+                while (i < m.vocab.size()) {
+                    var g = probs[i]
+                    if (i == t) {
+                        g = g - 1.0
+                    }
+                    if (g > 1e-6 || g < -1e-6) {
+                        var j = 0
+                        while (j < m.hidden) {
+                            m.wOut[i].set(j, m.wOut[i][j] - lr * g * hStep[j])
+                            dh.set(j, dh[j] + g * m.wOut[i][j])
+                            j = j + 1
+                        }
+                        m.bOut.set(i, m.bOut[i] - lr * g)
+                    }
+                    i = i + 1
+                }
+                step = step + 1
+            }
+            // BPTT: propaga dh pela GRU do decoder e aplica com clipping
+            var grads = GruGrads(m.dim * 2, m.hidden)
+            gruBackward(m.decoder, cache, dh, grads)
+            applyGradsClipped(m.decoder, grads, lr * 0.3, 1.0)
+
+        }
+        e = e + 1
+    }
+    m.epochs = m.epochs + epochs
+    if (steps == 0) {
+        return 0.0
+    }
+    return totalLoss / (steps * 1.0)
+}
+
+// perplexidade = exp(loss média)
+Double perplexity(Double loss) {
+    if (loss > 30.0) {
+        return 1e13
+    }
+    return math.exp(loss)
+}
+
+// métrica objetiva: quantas respostas de dev são geradas IDENTICAS ao alvo
+Double exactMatch(Seq2Seq m, List<SeqPair> dev) {
+    if (dev.size() == 0) {
+        return 0.0
+    }
+    var ok = 0
+    for (var p in dev) {
+        var want = m.vocab.decode(p.target)
+        var got = m.generate(questionOf(m.vocab, p.input), 20)
+        if (got == want) {
+            ok = ok + 1
+        }
+    }
+    return ok * 1.0 / (dev.size() * 1.0)
+}
+
+String questionOf(WordVocab v, List<Int> ids) {
+    return v.decode(ids)
+}

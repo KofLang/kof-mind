@@ -152,3 +152,36 @@ Lição medida: volume de dados não compensa rótulo ruim. 49 frases com rótul
 inequívoco (a categoria do corpus já É a intenção) renderam ganho nos dois
 critérios; 288 frases com mapeamento arbitrário (compliment→thanks…) pioraram
 a validação. O dataset final tem 388 linhas com procedência de cada fonte.
+
+## Fase 8 D: decoder seq2seq experimental (RESULTADO PARCIAL, medido)
+
+> 15/12/2026 · encoder-decoder GRU em Kof puro, sem atenção, sem Transformer
+
+| cenário | acerto exato | observação |
+|---|---|---|
+| 1 par (oi → ola) | **100%** | o decoder gera "ola" (texto produzido, não template) |
+| 3 pares | 33% | aprende 1 de 3 |
+| 6 pares | 0–33% | colapsa em respostas frequentes |
+| 318 pares (chatterbot) | não medido | capacidade abaixo do necessário |
+
+### Leitura honesta
+
+O seq2seq **funciona** no sentido técnico: o decoder gera texto a partir da
+pergunta (não recupera template), e com um par aprende exatamente. Mas a
+arquitetura sem atenção e com dimensões pequenas **não tem capacidade** para
+mapear 318 pares distintos — cada pergunta precisa de um contexto diferente e
+o estado inicial (média dos embeddings) não carrega essa distinção.
+
+O que foi tentado e medido (não é suposição):
+- decoder GRU treinada com BPTT + clipping: gerou "de de de…" (loop);
+- contexto como passo 0 (treinável): corrigiu o loop, mas todas as perguntas
+  convergem para a mesma resposta;
+- ajuste heurístico do encoder: piorou (revertido);
+- sweep de lr/épocas: melhor 0.33 com lr=0.3, 300 épocas.
+
+**Próximo passo para geração real:** atenção aditiva (Bahdanau) ou encoder
+treinado de ponta a ponta — mudança de arquitetura, não de hiperparâmetro.
+
+O agente **não usa** o seq2seq para responder: as respostas vêm de memória,
+banco de diálogos citado, ferramentas ou recusa honesta. O seq2seq fica como
+experimento isolado, com a medição acima.

@@ -169,3 +169,85 @@ test "vocabulário com subpalavras" {
     var ids3 = v.encode("zzzz qqqq")
     assert(ids3[0] == 1 && ids3[1] == 1, "sem prefixo vira UNK")
 }
+
+// ---- word-level (para o decoder seq2seq) ----
+// O Vocab acima usa subpalavras (bom para classificação); o decoder precisa
+// de tokens de PALAVRA para gerar texto legível.
+class WordVocab {
+    List<String> terms
+    Map<String, Int> index
+
+    constructor() {
+        this.terms = listOf("<pad>", "<unk>", "<eos>")
+        this.index = mapOf("<pad>", 0)
+        this.index.put("<unk>", 1)
+        this.index.put("<eos>", 2)
+    }
+
+    void observeAll(String text) {
+        for (var t in tokenize(normalize(text))) {
+            if (this.index.get(t) == null) {
+                this.index.put(t, this.terms.size)
+                this.terms.add(t)
+            }
+        }
+    }
+
+    Int size() {
+        return this.terms.size()
+    }
+
+    Int idOf(String w) {
+        var i = this.index.get(normalize(w))
+        if (i == null) {
+            return 1
+        }
+        return i
+    }
+
+    String wordOf(Int id) {
+        if (id < 0 || id >= this.terms.size()) {
+            return "<unk>"
+        }
+        return this.terms[id]
+    }
+
+    // ids com EOS no fim
+    List<Int> encode(String text) {
+        var ids: List<Int> = listOf()
+        for (var t in tokenize(normalize(text))) {
+            ids.add(this.idOf(t))
+        }
+        ids.add(2)
+        return ids
+    }
+
+    String decode(List<Int> ids) {
+        var out = ""
+        for (var i in ids) {
+            if (i == 2) {
+                break
+            }
+            if (i <= 1) {
+                continue
+            }
+            var w = this.wordOf(i)
+            if (out.length() == 0) {
+                out = w
+            } else {
+                out = out + " " + w
+            }
+        }
+        return out
+    }
+}
+
+test "wordvocab codifica e decodifica com EOS" {
+    var v = WordVocab()
+    v.observeAll("Olá mundo, tudo bem?")
+    var ids = v.encode("Olá mundo")
+    assert(ids.size == 3, "2 palavras + EOS")
+    assert(ids[2] == 2, "EOS no fim")
+    assert(v.decode(ids) == "ola mundo", "decodifica")
+    assert(v.idOf("inexistente") == 1, "UNK")
+}

@@ -1,0 +1,167 @@
+package kofmind.tools
+
+import kofmind.core.Text
+import kof.shell
+
+// ShellTool (Fase B): execução de comandos com política de autorização.
+// Usa kof.shell (argv como lista, cwd explícito, sem shell string) — o
+// metacaractere nunca é interpretado.
+// Classificação por binário: read | exec | destructive | denied.
+class ShellTool implements MindTool {
+    String workspace
+    List<String> allowedRead
+    List<String> allowedExec
+    List<String> forbidden
+    Int maxOutputChars
+
+    constructor(String workspace) {
+        this.workspace = workspace
+        this.allowedRead = listOf("ls", "pwd", "cat", "head", "tail", "wc", "grep", "rg", "find", "echo", "stat", "file", "du")
+        this.allowedExec = listOf("kof", "mvn", "gradle", "npm", "pnpm", "yarn", "cargo", "go", "python3", "node", "javac", "java", "bash", "sh", "make")
+        this.forbidden = listOf("rm", "rmdir", "mkfs", "dd", "shutdown", "reboot", "kill", "pkill", "chmod", "chown", "sudo", "su")
+        this.maxOutputChars = 8000
+        Directory(workspace).createDirectories()
+    }
+
+    ToolSpec spec() {
+        return ToolSpec(
+            "shell",
+            "executa comandos de leitura ou build/teste no workspace (allowlist, argv direto, cwd explicito)",
+            mapOf("action", "enum:run|env|inspect", "cmd", "string opcional", "args", "string opcional", "cwd", "string opcional"),
+            "exec"
+        )
+    }
+
+    String classify(String cmd) {
+        if (this.forbidden.contains(cmd)) {
+            return "destructive"
+        }
+        if (this.allowedRead.contains(cmd)) {
+            return "read"
+        }
+        if (this.allowedExec.contains(cmd)) {
+            return "exec"
+        }
+        return "denied"
+    }
+
+    Bool validCwd(String cwd) {
+        if (cwd == null || cwd.length() == 0) {
+            return true
+        }
+        if (cwd.startsWith("/") || cwd.contains("..")) {
+            return false
+        }
+        return true
+    }
+
+    String fullCwd(String cwd) {
+        if (cwd == null || cwd.length() == 0) {
+            return this.workspace
+        }
+        return this.workspace + "/" + cwd
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var action = params.get("action")
+        if (action == null) {
+            action = "run"
+        }
+        if (action == "env") {
+            return toolOk(environmentReport())
+        }
+        if (action == "inspect") {
+            return toolOk("workspace=" + this.workspace + "\nallowlist read=" + joinList(this.allowedRead, ",") + "\nallowlist exec=" + joinList(this.allowedExec, ","))
+        }
+        var cmd = params.get("cmd")
+        if (cmd == null || cmd.trim().length() == 0) {
+            return toolFail("shell precisa de cmd")
+        }
+        var clean = cmd.trim()
+        var cls = classify(clean)
+        if (cls == "denied") {
+            return toolFail("shell: comando fora da allowlist: " + clean)
+        }
+        if (cls == "destructive") {
+            return toolFail("shell: comando destrutivo bloqueado: " + clean)
+        }
+        var cwdRaw = params.get("cwd")
+        var cwd = ""
+        if (cwdRaw != null) {
+            cwd = cwdRaw
+        }
+        if (validCwd(cwd) == false) {
+            return toolFail("shell: cwd fora do workspace: " + cwd)
+        }
+        var argsRaw = params.get("args")
+        var argv = listOf(clean)
+        if (argsRaw != null && argsRaw.trim().length() > 0) {
+            argv = appendArgs(argv, argsRaw.trim())
+        }
+        var res = shell.runWith(argv, this.fullCwd(cwd), mapOf())
+        var out = "exit=" + String.valueOf(res.exitCode) + "\nSTDOUT:\n" + res.stdout + "\nSTDERR:\n" + res.stderr
+        out = clampOutput(out, this.maxOutputChars)
+        if (res.exitCode == 0) {
+            return toolOk(out)
+        }
+        return ToolResult(false, out, "exit " + String.valueOf(res.exitCode))
+    }
+
+    // separa args por espaço (argv direto; sem aspas, para não inventar parser)
+    List<String> appendArgs(List<String> base, String args) {
+        var out: List<String> = listOf()
+        for (var b in base) {
+            out.add(b)
+        }
+        var cur = ""
+        for (var ch in args.toCharArray()) {
+            if (ch == ' ' || ch == '\t' || ch == '\n') {
+                if (cur.length() > 0) {
+                    out.add(cur)
+                    cur = ""
+                }
+            } else {
+                cur += ch
+            }
+        }
+        if (cur.length() > 0) {
+            out.add(cur)
+        }
+        return out
+    }
+
+    String environmentReport() {
+        var home = config.env("HOME")
+        var path = config.env("PATH")
+        var lines = "workspace=" + this.workspace + "\n"
+        lines += "HOME=" + safeEnv(home) + "\n"
+        lines += "PATH=" + safeEnvHead(path, 120) + "\n"
+        lines += "os=" + osName() + "\n"
+        return lines
+    }
+
+    String safeEnv(String v) {
+        if (v == null) {
+            return "(nao definido)"
+        }
+        return v
+    }
+
+    String safeEnvHead(String v, Int n) {
+        if (v == null) {
+            return "(nao definido)"
+        }
+        if (v.length() <= n) {
+            return v
+        }
+        return v.substring(0, n) + "..."
+    }
+
+    String osName() {
+        var o = config.env("OSTYPE")
+        if (o != null && o.length() > 0) {
+            return o
+        }
+        return "unknown"
+    }
+}

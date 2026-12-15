@@ -1,0 +1,128 @@
+package kofmind.tools
+
+import kof.shell
+
+// GitTool (Fase B): estado do repositório e operações git por argv direto.
+// Regras de segurança (requisito 2):
+//   - leitura (status/diff/log/show/branch/blame/search_history) é risco "read";
+//   - escrita (add/commit/restore/stash) é risco "write" — exige grant;
+//   - NUNCA executa reset --hard, clean, push --force, checkout destrutivo;
+//   - todo comando roda com `git -C <repo>` (diretório explícito).
+class GitTool implements MindTool {
+    String repo
+    Int maxOutputChars
+
+    constructor(String repo) {
+        this.repo = repo
+        this.maxOutputChars = 8000
+    }
+
+    ToolSpec spec() {
+        return ToolSpec(
+            "git",
+            "estado e operacoes git no repositorio: status diff log show branch add commit restore stash blame search_history",
+            mapOf("action", "enum:status|diff|log|show|branch|add|commit|restore|stash|blame|search_history",
+                "path", "string opcional", "rev", "string opcional", "message", "string opcional", "query", "string opcional"),
+            "write"
+        )
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var action = params.get("action")
+        if (action == null || action.trim().length() == 0) {
+            return toolFail("git precisa de action")
+        }
+        var a = action.trim()
+        if (a == "status") {
+            return execGit(listOf("git", "-C", this.repo, "status", "--short", "--branch"))
+        }
+        if (a == "diff") {
+            var path = opt(params, "path")
+            if (path.length() > 0) {
+                return execGit(listOf("git", "-C", this.repo, "diff", "--", path))
+            }
+            return execGit(listOf("git", "-C", this.repo, "diff"))
+        }
+        if (a == "log") {
+            var rev = opt(params, "rev")
+            if (rev.length() > 0) {
+                return execGit(listOf("git", "-C", this.repo, "log", "--oneline", "-n", "20", rev))
+            }
+            return execGit(listOf("git", "-C", this.repo, "log", "--oneline", "-n", "20"))
+        }
+        if (a == "show") {
+            var rev = opt(params, "rev")
+            if (rev.length() == 0) {
+                return toolFail("git show precisa de rev")
+            }
+            return execGit(listOf("git", "-C", this.repo, "show", "--stat", rev))
+        }
+        if (a == "branch") {
+            var rev = opt(params, "rev")
+            if (rev.length() > 0) {
+                return execGit(listOf("git", "-C", this.repo, "branch", "--all", "--list", rev))
+            }
+            return execGit(listOf("git", "-C", this.repo, "branch", "--all"))
+        }
+        if (a == "blame") {
+            var path = opt(params, "path")
+            if (path.length() == 0) {
+                return toolFail("git blame precisa de path")
+            }
+            return execGit(listOf("git", "-C", this.repo, "blame", "--date=short", "--", path))
+        }
+        if (a == "search_history") {
+            var q = opt(params, "query")
+            if (q.length() == 0) {
+                return toolFail("git search_history precisa de query")
+            }
+            return execGit(listOf("git", "-C", this.repo, "log", "--oneline", "--all", "-S", q, "-n", "20"))
+        }
+        if (a == "add") {
+            var path = opt(params, "path")
+            if (path.length() == 0) {
+                return toolFail("git add precisa de path")
+            }
+            return execGit(listOf("git", "-C", this.repo, "add", "--", path))
+        }
+        if (a == "commit") {
+            var msg = opt(params, "message")
+            if (msg.length() == 0) {
+                return toolFail("git commit precisa de message")
+            }
+            return execGit(listOf("git", "-C", this.repo, "commit", "-m", msg))
+        }
+        if (a == "restore") {
+            var path = opt(params, "path")
+            if (path.length() == 0) {
+                return toolFail("git restore precisa de path (nunca restaura tudo)")
+            }
+            return execGit(listOf("git", "-C", this.repo, "restore", "--", path))
+        }
+        if (a == "stash") {
+            return execGit(listOf("git", "-C", this.repo, "stash", "list"))
+        }
+        return toolFail("git: acao desconhecida: " + a)
+    }
+
+    String opt(Map<String, String> params, String key) {
+        var v = params.get(key)
+        if (v == null) {
+            return ""
+        }
+        return v.trim()
+    }
+
+    ToolResult execGit(List<String> argv) {
+        var res = shell.runWith(argv, this.repo, mapOf())
+        var out = "exit=" + String.valueOf(res.exitCode) + "\n" + res.stdout
+        if (res.stderr.length() > 0) {
+            out += "\nSTDERR:\n" + res.stderr
+        }
+        out = clampOutput(out, this.maxOutputChars)
+        if (res.exitCode == 0) {
+            return toolOk(out)
+        }
+        return ToolResult(false, out, "git exit " + String.valueOf(res.exitCode))
+    }
+}

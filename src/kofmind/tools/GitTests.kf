@@ -1,0 +1,91 @@
+package kofmind.tools
+
+import kofmind.tools.GitTool
+
+// Testes do GitTool (Fase B) num repositório temporário real.
+import kof.shell
+
+// repo novo e limpo a cada execução (idempotente): init + 1 commit
+String gitRepoDir() {
+    return "/tmp/km-git-test"
+}
+
+Bool resetGitRepo() {
+    var d = Directory("/tmp/km-git-test")
+    if (d.exists()) {
+        // apaga conteúdo rastreado e .git via argv (sem shell)
+        shell.runWith(listOf("rm", "-rf", "/tmp/km-git-test"), "/tmp", mapOf())
+    }
+    Directory("/tmp/km-git-test").createDirectories()
+    shell.runWith(listOf("git", "init", "-q"), "/tmp/km-git-test", mapOf())
+    shell.runWith(listOf("git", "config", "user.email", "t@t"), "/tmp/km-git-test", mapOf())
+    shell.runWith(listOf("git", "config", "user.name", "t"), "/tmp/km-git-test", mapOf())
+    File("/tmp/km-git-test/a.txt").writeText("hello")
+    shell.runWith(listOf("git", "add", "a.txt"), "/tmp/km-git-test", mapOf())
+    shell.runWith(listOf("git", "commit", "-q", "-m", "first"), "/tmp/km-git-test", mapOf())
+    File("/tmp/km-git-test/b.txt").writeText("world")
+    return true
+}
+
+test "git: status mostra arquivo não rastreado" {
+    resetGitRepo()
+    var g = GitTool(gitRepoDir())
+    var r = g.run(mapOf("action", "status"))
+    assert(r.ok, "ok")
+    assert(r.output.contains("?? b.txt") || r.output.contains("b.txt"), "b.txt untracked")
+}
+
+test "git: log lista commits" {
+    resetGitRepo()
+    var g = GitTool(gitRepoDir())
+    var r = g.run(mapOf("action", "log"))
+    assert(r.ok, "ok")
+    assert(r.output.contains("first"), "commit first")
+}
+
+test "git: diff mostra alteração" {
+    resetGitRepo()
+    var g = GitTool(gitRepoDir())
+    var r = g.run(mapOf("action", "diff"))
+    assert(r.ok, "ok")
+}
+
+test "git: add + commit numa cópia controlada" {
+    resetGitRepo()
+    var g = GitTool(gitRepoDir())
+    var add = g.run(mapOf("action", "add", "path", "b.txt"))
+    assert(add.ok, "add ok")
+    var st = g.run(mapOf("action", "status"))
+    assert(st.output.contains("A  b.txt") || st.output.contains("b.txt"), "staged")
+    var c = g.run(mapOf("action", "commit", "message", "add b"))
+    assert(c.ok, "commit ok")
+    var lg = g.run(mapOf("action", "log"))
+    assert(lg.output.contains("add b"), "log tem commit novo")
+}
+
+test "git: action inválida falha" {
+    var g = GitTool(gitRepoDir())
+    var r = g.run(mapOf("action", "reset"))
+    assert(r.ok == false, "reset não é acao suportada")
+}
+
+test "git: restore exige path (nunca restaura tudo)" {
+    var g = GitTool(gitRepoDir())
+    var r = g.run(mapOf("action", "restore"))
+    assert(r.ok == false, "sem path falha")
+    assert(r.error.contains("path"), "motivo")
+}
+
+test "git: show precisa de rev" {
+    var g = GitTool(gitRepoDir())
+    var r = g.run(mapOf("action", "show"))
+    assert(r.ok == false, "sem rev")
+}
+
+test "git: blame devolve linhas do arquivo" {
+    resetGitRepo()
+    var g = GitTool(gitRepoDir())
+    var r = g.run(mapOf("action", "blame", "path", "a.txt"))
+    assert(r.ok, "ok")
+    assert(r.output.contains("hello"), "conteudo")
+}

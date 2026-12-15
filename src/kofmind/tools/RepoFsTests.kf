@@ -1,0 +1,115 @@
+package kofmind.tools
+
+import kofmind.tools.RepoFsTool
+
+// Testes do RepoFsTool (Fase B) num diretório temporário real.
+String repoRoot() {
+    return "/tmp/km-repofs"
+}
+
+void seedRepo() {
+    // limpeza idempotente: remove arquivos de testes anteriores
+    deleteIfExists("/tmp/km-repofs/a.txt")
+    deleteIfExists("/tmp/km-repofs/b.md")
+    deleteIfExists("/tmp/km-repofs/novo.txt")
+    deleteIfExists("/tmp/km-repofs/dup.txt")
+    deleteIfExists("/tmp/km-repofs/doc/b2.md")
+    deleteIfExists("/tmp/km-repofs/doc/b3.md")
+    Directory("/tmp/km-repofs/src").createDirectories()
+    File("/tmp/km-repofs/a.txt").writeText("linha um\nlinha dois\nlinha tres\n")
+    File("/tmp/km-repofs/src/Main.kf").writeText("String oi() {\n    return \"oi\"\n}\n")
+    File("/tmp/km-repofs/src/util.kf").writeText("String util() { return \"u\" }\n")
+    File("/tmp/km-repofs/b.md").writeText("# titulo\n\nconteudo\n")
+    File("/tmp/km-repofs/dup.txt").writeText("aa bb aa")
+}
+
+test "repofs: list_files recursivo com filtro de extensão" {
+    seedRepo()
+    var t = RepoFsTool(repoRoot())
+    var r = t.run(mapOf("action", "list_files"))
+    assert(r.ok, "ok")
+    assert(r.output.contains("a.txt"), "a.txt")
+    assert(r.output.contains("src/Main.kf"), "src/Main.kf")
+    var kf = t.run(mapOf("action", "list_files", "ext", "kf"))
+    assert(kf.output.contains("Main.kf"), "Main.kf")
+    assert(kf.output.contains("a.txt") == false, "filtrou txt")
+}
+
+test "repofs: read_file com offset e limit" {
+    var t = RepoFsTool(repoRoot())
+    var r = t.run(mapOf("action", "read_file", "path", "a.txt", "offset", "2", "limit", "1"))
+    assert(r.ok, "ok")
+    assert(r.output.contains("2: linha dois"), "linha 2 numerada")
+    assert(r.output.contains("linha um") == false, "não inclui linha 1")
+    assert(r.output.contains("de 3"), "informa total")
+}
+
+test "repofs: search_files por nome" {
+    var t = RepoFsTool(repoRoot())
+    var r = t.run(mapOf("action", "search_files", "pattern", "main"))
+    assert(r.ok, "ok")
+    assert(r.output.contains("Main.kf"), "achou")
+}
+
+test "repofs: search_content com arquivo:linha" {
+    var t = RepoFsTool(repoRoot())
+    var r = t.run(mapOf("action", "search_content", "pattern", "return"))
+    assert(r.ok, "ok")
+    assert(r.output.contains("src/Main.kf:2:"), "linha certa")
+    assert(r.output.contains("src/util.kf:1:"), "util")
+}
+
+test "repofs: file_metadata" {
+    var t = RepoFsTool(repoRoot())
+    var r = t.run(mapOf("action", "file_metadata", "path", "a.txt"))
+    assert(r.ok, "ok")
+    assert(r.output.contains("size="), "size")
+    assert(r.output.contains("lines=4") || r.output.contains("lines=3"), "lines")
+    assert(r.output.contains("ext=txt"), "ext")
+}
+
+test "repofs: create_file + edit_file exato" {
+    var t = RepoFsTool(repoRoot())
+    var c = t.run(mapOf("action", "create_file", "path", "novo.txt", "content", "abc def"))
+    assert(c.ok, "criou")
+    var e = t.run(mapOf("action", "edit_file", "path", "novo.txt", "content", "abc=>xyz"))
+    assert(e.ok, "editou")
+    var rd = t.run(mapOf("action", "read_file", "path", "novo.txt"))
+    assert(rd.output.contains("xyz def"), "substituiu")
+}
+
+test "repofs: edit_file recusa trecho ausente ou ambíguo" {
+    var t = RepoFsTool(repoRoot())
+    var r = t.run(mapOf("action", "edit_file", "path", "novo.txt", "content", "naoexiste=>y"))
+    assert(r.ok == false, "ausente")
+    assert(r.error.contains("nao encontrado"), "motivo")
+    File("/tmp/km-repofs/dup.txt").writeText("aa bb aa")
+    var r2 = t.run(mapOf("action", "edit_file", "path", "dup.txt", "content", "aa=>cc"))
+    assert(r2.ok == false, "ambiguo")
+    assert(r2.error.contains("amb"), "motivo")
+}
+
+test "repofs: delete_file exige confirm" {
+    var t = RepoFsTool(repoRoot())
+    var d = t.run(mapOf("action", "delete_file", "path", "novo.txt"))
+    assert(d.ok == false, "sem confirm")
+    var d2 = t.run(mapOf("action", "delete_file", "path", "novo.txt", "confirm", "true"))
+    assert(d2.ok, "com confirm")
+}
+
+test "repofs: move_file e copy_file" {
+    var t = RepoFsTool(repoRoot())
+    var mv = t.run(mapOf("action", "move_file", "path", "b.md", "to", "doc/b2.md"))
+    assert(mv.ok, "moveu")
+    var cp = t.run(mapOf("action", "copy_file", "path", "doc/b2.md", "to", "doc/b3.md"))
+    assert(cp.ok, "copiou")
+    assert(File("/tmp/km-repofs/doc/b3.md").exists(), "existe")
+}
+
+test "repofs: path traversal recusado" {
+    var t = RepoFsTool(repoRoot())
+    var r = t.run(mapOf("action", "read_file", "path", "../etc/passwd"))
+    assert(r.ok == false, "escape")
+    var r2 = t.run(mapOf("action", "create_file", "path", "/tmp/x", "content", "x"))
+    assert(r2.ok == false, "absoluto")
+}

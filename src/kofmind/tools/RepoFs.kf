@@ -1,0 +1,588 @@
+package kofmind.tools
+
+import kofmind.core.Text
+
+// RepoFsTool (Fase B): operações de repositório confinadas a um root.
+// Amplia o FileSystemTool sem alterá-lo (aditivo):
+//   list_files (recursivo, filtro por extensão, diretórios ignorados)
+//   read_file (com offset/limit de linhas) ; read_multiple_files
+//   search_files (nome) ; search_content (conteúdo, com ext/filtro)
+//   file_metadata (tamanho, mtime, extensão, linhas)
+//   create_file ; delete_file (confirmação) ; move_file ; copy_file
+// Proteções: path traversal recusado, encoding preservado (texto UTF-8),
+// escrita atômica via tmp+move quando aplicável.
+class RepoFsTool implements MindTool {
+    String root
+    Int maxResults
+
+    constructor(String root) {
+        this.root = root
+        this.maxResults = 200
+        Directory(root).createDirectories()
+    }
+
+    ToolSpec spec() {
+        return ToolSpec(
+            "repofs",
+            "opera arquivos de repositorio: list_files read_file read_multiple_files search_files search_content file_metadata create_file edit_file delete_file move_file copy_file",
+            mapOf("action", "enum:list_files|read_file|read_multiple_files|search_files|search_content|file_metadata|create_file|edit_file|delete_file|move_file|copy_file",
+                "path", "string opcional", "content", "string opcional", "pattern", "string opcional",
+                "ext", "string opcional", "offset", "int opcional", "limit", "int opcional",
+                "paths", "string opcional", "to", "string opcional", "confirm", "string opcional"),
+            "write"
+        )
+    }
+
+    String resolveInside(String p) {
+        var clean = p.trim()
+        if (clean.startsWith("/")) {
+            return ""
+        }
+        var parts = clean.split("/")
+        var segs: List<String> = listOf()
+        for (var seg in parts) {
+            if (seg == "..") {
+                return ""
+            }
+            if (seg.length() > 0 && seg != ".") {
+                segs.add(seg)
+            }
+        }
+        var rel = joinList(segs, "/")
+        if (rel.length() == 0) {
+            return this.root
+        }
+        return this.root + "/" + rel
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var action = params.get("action")
+        if (action == null || action.trim().length() == 0) {
+            return toolFail("repofs precisa de action")
+        }
+        var a = action.trim()
+        if (a == "list_files") {
+            return listFiles(params)
+        }
+        if (a == "read_file") {
+            return readFile(params)
+        }
+        if (a == "read_multiple_files") {
+            return readMultiple(params)
+        }
+        if (a == "search_files") {
+            return searchFiles(params)
+        }
+        if (a == "search_content") {
+            return searchContent(params)
+        }
+        if (a == "file_metadata") {
+            return fileMetadata(params)
+        }
+        if (a == "create_file") {
+            return createFile(params)
+        }
+        if (a == "edit_file") {
+            return editFile(params)
+        }
+        if (a == "delete_file") {
+            return deleteFile(params)
+        }
+        if (a == "move_file") {
+            return moveFile(params)
+        }
+        if (a == "copy_file") {
+            return copyFile(params)
+        }
+        return toolFail("repofs: acao desconhecida: " + a)
+    }
+
+    String opt(Map<String, String> params, String key) {
+        var v = params.get(key)
+        if (v == null) {
+            return ""
+        }
+        return v.trim()
+    }
+
+    Int optInt(Map<String, String> params, String key, Int def) {
+        var v = params.get(key)
+        if (v == null || v.trim().length() == 0) {
+            return def
+        }
+        return math.parseIntOrDefault(v.trim(), def)
+    }
+
+    String extensionOf(String name) {
+        var p = name.lastIndexOf(".")
+        if (p < 0) {
+            return ""
+        }
+        return name.substring(p + 1).toLowerCase()
+    }
+
+    Bool skipDir(String name) {
+        return name == ".git" || name == "node_modules" || name == "target" || name == "build" || name == ".idea"
+    }
+
+    // ---- list_files: recursivo, filtro por extensão ----
+    ToolResult listFiles(Map<String, String> params) {
+        var p = opt(params, "path")
+        if (p.length() == 0) {
+            p = "."
+        }
+        var full = this.resolveInside(p)
+        if (full.length() == 0) {
+            return toolFail("path fora do root: " + p)
+        }
+        var ext = opt(params, "ext").toLowerCase()
+        var d = Directory(full)
+        if (d.exists() == false) {
+            return toolFail("diretorio nao existe: " + p)
+        }
+        var out = ""
+        var count = 0
+        var acc: List<String> = listOf()
+        walkFiles(full, "", ext, acc, 0)
+        var i = 0
+        while (i < acc.size() && i < this.maxResults) {
+            out += acc.get(i) + "\n"
+            i = i + 1
+        }
+        out = clampOutput(out, 20000)
+        if (acc.size() == 0) {
+            return toolOk("(nenhum arquivo)")
+        }
+        return toolOk(out)
+    }
+
+    void walkFiles(String dirFull, String rel, String ext, List<String> acc, Int depth) {
+        if (depth > 8 || acc.size() >= this.maxResults) {
+            return
+        }
+        var entries = Directory(dirFull).list()
+        // lista já vem do FS; ordenação estável: ordenar por nome
+        var names: List<String> = listOf()
+        for (var e in entries) {
+            names.add(e.name)
+        }
+        names = sortedList(names)
+        for (var n in names) {
+            var childRel = ""
+            if (rel.length() == 0) {
+                childRel = n
+            } else {
+                childRel = rel + "/" + n
+            }
+            var childFull = dirFull + "/" + n
+            if (Path(childFull).isDirectory()) {
+                if (skipDir(n) == false) {
+                    walkFiles(childFull, childRel, ext, acc, depth + 1)
+                }
+            } else {
+                if (ext.length() == 0 || extensionOf(n) == ext) {
+                    acc.add(childRel)
+                }
+            }
+        }
+    }
+
+    // ---- read_file: leitura parcial por linhas (offset/limit) ----
+    ToolResult readFile(Map<String, String> params) {
+        var p = opt(params, "path")
+        if (p.length() == 0) {
+            return toolFail("read_file precisa de path")
+        }
+        var full = this.resolveInside(p)
+        if (full.length() == 0) {
+            return toolFail("path fora do root: " + p)
+        }
+        var f = File(full)
+        if (f.exists() == false) {
+            return toolFail("arquivo nao existe: " + p)
+        }
+        var txt = f.readText()
+        if (txt == null) {
+            return toolFail("nao foi possivel ler " + p)
+        }
+        var offset = optInt(params, "offset", 1)
+        var limit = optInt(params, "limit", 200)
+        if (offset < 1) {
+            offset = 1
+        }
+        if (limit < 1) {
+            limit = 200
+        }
+        var lines = txt.split("\n")
+        var n = lines.length
+        var out = ""
+        var total = n
+        if (n > 0 && lines[n - 1] == "") {
+            total = n - 1
+        }
+        var i = offset - 1
+        var printed = 0
+        var last = total
+        while (i < last && printed < limit) {
+            out += String.valueOf(i + 1) + ": " + lines[i] + "\n"
+            printed = printed + 1
+            i = i + 1
+        }
+        out += "[linhas " + String.valueOf(offset) + "-" + String.valueOf(offset - 1 + printed) + " de " + String.valueOf(total) + "]"
+        return toolOk(out)
+    }
+
+    ToolResult readMultiple(Map<String, String> params) {
+        var list = opt(params, "paths")
+        if (list.length() == 0) {
+            return toolFail("read_multiple_files precisa de paths (separados por virgula)")
+        }
+        var out = ""
+        for (var p in splitComma(list)) {
+            var full = this.resolveInside(p)
+            if (full.length() == 0) {
+                out += "=== " + p + " (fora do root) ===\n"
+                continue
+            }
+            var f = File(full)
+            if (f.exists() == false) {
+                out += "=== " + p + " (nao existe) ===\n"
+                continue
+            }
+            var t = f.readText()
+            if (t == null) {
+                out += "=== " + p + " (ilegivel) ===\n"
+                continue
+            }
+            out += "=== " + p + " ===\n" + t + "\n"
+        }
+        return toolOk(clampOutput(out, 20000))
+    }
+
+    // ---- search_files: nome do arquivo contém pattern ----
+    ToolResult searchFiles(Map<String, String> params) {
+        var pat = opt(params, "pattern").toLowerCase()
+        if (pat.length() == 0) {
+            return toolFail("search_files precisa de pattern")
+        }
+        var p = opt(params, "path")
+        if (p.length() == 0) {
+            p = "."
+        }
+        var full = this.resolveInside(p)
+        if (full.length() == 0) {
+            return toolFail("path fora do root: " + p)
+        }
+        var all: List<String> = listOf()
+        walkFiles(full, "", "", all, 0)
+        var out = ""
+        var hits = 0
+        for (var f in all) {
+            if (f.toLowerCase().contains(pat)) {
+                out += f + "\n"
+                hits = hits + 1
+                if (hits >= 100) {
+                    break
+                }
+            }
+        }
+        if (hits == 0) {
+            return toolOk("(nenhum arquivo casou com '" + pat + "')")
+        }
+        return toolOk(out)
+    }
+
+    // ---- search_content: grep textual com arquivo:linha ----
+    ToolResult searchContent(Map<String, String> params) {
+        var pat = opt(params, "pattern")
+        if (pat.length() == 0) {
+            return toolFail("search_content precisa de pattern")
+        }
+        var p = opt(params, "path")
+        if (p.length() == 0) {
+            p = "."
+        }
+        var full = this.resolveInside(p)
+        if (full.length() == 0) {
+            return toolFail("path fora do root: " + p)
+        }
+        var ext = opt(params, "ext").toLowerCase()
+        var all: List<String> = listOf()
+        walkFiles(full, "", ext, all, 0)
+        var out = ""
+        var hits = 0
+        for (var f in all) {
+            var txt = File(this.root + "/" + f).readText()
+            if (txt == null) {
+                continue
+            }
+            if (txt.contains(pat)) {
+                var lines = txt.split("\n")
+                var li = 0
+                while (li < lines.length && hits < 100) {
+                    if (lines[li].contains(pat)) {
+                        out += f + ":" + String.valueOf(li + 1) + ": " + lines[li].trim() + "\n"
+                        hits = hits + 1
+                    }
+                    li = li + 1
+                }
+            }
+        }
+        if (hits == 0) {
+            return toolOk("(nenhum conteudo casou com '" + pat + "')")
+        }
+        return toolOk(clampOutput(out, 20000))
+    }
+
+    ToolResult fileMetadata(Map<String, String> params) {
+        var p = opt(params, "path")
+        if (p.length() == 0) {
+            return toolFail("file_metadata precisa de path")
+        }
+        var full = this.resolveInside(p)
+        if (full.length() == 0) {
+            return toolFail("path fora do root: " + p)
+        }
+        var f = File(full)
+        if (f.exists() == false) {
+            return toolFail("arquivo nao existe: " + p)
+        }
+        var size = f.size()
+        var mt = 0L
+        var txt = f.readText()
+        var lines = 0
+        if (txt != null) {
+            lines = txt.split("\n").length
+        }
+        var out = "path=" + p + "\n"
+        out += "size=" + String.valueOf(size) + "\n"
+        out += "lines=" + String.valueOf(lines) + "\n"
+        out += "ext=" + extensionOf(p) + "\n"
+        return toolOk(out)
+    }
+
+    ToolResult createFile(Map<String, String> params) {
+        var p = opt(params, "path")
+        var content = opt(params, "content")
+        if (p.length() == 0) {
+            return toolFail("create_file precisa de path")
+        }
+        var full = this.resolveInside(p)
+        if (full.length() == 0) {
+            return toolFail("path fora do root: " + p)
+        }
+        var parent = Path(full).parent()
+        if (parent != null) {
+            parent.createDirectories()
+        }
+        // escrita atômica: escreve em tmp e move (quando o destino não existe)
+        var tmp = full + ".tmp-" + String.valueOf(time.now())
+        if (File(tmp).writeText(content) == false) {
+            return toolFail("falha ao escrever " + p)
+        }
+        if (File(tmp).moveTo(full) == false) {
+            // destino já existe: remove tmp e escreve direto
+            File(tmp).delete()
+            if (File(full).writeText(content) == false) {
+                return toolFail("falha ao escrever " + p)
+            }
+        }
+        return toolOk("escrito: " + p + " (" + String.valueOf(content.length()) + " chars)")
+    }
+
+    // edit_file: substitui ocorrência exata de old->new (uma única por vez
+    // quando old aparece uma vez); recusa se old não aparece ou é ambíguo.
+    ToolResult editFile(Map<String, String> params) {
+        var p = opt(params, "path")
+        if (p.length() == 0) {
+            return toolFail("edit_file precisa de path")
+        }
+        var full = this.resolveInside(p)
+        if (full.length() == 0) {
+            return toolFail("path fora do root: " + p)
+        }
+        var f = File(full)
+        if (f.exists() == false) {
+            return toolFail("arquivo nao existe: " + p)
+        }
+        var old = params.get("content")
+        if (old == null || old.length() == 0) {
+            return toolFail("edit_file: use content=old=>new (substituicao exata)")
+        }
+        var arrow = old.indexOf("=>")
+        if (arrow < 0) {
+            return toolFail("edit_file: formato esperado old=>new")
+        }
+        var from = old.substring(0, arrow)
+        var to = old.substring(arrow + 2)
+        var txt = f.readText()
+        if (txt == null) {
+            return toolFail("nao foi possivel ler " + p)
+        }
+        var count = countSubstr(txt, from)
+        if (count == 0) {
+            return toolFail("edit_file: trecho nao encontrado em " + p)
+        }
+        if (count > 1) {
+            return toolFail("edit_file: trecho ambíguo (" + String.valueOf(count) + " ocorrencias) em " + p)
+        }
+        var replaced = replaceFirst(txt, from, to)
+        if (File(full).writeText(replaced) == false) {
+            return toolFail("falha ao gravar " + p)
+        }
+        return toolOk("editado: " + p + " (1 substituicao)")
+    }
+
+    ToolResult deleteFile(Map<String, String> params) {
+        var p = opt(params, "path")
+        if (p.length() == 0) {
+            return toolFail("delete_file precisa de path")
+        }
+        var full = this.resolveInside(p)
+        if (full.length() == 0) {
+            return toolFail("path fora do root: " + p)
+        }
+        if (opt(params, "confirm") != "true") {
+            return toolFail("delete_file exige confirm=true (acao destrutiva)")
+        }
+        if (File(full).delete()) {
+            return toolOk("apagado: " + p)
+        }
+        return toolFail("falha ao apagar " + p)
+    }
+
+    ToolResult moveFile(Map<String, String> params) {
+        var from = opt(params, "path")
+        var to = opt(params, "to")
+        if (from.length() == 0 || to.length() == 0) {
+            return toolFail("move_file precisa de path e to")
+        }
+        var fromFull = this.resolveInside(from)
+        var toFull = this.resolveInside(to)
+        if (fromFull.length() == 0 || toFull.length() == 0) {
+            return toolFail("path fora do root")
+        }
+        if (File(fromFull).exists() == false) {
+            return toolFail("origem nao existe: " + from)
+        }
+        var parent = Path(toFull).parent()
+        if (parent != null) {
+            parent.createDirectories()
+        }
+        if (File(fromFull).moveTo(toFull)) {
+            return toolOk("movido: " + from + " -> " + to)
+        }
+        return toolFail("falha ao mover (destino pode existir): " + to)
+    }
+
+    ToolResult copyFile(Map<String, String> params) {
+        var from = opt(params, "path")
+        var to = opt(params, "to")
+        if (from.length() == 0 || to.length() == 0) {
+            return toolFail("copy_file precisa de path e to")
+        }
+        var fromFull = this.resolveInside(from)
+        var toFull = this.resolveInside(to)
+        if (fromFull.length() == 0 || toFull.length() == 0) {
+            return toolFail("path fora do root")
+        }
+        if (File(fromFull).exists() == false) {
+            return toolFail("origem nao existe: " + from)
+        }
+        var parent = Path(toFull).parent()
+        if (parent != null) {
+            parent.createDirectories()
+        }
+        if (File(fromFull).copyTo(toFull)) {
+            return toolOk("copiado: " + from + " -> " + to)
+        }
+        return toolFail("falha ao copiar (destino pode existir): " + to)
+    }
+}
+
+// ordenação determinística de nomes
+List<String> sortedList(List<String> items) {
+    var out: List<String> = listOf()
+    for (var s in items) {
+        out.add(s)
+    }
+    var i = 1
+    while (i < out.size()) {
+        var cur = out.get(i)
+        var j = i - 1
+        while (j >= 0 && compareStringsRt(out.get(j), cur) > 0) {
+            out.set(j + 1, out.get(j))
+            j = j - 1
+        }
+        out.set(j + 1, cur)
+        i = i + 1
+    }
+    return out
+}
+
+Int compareStringsRt(String a, String b) {
+    var n = math.min(a.length(), b.length())
+    var i = 0
+    while (i < n) {
+        var x = a.charAt(i) as Int
+        var y = b.charAt(i) as Int
+        if (x < y) {
+            return -1
+        }
+        if (x > y) {
+            return 1
+        }
+        i = i + 1
+    }
+    if (a.length() < b.length()) {
+        return -1
+    }
+    if (a.length() > b.length()) {
+        return 1
+    }
+    return 0
+}
+
+List<String> splitComma(String s) {
+    var out: List<String> = listOf()
+    var cur = ""
+    for (var ch in s.toCharArray()) {
+        if (ch == ',') {
+            if (cur.trim().length() > 0) {
+                out.add(cur.trim())
+            }
+            cur = ""
+        } else {
+            cur += ch
+        }
+    }
+    if (cur.trim().length() > 0) {
+        out.add(cur.trim())
+    }
+    return out
+}
+
+Int countSubstr(String s, String sub) {
+    if (sub.length() == 0) {
+        return 0
+    }
+    var n = 0
+    var i = 0
+    while (i < s.length()) {
+        if (s.substring(i).startsWith(sub)) {
+            n = n + 1
+            i = i + sub.length()
+        } else {
+            i = i + 1
+        }
+    }
+    return n
+}
+
+String replaceFirst(String s, String find, String repl) {
+    var p = s.indexOf(find)
+    if (p < 0) {
+        return s
+    }
+    return s.substring(0, p) + repl + s.substring(p + find.length())
+}

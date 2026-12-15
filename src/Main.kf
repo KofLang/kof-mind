@@ -2,6 +2,7 @@ import kofmind.core.DialogueEngine
 import kofmind.core.Reply
 import kofmind.memory.MemoryStore
 import kofmind.tools.ToolRegistry
+import kofmind.memory.EpisodeStore
 import kofmind.tools.AuditLog
 import kofmind.tools.CalculatorTool
 import kofmind.tools.MemoryTool
@@ -15,6 +16,8 @@ import kofmind.research.WikipediaPtBrProvider
 import kofmind.core.NeuralIntentBridge
 import kofmind.bench.Bench
 import kofmind.runtime.HttpApi
+import kofmind.core.AutonomousAgent
+import kofmind.core.LongSession
 
 // Kof Mind — CLI REPL (entrypoint na raiz do módulo).
 //   kof run src/Main.kf                     REPL interativo
@@ -67,6 +70,11 @@ ToolRegistry kmRegistry(MemoryStore store, String home, Int profile) {
     return reg
 }
 
+// agente autônomo sobre o mesmo motor (memória, banco, ferramentas, planner)
+AutonomousAgent kmAgent(DialogueEngine engine, MemoryStore store) {
+    return AutonomousAgent(engine, store, EpisodeStore(store), engine.bank, engine.tools, engine.planner)
+}
+
 DialogueEngine kmEngine(String home) {
     Directory(home).createDirectories()
     var store = MemoryStore(home)
@@ -117,7 +125,7 @@ List<String> fileLines(String path) {
 }
 
 String kmHelp() {
-    return "Exemplos:\n  oi / quem é você\n  aprenda que a capital do Brasil é Brasília\n  qual é a capital do Brasil?\n  o que você sabe?\n  calcule 234 multiplicado por 18\n  pesquise energia solar\n  leia notas.txt\n  sair\n"
+    return "Comandos:\n  /objetivo <pedido>  modo agente: ele resolve em passos sozinho\n  /permitir write|network|exec  libera ferramentas de risco na sessão\n\nExemplos:\n  oi / quem é você\n  aprenda que a capital do Brasil é Brasília\n  qual é a capital do Brasil?\n  o que você sabe?\n  calcule 234 multiplicado por 18\n  pesquise energia solar\n  leia notas.txt\n  sair\n"
 }
 
 main(args: List<String>) {
@@ -223,6 +231,18 @@ main(args: List<String>) {
         }
         if (t == "ajuda" || t == "help") {
             println(kmHelp())
+        } else if (t.startsWith("/objetivo")) {
+            // agente autônomo: resolve o objetivo em passos, sem guia passo a passo
+            var goal = ""
+            if (t.length() > "/objetivo".length()) {
+                goal = t.substring("/objetivo".length()).trim()
+            }
+            if (goal.length() == 0) {
+                println("uso: /objetivo <o que você quer que eu resolva>")
+            } else {
+                var run = kmAgent(engine, engine.memory).pursue(goal)
+                println("kof-mind> " + run.summary)
+            }
         } else if (t.startsWith("/permitir")) {
             var risk = ""
             var pw = t.split(" ")

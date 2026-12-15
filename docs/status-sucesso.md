@@ -1,6 +1,9 @@
 # Critério de sucesso — estado medido
 
-> 13/12/2026 · todos os itens abaixo têm prova executada (`kof test`, `kof run`, `kof build --target native`)
+> 15/12/2026 · todos os itens abaixo têm prova executada (`kof test`, `kof run`,
+> `kof build --target native`)
+
+## Núcleo (fases 1–7)
 
 | requisito | estado | prova |
 |---|---|---|
@@ -12,16 +15,45 @@
 | aprendizado de conhecimento | ✅ | "aprenda que ..." → declarativo com origem/confiança; contradição → hipótese |
 | execução de ferramentas | ✅ | calculator, filesystem confinado, http, memória; auditoria JSONL |
 | planejamento multi-etapas | ✅ | Planner UNDERSTAND→…→RESPOND, replan de websearch→webreader |
-| funcionamento sem internet | ✅ | sem rede: memória + regras + calculadora; repo HTTP cai em erro honesto |
+| encadeamento de tarefas | ✅ | "calcule X e salve no arquivo Y" (ChainTests/PlannerWire) |
+| funcionamento sem internet | ✅ | sem rede: memória + regras + calculadora; HTTP cai em erro honesto |
 | sem Transformers | ✅ | GRU, Word2Vec skip-gram, softmax — todos em Kof puro |
 | API HTTP | ✅ | POST /chat, GET /health, /memory (smoke ao vivo) |
 | benchmarks | ✅ | docs/benchmarks.md (motor ~2.7ms/turno, rede ~0.05ms) |
-| execução nativa | ✅ | `kof build src/Main.kf --target native` roda sessão completa: 8,5 MB RSS, 60 ms (contornos de #1228-#1231 documentados) |
+| execução nativa | ✅ | binário x86-64: 8,5 MB RSS, 60 ms (contornos #1228-#1231) |
+
+## Agente (fase 8+)
+
+| capacidade | estado | prova |
+|---|---|---|
+| decisão autônoma (decompor objetivo e executar) | ✅ | `/objetivo qual a capital do Ceará e calcule 7*6` → 2 passos ([user] memória, [ferramentas] 42.0) |
+| auto-consulta à internet quando não sabe | ✅ | `DialogueEngine.lookUp`; agente pesquisa e declara falha honesta |
+| sessões longas (compactação) | ✅ | LongSession 2 testes (20→6 turnos, janela preservada) |
+| multicontexto (chat/código/revisão/opinião) | ✅ | `Mode` 5 testes; E2E no CLI |
+| revisor sênior de código Kof | ✅ | `Reviewer` 5 testes; revisou arquivo real do GitHub (258 linhas, 6 funções, 5 testes) |
+| revisão por arquivo ou URL | ✅ | `revise caminho/x.kf` e `revise https://…` medidos |
+| ferramenta de código (criar/ler/compilar) | ✅ | `CodeTool` 2 testes, `process.run` sem shell, confinado |
+| corpus Kof para exemplos | ✅ | 856 blocos reais (idioms/exemplos/learn), com origem |
+| recusa honesta sem inventar | ✅ | AntiRefusalTest 3 + CodeRetriever: sem match → diz que não tem |
+| permissão para efeitos externos | ✅ | `/permitir write` medido (recusa sem, grava com) |
+
+## Qualidade neural (medida)
+
+| métrica | valor | como |
+|---|---|---|
+| validação de intenções | 0.877 | split 1/5 estratificado, 388 frases |
+| holdout externo (frases nunca vistas) | 20/20 | `Holdout` |
+| BPTT na GRU | +0.063 dev (0.797→0.859) | ablação controlada, mesma divisão |
+| estabilidade | 200 épocas sem NaN, clipping 1.0 | `NumericStability` |
+| busca em 5000 entradas | 113 → 42 ms (1ª) / 30 ms (difusa) | índice invertido |
 
 ## Limitações honestas
 
-- Validação da rede neural 0.84 em dataset de 320 frases; a generalização
-  cresce com o corpus, não com arquitetura (GRU está correta e treina).
-- Respostas geradas por regras+memória+composição — o agente NÃO é um modelo
-  de linguagem; conversa sobre o que sabe e pesquisa o que não sabe.
-- Corpus de 12 artigos CC BY-SA; dados em `data/corpus` + manifesto.
+- **Não gera código novo**: devolve o bloco real mais próximo do corpus com a
+  origem e manda compilar. Sem token em comum, recusa.
+- **Não é um modelo de linguagem**: conversa sobre o que aprendeu/pesquisou;
+  composição por regras+memória, não geração livre de frases.
+- Respostas conversacionais do banco (318 pares PT-BR) são reais e citadas;
+  não são geradas pelo decoder (que continua na fila).
+- Corpus de linguagem: 29 artigos CC BY-SA (~140 KB) + 856 blocos de Kof.
+- Validação 0.877 em 388 frases; a generalização acompanha o volume de dados.

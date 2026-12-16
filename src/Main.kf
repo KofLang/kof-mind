@@ -91,6 +91,11 @@ DialogueEngine kmEngine(String home) {
         profile = 0
     }
     var engine = DialogueEngine(store, kmRegistry(store, home, profile), AuditLog(home), "mel")
+    // perfil online registra ferramentas de rede: a política central precisa
+    // autorizar a categoria external (antes era implícito por ausência de guard)
+    if (profile != 0) {
+        engine.grant("network")
+    }
     var loaded = engine.loadDialogueBank("data/dialogos/chatterbot-ptbr.jsonl")
     var codeBlocks = engine.loadCodeCorpus("data/kof-corpus/kof-examples.jsonl")
     var bookCaps = engine.loadBook("data/livro/livro-engenharia.jsonl")

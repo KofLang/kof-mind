@@ -22,6 +22,7 @@ import kofmind.tools.ToolResult
 import kofmind.tools.AuditLog
 import kofmind.neural.Classifier
 import kofmind.tools.EngineeringAgent
+import kofmind.tools.ToolPolicy
 
 // Motor de diálogo: interpreta a mensagem, consulta a memória, decide se
 // usa uma ferramenta e compõe a resposta em PT-BR. Toda decisão é explícita
@@ -53,6 +54,8 @@ class DialogueEngine {
     // agente de engenharia (opcional): quando configurado, pedidos de
     // engenharia em linguagem natural rodam no ToolRuntime (Fases A-G)
     EngineeringAgent engineering
+    // política central aplicada pelo guard do ToolRegistry
+    ToolPolicy guardPolicy
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -67,6 +70,13 @@ class DialogueEngine {
         this.codeRetriever = CodeRetriever()
         this.session = LongSession(this.ctx, 8, 6)
         this.livro = LivroIndex()
+        // autorização central: daqui em diante TODA execução (inclusive
+        // chamadas diretas this.tools.execute) passa pela ToolPolicy
+        var pol = ToolPolicy()
+        this.guardPolicy = pol
+        if (tools != null) {
+            tools.setGuard(pol, audit, name)
+        }
     }
 
     // carrega o banco de diálogos (318 pares PT-BR); devolve quantos
@@ -231,8 +241,10 @@ class DialogueEngine {
     }
 
     // concessão de permissão para ferramentas de risco (write/network/exec)
+    // concede permissão na sessão: planner E guard central
     void grant(String risk) {
         this.planner.perms.grant(risk)
+        this.guardPolicy.grant(risk)
     }
 
     void useNeural(NeuralIntentBridge bridge) {

@@ -1,0 +1,64 @@
+package kofmind.tools
+
+import kofmind.tools.ToolRegistry
+import kofmind.tools.ToolSpec
+import kofmind.tools.ToolPolicy
+import kofmind.tools.AuditLog
+import kofmind.tools.RepoFs
+
+// Fase A+: autorização CENTRAL no ToolRegistry — chamadas diretas a execute()
+// não podem contornar a política.
+
+Bool guardTest() {
+    return true
+}
+
+test "guard: execute direto é bloqueado sem permissão" {
+    var reg = ToolRegistry()
+    reg.register(RepoFsTool("/tmp/km-guard"))
+    // sem guard: comportamento antigo (compatível)
+    var r0 = reg.execute("repofs", mapOf("action", "list_files", "path", "."))
+    assert(r0.ok, "sem guard passa (compatibilidade)")
+    // com guard e sem grant write
+    reg.setGuard(ToolPolicy(), AuditLog("/tmp/km-guard"), "s1")
+    var r1 = reg.execute("repofs", mapOf("action", "create_file", "path", "x.txt", "content", "a"))
+    assert(r1.ok == false, "create_file bloqueado")
+    assert(r1.error.contains("permissao negada"), "motivo")
+    // leitura continua liberada (risco por operação)
+    var r2 = reg.execute("repofs", mapOf("action", "list_files", "path", "."))
+    assert(r2.ok, "list_files é read")
+}
+
+test "guard: grant por categoria libera a operação" {
+    var reg = ToolRegistry()
+    reg.register(RepoFsTool("/tmp/km-guard2"))
+    var pol = ToolPolicy()
+    pol.grant("write")
+    reg.setGuard(pol, AuditLog("/tmp/km-guard2"), "s2")
+    var r = reg.execute("repofs", mapOf("action", "create_file", "path", "ok.txt", "content", "x"))
+    assert(r.ok, "liberado com grant write")
+    // delete continua exigindo destructive
+    var d = reg.execute("repofs", mapOf("action", "delete_file", "path", "ok.txt", "confirm", "true"))
+    assert(d.ok == false, "delete bloqueado sem destructive")
+}
+
+test "guard: auditoria registra decisão de autorização" {
+    Directory("/tmp/km-guard3").createDirectories()
+    deleteIfExists("/tmp/km-guard3/audit.jsonl")
+    var au = AuditLog("/tmp/km-guard3")
+    var reg = ToolRegistry()
+    reg.register(RepoFsTool("/tmp/km-guard3"))
+    reg.setGuard(ToolPolicy(), au, "sess-abc")
+    reg.execute("repofs", mapOf("action", "create_file", "path", "a.txt", "content", "x"))
+    var raw = File("/tmp/km-guard3/audit.jsonl").readText()
+    if (raw != null) {
+        assert(raw.contains("sessao=sess-abc"), "registra sessão")
+        assert(raw.contains("categoria=write"), "registra categoria")
+    }
+}
+
+test "guard: sanitiza segredos na auditoria" {
+    var out = sanitizeParams(mapOf("token", "abc123", "nome", "maria", "content", "x"))
+    assert(out.contains("token=***"), "token mascarado")
+    assert(out.contains("nome=maria"), "nome visível")
+}

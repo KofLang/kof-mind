@@ -29,10 +29,29 @@ ToolResult toolFail(String error) {
 class ToolRegistry {
     Map<String, MindTool> byName
     List<String> names
+    Bool guarded
+    ToolPolicy guardPolicy
+    AuditLog guardAudit
+    String guardSession
+    Bool guardHasAudit
 
     constructor() {
         byName = mapOf()
         names = listOf()
+        this.guarded = false
+        this.guardPolicy = ToolPolicy()
+        this.guardAudit = AuditLog("/tmp")
+        this.guardSession = ""
+        this.guardHasAudit = false
+    }
+
+    // configura o guard de autorização (a partir daqui toda execução é checada)
+    void setGuard(ToolPolicy policy, AuditLog audit, String sessionId) {
+        this.guarded = true
+        this.guardPolicy = policy
+        this.guardAudit = audit
+        this.guardSession = sessionId
+        this.guardHasAudit = true
     }
 
     void register(MindTool tool) {
@@ -98,6 +117,19 @@ class ToolRegistry {
         if (tool == null) {
             return toolFail("ferramenta desconhecida: " + name)
         }
+        // autorização CENTRAL: aplica-se também a chamadas diretas
+        if (this.guarded) {
+            var spec = tool.spec()
+            var eff = effectiveRisk(spec.name, spec.risk, params)
+            var allowed = this.guardPolicy.allows(eff)
+            if (this.guardHasAudit) {
+                this.guardAudit.logCall("guard:" + spec.name, allowed,
+                    "sessao=" + this.guardSession + " categoria=" + eff + " params=" + sanitizeParams(params))
+            }
+            if (allowed == false) {
+                return toolFail("permissao negada: " + spec.name + " (categoria: " + riskCategory(eff) + ")")
+            }
+        }
         var err = validateParams(tool, params)
         if (err.length() > 0) {
             return toolFail(err)
@@ -122,6 +154,27 @@ String validateParams(MindTool tool, Map<String, String> params) {
         }
     }
     return ""
+}
+
+// sanitização para auditoria: trunca valores longos e remove conteúdo
+// sensível óbvio (tokens, senhas) antes de logar
+String sanitizeParams(Map<String, String> params) {
+    var out = ""
+    for (var k in sortedKeys(params)) {
+        var v = params.get(k)
+        if (v == null) {
+            continue
+        }
+        var key = k.toLowerCase()
+        var shown = v
+        if (key.contains("token") || key.contains("password") || key.contains("secret") || key.contains("key")) {
+            shown = "***"
+        } else if (shown.length() > 80) {
+            shown = shown.substring(0, 80) + "..."
+        }
+        out += k + "=" + shown + ";"
+    }
+    return out
 }
 
 List<String> schemaKeys(Map<String, String> schema) {

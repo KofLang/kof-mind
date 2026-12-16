@@ -19,7 +19,9 @@ DialogueEngine citationEngine() {
     var reg = ToolRegistry()
     reg.register(CalculatorTool())
     reg.register(WebSearchTool(WikipediaPtBrProvider()))
-    return DialogueEngine(store, reg, AuditLog(dir), "mel")
+    var eng = DialogueEngine(store, reg, AuditLog(dir), "mel")
+    eng.grant("network")
+    return eng
 }
 
 test "pesquisa cita a fonte e a URL" {

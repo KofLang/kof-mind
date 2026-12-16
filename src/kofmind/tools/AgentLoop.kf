@@ -1,5 +1,8 @@
 package kofmind.tools
 
+import kofmind.tools.AgentPlan
+import kofmind.tools.Runtime
+
 // Agent Loop (Fase D): ciclo controlado
 //   Observe -> Interpret -> Plan -> Select -> Validate -> Execute -> Observe
 //   -> Evaluate (objetivo alcançado? plano válido? replan? ciclo? limite?)

@@ -318,6 +318,11 @@ class DialogueEngine {
     // Devolve null quando o ato deve seguir para o dispatch normal.
     Reply? conversationalReply(CommunicationAct act, String raw) {
         var te = TeachingEngine()
+        // armazenamento reconhecido pela camada pragmática ("guarde que ...",
+        // "aprenda que ...") vai pela rota de memória, não pelo dispatch de forma
+        if (act.intent == "learn") {
+            return learn(raw)
+        }
         if (act.intent == "teach_request") {
             var subject = act.subject
             if (subject.length() == 0) {
@@ -355,10 +360,18 @@ class DialogueEngine {
             if (step < 0) {
                 step = 0
             }
+            if (normalize(raw).contains("exemplo")) {
+                return compose("clarify_concept", "teaching", false, te.anotherExample(subj2, step))
+            }
             return compose("clarify_concept", "teaching", false, te.clarify(subj2, step))
         }
         if (act.intent == "practice") {
-            var subj3 = this.ctx.activitySubject
+            var subj3 = act.subject
+            var sn = normalize(subj3)
+            if (sn.length() == 0 || sn.contains("exercicio") || sn.contains("exercício")
+                || sn.contains("me passa") || sn.contains("agora") || sn == "um") {
+                subj3 = this.ctx.activitySubject
+            }
             var step3 = this.ctx.activityStep - 1
             if (step3 < 0) {
                 step3 = 0
@@ -367,6 +380,33 @@ class DialogueEngine {
                 return compose("practice", "", false, "Prática de quê? Me diga o assunto, ex.: 'me passa um exercício de java'.")
             }
             return compose("practice", "teaching", false, te.exercise(subj3, step3))
+        }
+        if (act.intent == "follow_up") {
+            var subjFU = act.subject
+            var planFU = lessonFor(subjFU)
+            if (planFU.steps.size > 0) {
+                // subtópico que tem lição própria: ensina a lição dele
+                var pFU = planOf("follow_up", goalForIntent("teach_request"))
+                pFU = withDirect(pFU, te.lesson(subjFU, 0))
+                return compose("follow_up", "teaching", false, composeResponse(pFU))
+            }
+            // sem lição própria: responde no contexto geral da aula
+            return compose("follow_up", "teaching", false,
+                "Boa pergunta sobre '" + subjFU + "' dentro de " + this.ctx.activitySubject
+                + ". Eu ainda não tenho esse subtópico detalhado na minha lição, mas posso pesquisar: diga 'pesquise sobre " + subjFU + "'.")
+        }
+        if (act.intent == "greeting") {
+            var g = "Oi! Em que posso ajudar?"
+            if (this.ctx.turnCount <= 1) {
+                g = "Olá! Eu sou o Kof Mind. O que você quer saber, aprender ou fazer?"
+            }
+            var gn = normalize(raw)
+            if (gn.contains("tudo bem") || gn.contains("como voce esta") || gn.contains("como você está")) {
+                g = "Tudo bem por aqui, obrigado por perguntar! E você? Quer aprender algo, conversar ou resolver alguma coisa?"
+            } else if (gn.contains("conversar") || gn.contains("papo")) {
+                g = "Claro, podemos conversar. Sobre o que você quer falar? Se preferir, eu também posso te ensinar algo ou pesquisar um assunto."
+            }
+            return compose("greeting", "", false, g)
         }
         if (act.intent == "emotional_disclosure") {
             var topic = act.subject
@@ -1058,7 +1098,8 @@ class DialogueEngine {
     Bool isCorrection(String raw) {
         var n = normalize(raw)
         return n.contains("nao pedi") || n.contains("não pedi") || n.contains("nao era isso")
-            || n.contains("não era isso") || n.contains("voce errou") || n.contains("você errou")
+            || n.contains("não era isso") || n.contains("nao foi isso") || n.contains("não foi isso")
+            || n.contains("voce errou") || n.contains("você errou")
             || n.contains("ta errado") || n.contains("está errado") || n.contains("errado isso")
             || n.contains("nao respond") || n.contains("não respond")
             || n.contains("nao entendeu") || n.contains("não entendeu")

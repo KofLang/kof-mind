@@ -139,6 +139,9 @@ Bool isEmotionalPhrase(String n) {
 String subjectOf(String n) {
     var scaffolds = listOf("cara ", "por favor ", "mas ", "entao ", "então ", "eu ", "simplesmente ")
     var work = n
+    if (work.startsWith("e ")) {
+        work = work.substring(2)
+    }
     var changed = true
     while (changed) {
         changed = false
@@ -159,11 +162,19 @@ String subjectOf(String n) {
             work = work.substring(p.length())
         }
     }
+    // palavras que não são assunto: são o pedido em si
+    var nonSubjects = listOf("melhor", "mais", "outro exemplo", "outro exemplo ", "exemplo",
+        "de novo", "isso", "por favor")
+    for (var ns in nonSubjects) {
+        if (work.trim() == ns || work.startsWith(ns + " ")) {
+            return ""
+        }
+    }
     // remove "sobre", "de", artigos à esquerda
     var toks = work.trim().split(" ")
     var kept: List<String> = listOf()
     for (var t in toks) {
-        if (t == "sobre" || t == "de" || t == "a" || t == "o" || t == "que" || t == "" || t == "?") {
+        if (t == "sobre" || t == "de" || t == "a" || t == "o" || t == "que" || t == "" || t == "?" || t.contains("?")) {
             continue
         }
         kept.add(t)
@@ -205,6 +216,15 @@ CommunicationAct interpretAct(String normalized, Intent ruled, String activity) 
     if (isCorrectionWithReask(n)) {
         return CommunicationAct("teach_request", listOf("correction"), subjectOf(n), 0.9, "correcao com re-pedido de ensino")
     }
+    // 2.5) esclarecimento pedido com verbo de explicação ("me explica
+    //      melhor", "explica de novo") NÃO é novo assunto
+    if (isClarifyPhrase(n) || n.contains("explica melhor") || n.contains("explica de novo")
+        || n.contains("explica novamente") || n.contains("explica isso melhor")) {
+        if (activity == "teaching") {
+            return CommunicationAct("clarify_concept", listOf(), "", 0.9, "esclarecimento durante ensino")
+        }
+        return CommunicationAct("clarification", listOf(), "", 0.7, "pedido de esclarecimento")
+    }
     // 3) pedido de ensino
     if (isTeachPhrase(n)) {
         var subj = subjectOf(n)
@@ -238,7 +258,14 @@ CommunicationAct interpretAct(String normalized, Intent ruled, String activity) 
         }
         return CommunicationAct("practice", listOf(), t, 0.85, "pedido de exercicio")
     }
-    // 6) continuação
+    // 5.5) "me dá outro exemplo" pede OUTRO exemplo do passo ATUAL
+    if (n.contains("outro exemplo") || n.contains("mais um exemplo") || n.contains("outro exemplo disso")) {
+        if (activity == "teaching") {
+            return CommunicationAct("clarify_concept", listOf(), "", 0.8, "pede outro exemplo do passo atual")
+        }
+        return CommunicationAct("clarification", listOf(), "", 0.6, "pede exemplo sem aula")
+    }
+    // 6) continuação (inclui "explica de novo", "continua")
     if (isContinuePhrase(n)) {
         if (activity == "teaching") {
             return CommunicationAct("continue_lesson", listOf(), "", 0.9, "continuacao de atividade ativa")
@@ -255,6 +282,19 @@ CommunicationAct interpretAct(String normalized, Intent ruled, String activity) 
     // 8) emoção
     if (isEmotionalPhrase(n)) {
         return CommunicationAct("emotional_disclosure", listOf(), subjectOf(n), 0.8, "declaracao emocional")
+    }
+    // 8.5) "e orientação a objetos?" durante uma aula: é pergunta de
+    //      continuação sobre um subtópico; responde no contexto da aula
+    if (activity == "teaching" && n.startsWith("e ") && n.endsWith("?")) {
+        return CommunicationAct("follow_up", listOf(), n.substring(2), 0.8, "subtopico durante aula")
+    }
+    // 8.6) "tudo bem?" é conversa social, não pergunta factual
+    if (n == "tudo bem" || n == "tudo bem?" || n.contains("como voce esta") || n.contains("como você está")) {
+        return CommunicationAct("greeting", listOf(), "", 0.8, "conversa social")
+    }
+    // 8.7) "quero conversar" é abertura de conversa
+    if (n == "quero conversar" || n == "vamos conversar" || n == "bora conversar" || n == "bater um papo") {
+        return CommunicationAct("greeting", listOf(), "", 0.8, "abertura de conversa")
     }
     // 9) forma do núcleo
     return CommunicationAct(ruled.name, listOf(), "", 0.6, "forma do classificador")

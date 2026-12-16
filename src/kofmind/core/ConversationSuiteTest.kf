@@ -1,0 +1,101 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.runtime.Fs
+
+// Fase H — suíte de regressão conversacional multi-turno.
+// Cada teste valida a interpretação CONSIDERANDO os turnos anteriores, como
+// pede o relatório, não só a intenção isolada.
+
+DialogueEngine csEng(String d) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    return DialogueEngine(s, reg, AuditLog(dir), "mel")
+}
+
+// ---------- Ensino ----------
+test "multi-turno: ensinar java com continuidade" {
+    var e = csEng("km-cs1")
+    var r1 = e.respond("me ensina java")
+    assert(r1.intent == "teach_request", "passo 1")
+    assert(r1.text.contains("class Ola"), "exemplo real de java")
+    var r2 = e.respond("continua")
+    assert(r2.intent == "continue_lesson", "continua")
+    assert(r2.text.contains("Passo 2"), "avancou")
+    var r3 = e.respond("não entendi")
+    assert(r3.intent == "clarify_concept", "esclarece")
+    var r4 = e.respond("me dá outro exemplo")
+    assert(r4.text.contains("Outro exemplo"), "outro exemplo")
+    var r5 = e.respond("agora me passa um exercício")
+    assert(r5.intent == "practice", "pratica")
+    assert(r5.text.contains("java"), "assunto preservado")
+}
+
+test "multi-turno: subtopico durante aula" {
+    var e = csEng("km-cs3")
+    e.respond("me ensina java")
+    var r = e.respond("e orientação a objetos?")
+    assert(r.intent == "follow_up", "follow_up")
+    assert(r.text.contains("objetos") || r.text.contains("objeto"), "responde no contexto")
+}
+
+// ---------- Memoria ----------
+test "multi-turno: memoria separa armazenar de ensinar" {
+    var e = csEng("km-cs4")
+    var l = e.respond("aprenda que java é uma linguagem de programação")
+    assert(l.intent == "learn", "armazena")
+    // confirma o armazenamento (o núcleo pode dizer "Aprendi" ou "Anotado. Vou lembrar")
+    assert(l.text.contains("Aprendi") || l.text.contains("Anotado") || l.text.contains("Vou lembrar"), "confirma")
+    var g = e.respond("guarde que eu trabalho com java")
+    assert(g.intent == "learn", "guarde")
+    var q = e.respond("o que você sabe sobre java?")
+    assert(q.intent == "recall", "recall")
+    assert(q.text.contains("java"), "lembra")
+}
+
+// ---------- Contexto ----------
+test "multi-turno: pergunta de diferenca nao cai em nao entendi" {
+    var e = csEng("km-cs5")
+    e.respond("me ensina java")
+    var r = e.respond("qual a diferença entre java e kotlin?")
+    assert(r.text.contains("Não entendi") == false, "nao cai em 'nao entendi'")
+}
+
+// ---------- Conversa natural ----------
+test "multi-turno: conversa natural" {
+    var e = csEng("km-cs6")
+    assert(e.respond("oi").intent == "greeting", "oi")
+    var tb = e.respond("tudo bem?")
+    assert(tb.intent == "greeting", "tudo bem")
+    var qc = e.respond("quero conversar")
+    assert(qc.intent == "greeting", "conversar")
+    var em = e.respond("tristeza")
+    assert(em.intent == "emotional_disclosure", "emocao")
+    assert(em.text.contains("Não entendi") == false, "nao cai em 'nao entendi'")
+}
+
+// ---------- Correcao ----------
+test "multi-turno: correcao do usuario e reconhecida" {
+    var e = csEng("km-cs7")
+    var r = e.respond("não foi isso que eu pedi")
+    assert(r.intent == "correction" || r.text.contains("Entendi") || r.text.contains("Você tem razão"), "reconhece correcao")
+}
+
+// ---------- Distincoes criticas do relatorio ----------
+test "distincao: aprenda que X armazena, me ensina X ensina" {
+    var e = csEng("km-cs8")
+    var armazena = e.respond("aprenda que Java é orientada a objetos")
+    assert(armazena.intent == "learn", "armazena")
+    var ensina = e.respond("me ensina Kotlin")
+    assert(ensina.intent == "teach_request", "ensina Kotlin")
+    assert(ensina.text.contains("Kotlin") || ensina.text.contains("kotlin"), "assunto kotlin")
+}

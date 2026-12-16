@@ -35,7 +35,8 @@ LessonPlan lessonFor(String subject) {
     if (s.contains("kof")) {
         return kofLesson()
     }
-    if (s.contains("orientacao a objetos") || s.contains("orientação a objetos") || s == "poo") {
+    if (s.contains("orientacao a objetos") || s.contains("orientação a objetos") || s == "poo"
+        || s.contains("orientacao objetos") || s.contains("orientacao a objeto")) {
         return oopLesson()
     }
     return LessonPlan(subject, listOf())
@@ -154,6 +155,25 @@ class TeachingEngine {
         return "Vamos com calma em '" + st.title + "'. Em uma frase: " + st.body
             + "\n\nFique com o exemplo primeiro:\n" + st.example
             + "\n\nAgora me diga o que ficou confuso: a ideia geral ou o código?"
+    }
+
+    // outro exemplo do passo atual (não repete o texto do clarify)
+    String anotherExample(String subject, Int step) {
+        var plan = lessonFor(subject)
+        if (plan.steps.size == 0) {
+            return "Sobre qual assunto você quer outro exemplo?"
+        }
+        var idx = step
+        if (idx < 0) {
+            idx = 0
+        }
+        if (idx >= plan.steps.size) {
+            idx = plan.steps.size - 1
+        }
+        var st = plan.steps[idx]
+        return "Outro exemplo de " + plan.subject + " (" + st.title + "):
+" + st.example
+            + "\n\nO ponto principal aqui é: " + st.body
     }
 
     // exercício prático para o passo atual

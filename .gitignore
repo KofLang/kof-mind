@@ -2,3 +2,5 @@
 .kofmind/
 data/runtime/
 *.class
+
+.suite_*.log

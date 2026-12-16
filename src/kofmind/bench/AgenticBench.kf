@@ -64,9 +64,11 @@ String runAgenticBench(String root) {
     cases.add(AgenticCase("buscar conteudo no repo", sc.ok && sc.output.contains("DialogueEngine.kf:"),
         msBetween(t12, t13), headLine(sc.output)))
     // 8) EngineeringAgent em tarefa real de exploração
-    Directory("/tmp/km-bench-ops").createDirectories()
-    deleteIfExists("/tmp/km-bench-ops/memory.jsonl")
-    var store = MemoryStore("/tmp/km-bench-ops")
+    // diretório único por execução: evita colisão entre suítes concorrentes
+    var benchDir = "/tmp/km-bench-ops-" + String.valueOf(time.now())
+    Directory(benchDir).createDirectories()
+    deleteIfExists(benchDir + "/memory.jsonl")
+    var store = MemoryStore(benchDir)
     store.load()
     var om = OpsMemory(EpisodeStore(store))
     var ag = EngineeringAgent(root, om, false, false)

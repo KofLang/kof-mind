@@ -263,7 +263,7 @@ CommunicationAct interpretAct(String normalized, Intent ruled, String activity) 
         if (activity == "teaching") {
             return CommunicationAct("clarify_concept", listOf(), "", 0.8, "pede outro exemplo do passo atual")
         }
-        return CommunicationAct("clarification", listOf(), "", 0.6, "pede exemplo sem aula")
+        return CommunicationAct("clarification", listOf(), "", 0.7, "pede exemplo sem aula")
     }
     // 6) continuação (inclui "explica de novo", "continua")
     if (isContinuePhrase(n)) {

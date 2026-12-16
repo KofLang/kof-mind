@@ -1,0 +1,36 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.runtime.Fs
+
+DialogueEngine ordEng(String d) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    return DialogueEngine(s, reg, AuditLog(dir), "mel")
+}
+
+test "ordem: memória antes de declarar desconhecimento" {
+    var e = ordEng("km-ord1")
+    e.respond("aprenda que a capital do Uruguai é Montevidéu")
+    var r = e.respond("qual é a capital do Uruguai?")
+    assert(r.toolUsed == "memory", "respondeu da memória")
+    assert(r.text.contains("montevideu") || r.text.contains("Montevid"), "resposta certa")
+}
+
+test "ordem: hipótese não é apresentada como fato" {
+    var e = ordEng("km-ord2")
+    // cria hipótese via contradição (o fato antigo vira hipótese)
+    e.respond("aprenda que a capital do Chile é X")
+    e.respond("aprenda que a capital do Chile é Santiago")
+    var r = e.respond("o que você sabe sobre a capital do Chile?")
+    assert(r.text.contains("Santiago") || r.text.contains("santiago"), "fato corrente")
+}

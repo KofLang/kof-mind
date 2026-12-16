@@ -1,0 +1,12 @@
+package kofmind.bench
+
+import kofmind.bench.ConversationalMetrics
+
+test "metricas conversacionais: todas as categorias em 100%" {
+    var rep = runConversationalMetrics()
+    println(formatConvReport(rep))
+    assert(rep.metrics[0].correct == rep.metrics[0].total, "precisao de intencao 100%")
+    assert(rep.metrics[1].correct == rep.metrics[1].total, "continuidade 100%")
+    assert(rep.metrics[2].correct == rep.metrics[2].total, "recusa indevida 0")
+    assert(rep.metrics[3].correct == 1, "deterministico")
+}

@@ -12,7 +12,7 @@ import kofmind.runtime.Fs
 // pede o relatório, não só a intenção isolada.
 
 DialogueEngine csEng(String d) {
-    var dir = "/tmp/" + d
+    var dir = "/tmp/" + d + "-" + String.valueOf(time.now())
     Directory(dir).createDirectories()
     deleteIfExists(dir + "/memory.jsonl")
     var s = MemoryStore(dir)

@@ -1,0 +1,150 @@
+package kofmind.bench
+
+import kofmind.core.DialogueEngine
+import kofmind.core.ConversationalIntelligence
+import kofmind.core.TeachingEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.runtime.Fs
+
+// Métricas conversacionais (Fase H). Mede o que o relatório pede sem usar
+// tamanho médio como indicador isolado: precisão de intenção comunicativa,
+// continuidade de contexto, taxa de "não entendi" indevido e determinismo.
+
+record ConvCase(String text, String expect)
+
+record ConvMetric(String name, Int correct, Int total)
+
+record ConvReport(List<ConvMetric> metrics, String summary)
+
+DialogueEngine connEng(String d) {
+    var dir = "/tmp/" + d
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    return DialogueEngine(s, reg, AuditLog(dir), "mel")
+}
+
+Int intentAccuracy(List<ConvCase> cases) {
+    var ok = 0
+    for (var c in cases) {
+        var e = connEng("km-metric-i")
+        var r = e.respond(c.text)
+        if (r.intent == c.expect) {
+            ok = ok + 1
+        }
+    }
+    return ok
+}
+
+// continuidade: a resposta do turno 2 deve refletir o assunto do turno 1
+Int continuityAccuracy() {
+    var ok = 0
+    var total = 0
+    // java: continua avança o passo
+    var e1 = connEng("km-metric-c1")
+    e1.respond("me ensina java")
+    var a1 = e1.respond("continua")
+    total = total + 1
+    if (a1.text.contains("Passo 2")) {
+        ok = ok + 1
+    }
+    // assunto novo kof reinicia do passo 1
+    var e2 = connEng("km-metric-c2")
+    e2.respond("me ensina java")
+    e2.respond("continua")
+    var b = e2.respond("me ensina kof")
+    total = total + 1
+    if (b.text.contains("Passo 1")) {
+        ok = ok + 1
+    }
+    // subtópico no contexto da aula
+    var e3 = connEng("km-metric-c3")
+    e3.respond("me ensina java")
+    var c = e3.respond("e orientação a objetos?")
+    total = total + 1
+    if (c.intent == "follow_up") {
+        ok = ok + 1
+    }
+    return ok
+}
+
+// "não entendi" indevido: quantas mensagens legítimas caem na recusa crua
+Int improperFallback(List<String> messages) {
+    var bad = 0
+    for (var m in messages) {
+        var e = connEng("km-metric-f")
+        var r = e.respond(m)
+        if (r.text.contains("Não entendi o que você quer com essa frase")) {
+            bad = bad + 1
+        }
+    }
+    return bad
+}
+
+// determinismo: mesma conversa, mesma sequência de respostas
+Bool deterministicConversation() {
+    var msgs = listOf("me ensina java", "continua", "não entendi", "me dá outro exemplo", "tristeza")
+    var e1 = connEng("km-metric-d1")
+    var e2 = connEng("km-metric-d2")
+    var i = 0
+    var same = true
+    while (i < msgs.size) {
+        var a = e1.respond(msgs[i])
+        var b = e2.respond(msgs[i])
+        if (a.text != b.text || a.intent != b.intent) {
+            same = false
+        }
+        i = i + 1
+    }
+    return same
+}
+
+ConvReport runConversationalMetrics() {
+    var metrics: List<ConvMetric> = listOf()
+    var intentCases: List<ConvCase> = listOf()
+    intentCases.add(ConvCase("me ensina java", "teach_request"))
+    intentCases.add(ConvCase("quero aprender java", "teach_request"))
+    intentCases.add(ConvCase("explique java", "teach_request"))
+    intentCases.add(ConvCase("aprenda java", "teach_request"))
+    intentCases.add(ConvCase("aprenda que java é uma linguagem", "learn"))
+    intentCases.add(ConvCase("guarde que eu trabalho com java", "learn"))
+    intentCases.add(ConvCase("tristeza", "emotional_disclosure"))
+    intentCases.add(ConvCase("oi", "greeting"))
+    intentCases.add(ConvCase("tudo bem?", "greeting"))
+    var intentOk = intentAccuracy(intentCases)
+    metrics.add(ConvMetric("precisao de intencao comunicativa", intentOk, intentCases.size))
+    var contOk = continuityAccuracy()
+    metrics.add(ConvMetric("continuidade de contexto", contOk, 3))
+    var legit = listOf("me ensina java", "tudo bem?", "quero conversar", "tristeza",
+        "qual a diferença entre java e kotlin?", "me dá outro exemplo")
+    var bad = improperFallback(legit)
+    metrics.add(ConvMetric("recusa indevida evitada", legit.size - bad, legit.size))
+    var det = deterministicConversation()
+    if (det) {
+        metrics.add(ConvMetric("determinismo da conversa", 1, 1))
+    } else {
+        metrics.add(ConvMetric("determinismo da conversa", 0, 1))
+    }
+    var total = 0
+    var correct = 0
+    for (var m in metrics) {
+        total = total + m.total
+        correct = correct + m.correct
+    }
+    return ConvReport(metrics, String.valueOf(correct) + "/" + String.valueOf(total))
+}
+
+String formatConvReport(ConvReport r) {
+    var out = "Metricas conversacionais:\n"
+    for (var m in r.metrics) {
+        out += "- " + m.name + ": " + String.valueOf(m.correct) + "/" + String.valueOf(m.total) + "\n"
+    }
+    out += "Total: " + r.summary + "\n"
+    return out
+}

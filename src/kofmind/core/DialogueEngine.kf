@@ -381,6 +381,9 @@ class DialogueEngine {
             }
             return compose("practice", "teaching", false, te.exercise(subj3, step3))
         }
+        if (act.intent == "clarification") {
+            return compose("clarification", "", false, "Sobre qual assunto? Ainda não temos um ponto aberto na conversa para eu detalhar. Diga o tema ou peça 'me ensina <assunto>'.")
+        }
         if (act.intent == "follow_up") {
             var subjFU = act.subject
             var planFU = lessonFor(subjFU)
@@ -805,6 +808,13 @@ class DialogueEngine {
             }
             return compose("ask", "memory", false, prefix + ": " + e.text + " (fonte: " + e.source + ").")
         }
+        // corpus especializado (Kof): consulta o currículo real do projeto
+        // ANTES de declarar desconhecimento (Fase G: ordem de consulta explícita)
+        var codeHit = this.codeRetriever.ask(raw, 0.45)
+        if (codeHit.found) {
+            return compose("ask", "corpus-kof", false,
+                "Do meu corpus de Kof (" + codeHit.source + "):\n\n" + codeHit.code)
+        }
         // assunto curto sem memória ("linguagem kof"): só quando a frase NÃO é
         // uma pergunta — pergunta com estrutura vai para a pesquisa normal
         if (isShortTopic(key) && (raw.contains("?") == false) && (isQuestionWordStart(raw) == false)) {
@@ -831,7 +841,7 @@ class DialogueEngine {
                 return composeR("ask", "websearch", "Não sei responder e a pesquisa falhou: " + r.error, true)
             }
             var learned = autoLearnFromSearch(key, r.output)
-            var src = "Não encontrei na minha memória. Pesquisei na Wikipédia e encontrei:\n" + r.output
+            var src = "Não tinha isso na memória. Pesquisei na Wikipédia (fonte externa, não verificada por mim — confirme antes de tratar como fato):\n" + r.output
             if (learned > 0) {
                 src += "\nGuardei " + String.valueOf(learned) + " conhecimento(s) novo(s) com fonte wikipedia (confiança 0.75)."
             }

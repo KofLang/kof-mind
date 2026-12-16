@@ -156,18 +156,23 @@ String bestPassage(String texto, List<String> qt) {
 
 List<String> splitSentences(String t) {
     var out: List<String> = listOf()
-    var cur = ""
+    // acumula chars numa List (linear) em vez de `cur += ch` por caractere,
+    // que e QUADRATICO no runtime nativo sobre um capitulo de ~25 mil chars
+    var buf: List<String> = listOf()
     for (var ch in t.toCharArray()) {
-        cur += String.valueOf(ch)
         if (ch == '.' || ch == '?' || ch == '!' || ch == '\n') {
-            if (cur.trim().length() > 0) {
-                out.add(cur.trim())
+            var cur = joinStrings(buf).trim()
+            if (cur.length() > 0) {
+                out.add(cur)
             }
-            cur = ""
+            buf = listOf()
+        } else {
+            buf.add(String.valueOf(ch))
         }
     }
-    if (cur.trim().length() > 0) {
-        out.add(cur.trim())
+    var tail = joinStrings(buf).trim()
+    if (tail.length() > 0) {
+        out.add(tail)
     }
     return out
 }

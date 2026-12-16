@@ -4,3 +4,6 @@ data/runtime/
 *.class
 
 .suite_*.log
+
+build/
+build*/

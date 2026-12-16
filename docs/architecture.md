@@ -1,6 +1,6 @@
 # Kof Mind — Documento de Arquitetura
 
-> status: UNDER DEVELOPMENT · owner: lane kof-mind · atualizado: 13/12/2026
+> status: UNDER DEVELOPMENT · owner: lane kof-mind · atualizado: 16/12/2026
 
 ## Visão
 
@@ -17,7 +17,9 @@ Memória persistente, ferramentas, pesquisa externa e planejamento multi-etapas.
 | mind-tools | `kofmind.tools` | registro de ferramentas, contratos tipados, validação de parâmetros, executor com estados (UNDERSTAND→PLAN→SELECT_TOOL→VALIDATE→EXECUTE→OBSERVE→REPLAN→RESPOND), permissões |
 | mind-research | `kofmind.research` | busca externa, leitura de páginas, provedores substituíveis (Gemini opcional), aquisição de conhecimento |
 | mind-neural | `kofmind.neural` | tokenizador, embeddings (Word2Vec skip-gram), GRU, classificador de intenções, treino supervisionado, inferência CPU |
-| mind-runtime | `kofmind.runtime` + `kofmind.cli` | sessões, CLI, API HTTP (`web.app`), configuração, logs |
+| mind-runtime | `kofmind.runtime` | sessões, índice do livro, JSON, IO |
+| mind-cli | `kofmind.cli` | REPL, modos (`--once`, `--neural`, `--bench`, `--debug`), estado em `~/.kofmind` |
+| mind-http | `kofmind.http` | API HTTP (`web.app`): sessão isolada por `X-Session`, token opcional; entrypoint próprio porque `kof.web` não existe no native |
 
 ## Mapa de compatibilidade Kof (medido, 0.6.x — `~/Kof4j`)
 

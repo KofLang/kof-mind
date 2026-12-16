@@ -1,6 +1,12 @@
-package kofmind.runtime
+package kofmind.http
 
 import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.tools.FileSystemTool
 import kofmind.core.Reply
 
 // API HTTP opcional (kof.web, JVM): POST /chat {"message": "..."} -> {"reply": "...", "intent": "..."}

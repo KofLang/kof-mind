@@ -9,16 +9,39 @@ em múltiplas etapas.
 
 ## Rodar
 
+O CLI vive em `src/kofmind/cli/Main.kf`; `src/Main.kf` na raiz é o entrypoint
+fino que o aciona (Kof4j#1227: `kof run` exige o arquivo de entrada na raiz do
+módulo). O servidor HTTP é um entrypoint separado (`src/kofmind/http/Main.kf`),
+porque `kof.web` não existe no driver native (Kof4j#1159 WEB001).
+
 ```bash
 kof run src/Main.kf                        # REPL interativo
 kof run src/Main.kf --once "quem é você?"  # uma resposta e sai
 kof run src/Main.kf --neural               # relatório da rede + amostras
 kof run src/Main.kf --bench                # benchmarks de latência
 kof run src/Main.kf --debug "pergunta"     # diagnóstico: intenção, fonte, hits da memória
-kof run src/Main.kf --serve 8787           # API HTTP (POST /chat, GET /health, /memory)
-kof build src/Main.kf --target native --output build/native   # binário nativo (~8,5 MB RSS)
-kof test src --tests-only --module-root src   # suíte (35 arquivos, 2500+ testes)
+kof run src/kofmind/http/Main.kf --serve 8787   # API HTTP (POST /chat, GET /health, /memory)
+kof build src/Main.kf --target native --output build/native   # binário nativo (1,5 MB)
+build/native/Default/Main                  # roda o binário
+kof test src --tests-only --module-root src   # suíte
 ```
+
+### Desempenho no binário nativo (medido 16/12)
+
+O driver native interpreta o código sem JIT; operar em strings grandes custa
+proporcional à posição (Kof4j#1237/charAt). Carregar os catálogos no boot custa:
+diálogos 5,9 s, corpus Kof 46 s, livro 328 s. Por isso, no nativo cada catálogo
+é ligável por variável e a busca continua disponível sem o índice carregado:
+
+| variável | default | efeito |
+|---|---|---|
+| `KOFMIND_DIALOGOS` | ligado | banco de diálogos (76 KB) |
+| `KOFMIND_CORPUS` | ligado | corpus de Kof (348 KB) |
+| `KOFMIND_BOOK` | ligado | livro de engenharia (271 mil chars) |
+
+No nativo, `KOFMIND_DIALOGOS=0 KOFMIND_CORPUS=0 KOFMIND_BOOK=0` dá boot de
+**0,01 s / 7 MB** com conversa e ensino funcionando (medido). No JVM tudo é
+instantâneo e fica ligado.
 
 Estado em `~/.kofmind` (ou `$KOFMIND_HOME` / config `kofmind.home`).
 Provedor Gemini é opcional: `KOFMIND_GEMINI_KEY` ou config `kofmind.gemini.key`;

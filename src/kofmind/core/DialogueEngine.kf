@@ -437,7 +437,10 @@ class DialogueEngine {
     // Perguntas de data/hora: conhecimento local do agente (não pesquisa).
     Reply dateTimeReply(String normalized) {
         var now = time.now()
-        var iso = time.formatInstantIso(now)
+        // Kof4j#1236 (TIME005): formatInstantIso não existe no driver native.
+        // time.todayIso() compoes "YYYY-MM-DD" nos dois alvos; hora/minuto
+        // saem de time.now() por aritmetica de milissegundos.
+        var iso = time.todayIso()
         var parts = iso.split("-")
         if (parts.size < 3) {
             return compose("ask", "", false, "Agora é " + iso + ".")

@@ -1,0 +1,312 @@
+package kofmind.cli
+
+import kofmind.core.DialogueEngine
+import kofmind.core.Reply
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.memory.EpisodeStore
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.tools.FileSystemTool
+import kofmind.tools.CodeTool
+import kofmind.tools.HttpClientTool
+import kofmind.research.SearchTools
+import kofmind.research.WebSearchTool
+import kofmind.research.WebReaderTool
+import kofmind.research.WikipediaPtBrProvider
+import kofmind.core.NeuralIntentBridge
+import kofmind.bench.Bench
+import kofmind.core.AutonomousAgent
+import kofmind.core.LongSession
+import kofmind.tools.EngineeringAgent
+import kofmind.memory.OpsMemory
+import kofmind.memory.EpisodeStore
+
+// Kof Mind — CLI REPL (entrypoint na raiz do módulo).
+//   kof run src/Main.kf                     REPL interativo
+//   kof run src/Main.kf --once "mensagem"   uma resposta e sai
+// Estado persistente em ~/.kofmind (config 'kofmind.home' ou $KOFMIND_HOME).
+
+String kmHomeDir() {
+    var fromConfig = config.str("kofmind.home", "")
+    if (fromConfig != null && fromConfig.length() > 0) {
+        return fromConfig
+    }
+    var fromEnv = config.env("KOFMIND_HOME")
+    if (fromEnv != null && fromEnv.length() > 0) {
+        return fromEnv
+    }
+    var user = config.env("HOME")
+    if (user == null) {
+        return ".kofmind"
+    }
+    return user + "/.kofmind"
+}
+
+// pesos de rede pesados/opcionais por alvo: no native o custo de boot é o
+// treino e o HTML da busca; o registry base é o mesmo.
+// caminho do binario kof (config ou a instalação do repo-mãe)
+String kofBinaryPath() {
+    var c = config.str("kofmind.kof.bin", "")
+    if (c != null && c.length() > 0) {
+        return c
+    }
+    var e = config.env("KOF_BIN")
+    if (e != null && e.length() > 0) {
+        return e
+    }
+    return "/home/mel/Kof4j/bin/kof"
+}
+
+ToolRegistry kmRegistry(MemoryStore store, String home, Int profile) {
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(store))
+    reg.register(FileSystemTool(home + "/files"))
+    // programacao: workspace confinado em $HOME/kofmind/workspace
+    reg.register(CodeTool(home + "/workspace", kofBinaryPath()))
+    if (profile != 0) {
+        reg.register(HttpClientTool())
+        reg.register(WebSearchTool(WikipediaPtBrProvider()))
+        reg.register(WebReaderTool())
+    }
+    return reg
+}
+
+// agente autônomo sobre o mesmo motor (memória, banco, ferramentas, planner)
+AutonomousAgent kmAgent(DialogueEngine engine, MemoryStore store) {
+    return AutonomousAgent(engine, store, EpisodeStore(store), engine.bank, engine.tools, engine.planner)
+}
+
+// catálogos no boot: default ligado; KOFMIND_<X>=0 desliga, =1 liga. No
+// nativo o operador desliga por desempenho (Kof4j#1237, medido).
+Bool catalogOn(String envName) {
+    var v = config.env(envName)
+    if (v == null || v.length() == 0) {
+        return true
+    }
+    return v == "1"
+}
+
+DialogueEngine kmEngine(String home) {
+    Directory(home).createDirectories()
+    var store = MemoryStore(home)
+    store.load()
+    var profile = 1
+    var only = config.env("KOFMIND_ONLINE")
+    if (only == null) {
+        only = "1"
+    }
+    if (only == "0") {
+        profile = 0
+    }
+    var engine = DialogueEngine(store, kmRegistry(store, home, profile), AuditLog(home), "mel")
+    // perfil online registra ferramentas de rede: a política central precisa
+    // autorizar a categoria external (antes era implícito por ausência de guard)
+    if (profile != 0) {
+        engine.grant("network")
+    }
+    // Catálogos grandes (diálogos 76 KB, corpus Kof 348 KB, livro 271 mil chars)
+    // custam, no driver NATIVE, proporcional ao quadrado do texto porque
+    // charAt/+= escalam com a posicao (Kof4j#1237): ~5,9s + 46s + 328s = 380s.
+    // No JVM e instantaneo. Default: ligado no JVM, desligado no nativo;
+    // cada um habilitavel com KOFMIND_<X>=1 (a busca por ferramenta continua
+    // disponivel — o que fica desligado e so o indice carregado no boot).
+    var loaded = 0
+    if (catalogOn("KOFMIND_DIALOGOS")) {
+        loaded = engine.loadDialogueBank("data/dialogos/chatterbot-ptbr.jsonl")
+    }
+    var codeBlocks = 0
+    if (catalogOn("KOFMIND_CORPUS")) {
+        codeBlocks = engine.loadCodeCorpus("data/kof-corpus/kof-examples.jsonl")
+    }
+    var bookCaps = 0
+    if (catalogOn("KOFMIND_BOOK")) {
+        bookCaps = engine.loadBook("data/livro/livro-engenharia.jsonl")
+    }
+    log.debug("livro: " + String.valueOf(bookCaps) + " capitulos")
+    log.debug("corpus Kof: " + String.valueOf(codeBlocks) + " blocos")
+    log.debug("banco de diálogos: " + String.valueOf(loaded) + " pares")
+    // rede neural de intenções: treina do dataset autoral no boot (~1s no JVM).
+    // No binário nativo o treino é lento (interpretação de pesos sem JIT):
+    // desligado por padrão, habilitável com KOFMIND_NEURAL=1.
+    var neuralOn = config.bool("kofmind.neural", false)
+    var neuralEnv = config.env("KOFMIND_NEURAL")
+    if (neuralEnv != null && neuralEnv == "1") {
+        neuralOn = true
+    }
+    if (neuralOn) {
+        try {
+            engine.useNeural(trainBridge("data/train/intents-ptbr.jsonl"))
+        } catch (String e) {
+            log.warn("rede neural indisponível, usando regras: " + e)
+        }
+    }
+    // agente de engenharia: trabalha no workspace configurado (kofmind.workspace)
+    var wsRoot = config.str("kofmind.workspace", "")
+    if (wsRoot != null && wsRoot.length() > 0) {
+        var opsMem = OpsMemory(EpisodeStore(store))
+        var canWrite = config.bool("kofmind.agent.write", false)
+        var canExec = config.bool("kofmind.agent.exec", false)
+        engine.useEngineering(EngineeringAgent(wsRoot, opsMem, canWrite, canExec))
+        log.debug("agente de engenharia: workspace=" + wsRoot)
+    }
+    return engine
+}
+
+List<String> fileLines(String path) {
+    var out: List<String> = listOf()
+    var f = File(path)
+    if (f.exists()) {
+        var raw = f.readText()
+        if (raw != null) {
+            for (var ln in raw.split("\n")) {
+                out.add(ln)
+            }
+        }
+    }
+    return out
+}
+
+String kmHelp() {
+    return "Comandos:\n  /objetivo <pedido>  modo agente: ele resolve em passos sozinho\n  /permitir write|network|exec  libera ferramentas de risco na sessão\n\nExemplos:\n  oi / quem é você\n  aprenda que a capital do Brasil é Brasília\n  qual é a capital do Brasil?\n  o que você sabe?\n  calcule 234 multiplicado por 18\n  pesquise energia solar\n  leia notas.txt\n  sair\n"
+}
+
+// entrypoint real do CLI (chamado por src/Main.kf: kof run exige entrada na
+// raiz do modulo — Kof4j#1227)
+void runCli(List<String> args) {
+    var home = kmHomeDir()
+    var engine = kmEngine(home)
+
+    if (args.size >= 1 && args[0] == "--serve") {
+        // O servidor HTTP vive em kofmind.http (kof.web), carregado por um
+        // entrypoint separado (src/serve/Main.kf) para que o binario native
+        // nao arraste kof.web (Kof4j#1159 WEB001) e compile sem servidor.
+        println("O servidor HTTP e um entrypoint separado: kof run src/kofmind/http/Main.kf --serve <porta> (alvo JVM)")
+        return
+    }
+
+    if (args.size >= 2 && args[0] == "--debug") {
+        var d = engine.neural.classify(args[1])
+        println("DBG intent=" + d.intent.name + " src=" + d.source)
+        var key = questionKeyFromAsk(normalize(args[1]))
+        println("DBG key=[" + key + "] subj=" + engine.primarySubject(key))
+        var hh = engine.episodes.recallWithPrecedence(key, 3)
+        for (var it in hh) {
+            println("DBG hit kind=" + it.entry.kind + " score=" + String.valueOf(it.score) + " topic=[" + it.entry.topic + "]")
+        }
+        return
+    }
+
+    if (args.size >= 1 && args[0] == "--bench") {
+        print(runBench("."))
+        return
+    }
+
+    if (args.size >= 1 && args[0] == "--neural") {
+        println(engine.neural.modelReport())
+        var samples = listOf("oi", "tchau", "obrigado", "quem é você", "qual a capital do franca", "a água ferve a 100 graus", "calcule 2 + 2")
+        for (var t in samples) {
+            var d = engine.neural.classify(t)
+            println("  [" + t + "] -> " + d.intent.name + " (" + d.source + ", " + String.valueOf(math.roundTo(d.confidence, 2)) + ")")
+        }
+        return
+    }
+
+    if (args.size >= 2 && args[0] == "--once") {
+        var r = engine.respond(args[1])
+        println(r.text)
+        return
+    }
+
+    if (args.size >= 1) {
+        // modo batch (também o único modo útil no native, Kof4j#1230):
+        // cada argumento é uma mensagem respondida em sequência.
+        for (var m in args) {
+            var rb = engine.respond(m)
+            println("você> " + m)
+            println("kof-mind> " + rb.text)
+        }
+        return
+    }
+
+    println("Kof Mind — mente pensante em Kof (sem Transformers)")
+    println("dados em " + home + " — digite 'sair' para terminar, 'ajuda' para os comandos")
+    // Kof4j#1230: no native readLine() devolve null mesmo com stdin; a sessão
+    // vem do arquivo $KOFMIND_HOME/in.txt. No JVM a primeira readLine entrega
+    // a linha assim que Enter é pressionado — ANTES isso não acontecia porque
+    // stdinLines() só retorna no EOF, o que travava o terminal interativo.
+    println("digite sua mensagem e Enter (ou 'sair'):")
+    var line = readLine()
+    if (line == null) {
+        var fileIn = fileLines(home + "/in.txt")
+        if (fileIn.size == 0) {
+            println("até logo.")
+            return
+        }
+        for (var m in fileIn) {
+            var fm = m.trim()
+            if (fm.length() == 0) {
+                continue
+            }
+            if (fm.startsWith("/permitir")) {
+            var pw = fm.split(" ")
+            if (pw.size >= 2) {
+                engine.grant(pw[1])
+                println("kof-mind> Permissão concedida: " + pw[1] + " (nesta sessão).")
+            }
+            continue
+        }
+        if (fm == "sair" || fm == "exit") {
+                var byeF = engine.respond("tchau")
+                println("kof-mind> " + byeF.text)
+                return
+            }
+            var rf = engine.respond(fm)
+            println("kof-mind> " + rf.text)
+        }
+        return
+    }
+    while (line != null) {
+        var t = line.trim()
+        if (t == "sair" || t == "exit") {
+            var bye = engine.respond("tchau")
+            println("kof-mind> " + bye.text)
+            return
+        }
+        if (t == "ajuda" || t == "help") {
+            println(kmHelp())
+        } else if (t.startsWith("/objetivo")) {
+            // agente autônomo: resolve o objetivo em passos, sem guia passo a passo
+            var goal = ""
+            if (t.length() > "/objetivo".length()) {
+                goal = t.substring("/objetivo".length()).trim()
+            }
+            if (goal.length() == 0) {
+                println("uso: /objetivo <o que você quer que eu resolva>")
+            } else {
+                var run = kmAgent(engine, engine.memory).pursue(goal)
+                println("kof-mind> " + run.summary)
+            }
+        } else if (t.startsWith("/permitir")) {
+            var risk = ""
+            var pw = t.split(" ")
+            if (pw.size >= 2) {
+                risk = pw[1]
+            }
+            if (risk.length() == 0) {
+                println("uso: /permitir write|network|exec")
+            } else {
+                engine.grant(risk)
+                println("kof-mind> Permissão concedida: " + risk + " (nesta sessão).")
+            }
+        } else if (t.length() > 0) {
+            var r = engine.respond(t)
+            println("kof-mind> " + r.text)
+        }
+        println("— próxima mensagem (ou 'sair'):")
+        line = readLine()
+    }
+    println("até logo.")
+}

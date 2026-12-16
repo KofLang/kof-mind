@@ -1,0 +1,32 @@
+package kofmind.http
+
+import kofmind.cli.Main
+import kofmind.core.DialogueEngine
+import kofmind.http.HttpApi
+
+// Entrypoint do servidor HTTP (alvo JVM). Separado do CLI para que o binário
+// native — onde kof.web não existe (Kof4j#1159 WEB001) — compile sem servidor.
+//
+//   kof run src/MainServe.kf --serve 8787
+//   kof run src/MainServe.kf --port 8787
+
+main(args: List<String>) {
+    var port = 8787
+    var i = 0
+    while (i < args.size) {
+        var a = args[i]
+        if (a == "--serve" || a == "--port") {
+            if (i + 1 < args.size) {
+                port = math.parseIntOrDefault(args[i + 1], 8787)
+            }
+        } else {
+            var n = math.parseIntOrDefault(a, 0)
+            if (n > 0) {
+                port = n
+            }
+        }
+        i = i + 1
+    }
+    var engine = kmEngine(kmHomeDir())
+    serveApi("127.0.0.1", port, engine)
+}

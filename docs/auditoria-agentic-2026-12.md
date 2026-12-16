@@ -120,3 +120,24 @@ PATH e passou a ser resolvido por `kofmind.kof.bin`.
 - A busca estrutural cobre Kof (.kf) por parser de linha; outras linguagens
   usam o texto (sem AST).
 - O ShellTool limita a 4 argumentos por chamada (argv via `kof.shell`).
+
+---
+
+## Bloqueios do compilador medidos em 16/12 (issues abertas)
+
+| issue | sintoma | contorno aplicado no kof-mind |
+|---|---|---|
+| **Kof4j#1236** (TIME005) | `time.formatInstantIso` não existe no driver native; JVM ok | `dateTimeReply` usa `time.todayIso()` + aritmética de ms (mesmo resultado observável, 3 alvos) |
+| **Kof4j#1237** (native) | `String.charAt(i)` escala com `i` e `+=` com string cresce quadrático: varredura de 20 mil chars = 114 ms native vs 1 ms JVM; `charAt(n-1)` 5 000× = 1 116 ms | `Text.normalize/collapseSpaces/stripPunctuationRuns` e `LivroIndex.splitSentences` reescritos com `List<String>` + join; catálogos do boot (diálogos/corpus/livro) ligáveis por `KOFMIND_*`; no native com os três em 0 o boot é 0,01 s / 7 MB |
+| **Kof4j#1227** (já aberta) | `kof run` não aceita entrada em subpacote (PKG004) | CLI em `kofmind/cli/Main.kf` + entrypoint fino `src/Main.kf` |
+| **Kof4j#1159** (já aberta) | `kof.web` no native (WEB001 `header()`) | servidor HTTP em `kofmind/http/` com entrypoint próprio, fora do grafo do binário nativo |
+
+### Números de boot do binário nativo (1,5 MB, medido)
+
+| catálogos ligados | tempo | RSS |
+|---|---|---|
+| diálogos + corpus + livro | 380 s | 635 MB |
+| diálogos + corpus | 54 s | 116 MB |
+| nenhum (conversa/ensino funcionam) | **0,01 s** | **7 MB** |
+
+No JVM a suíte roda com todos os catálogos carregados e é instantânea.

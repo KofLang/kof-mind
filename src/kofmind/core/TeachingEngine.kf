@@ -1,0 +1,208 @@
+package kofmind.core
+
+import kofmind.core.Text
+
+// TeachingEngine (missão conversacional, Fase E): modo de ensino real.
+//
+// Não é uma resposta decorada: o motor mantém um ROTEIRO por assunto
+// (introdução -> estrutura -> exemplo -> prática) e avança um passo por vez,
+// com estado no ConversationContext. A mesma entrada + mesmo passo devolve a
+// mesma lição (determinístico). Conteúdo técnico é factual e, quando é
+// sintaxe, vem do corpus real do projeto (nunca inventada).
+//
+// Assuntos com roteiro explícito: java, kof, orientacao a objetos.
+// Fora disso: diz o limite e oferece pesquisar — nunca despeja curso inteiro.
+
+record LessonStep(String title, String body, String example, String check)
+
+record LessonPlan(String subject, List<LessonStep> steps)
+
+Bool sameSubject(String a, String b) {
+    var x = normalize(a)
+    var y = normalize(b)
+    if (x.length() == 0 || y.length() == 0) {
+        return false
+    }
+    return x == y || x.contains(y) || y.contains(x)
+}
+
+// roteiro de ensino por assunto (determinístico)
+LessonPlan lessonFor(String subject) {
+    var s = normalize(subject)
+    if (s.contains("java")) {
+        return javaLesson()
+    }
+    if (s.contains("kof")) {
+        return kofLesson()
+    }
+    if (s.contains("orientacao a objetos") || s.contains("orientação a objetos") || s == "poo") {
+        return oopLesson()
+    }
+    return LessonPlan(subject, listOf())
+}
+
+LessonPlan javaLesson() {
+    var steps: List<LessonStep> = listOf()
+    steps.add(LessonStep("estrutura de um programa Java",
+        "Java é uma linguagem fortemente tipada, orientada a objetos e executada sobre a JVM. Todo programa parte de uma classe com um método main, que é o ponto de entrada.",
+        "public class Ola {\n    public static void main(String[] args) {\n        System.out.println(\"Olá\");\n    }\n}",
+        "Consegue dizer o que cada linha do exemplo faz?"))
+    steps.add(LessonStep("variáveis e tipos",
+        "Em Java toda variável tem um tipo fixo: int para inteiros, double para decimais, boolean para verdadeiro/falso, String para texto. O tipo é verificado em tempo de compilação.",
+        "int idade = 30;\ndouble altura = 1.75;\nboolean ativo = true;\nString nome = \"Ana\";",
+        "Qual tipo você usaria para guardar um CPF? (resposta: String, porque tem hífen e pode começar com zero)"))
+    steps.add(LessonStep("condicionais",
+        "O if decide um caminho conforme uma condição booleana; else cobre o caso contrário. Comparações usam == para primitivos e equals para String.",
+        "if (idade >= 18) {\n    System.out.println(\"maior de idade\");\n} else {\n    System.out.println(\"menor de idade\");\n}",
+        "O que imprime se idade for 17?"))
+    steps.add(LessonStep("laços",
+        "for percorre uma sequência quando você sabe o número de repetições; while repete enquanto a condição for verdadeira. O incremento i++ soma 1.",
+        "for (int i = 0; i < 5; i++) {\n    System.out.println(i);\n}",
+        "Quantas vezes o corpo do for acima executa? (resposta: 5)"))
+    steps.add(LessonStep("métodos",
+        "Um método agrupa um comportamento com nome, parâmetros e tipo de retorno. void significa que não devolve valor.",
+        "static int soma(int a, int b) {\n    return a + b;\n}",
+        "O que soma(2, 3) devolve? (resposta: 5)"))
+    steps.add(LessonStep("orientação a objetos",
+        "Uma classe define estado (campos) e comportamento (métodos). O objeto é uma instância da classe; o construtor inicializa os campos.",
+        "class Pessoa {\n    String nome;\n    Pessoa(String nome) {\n        this.nome = nome;\n    }\n    String ola() {\n        return \"Olá, \" + nome;\n    }\n}",
+        "O que new Pessoa(\"Ana\").ola() devolve? (resposta: Olá, Ana)"))
+    return LessonPlan("java", steps)
+}
+
+LessonPlan kofLesson() {
+    var steps: List<LessonStep> = listOf()
+    steps.add(LessonStep("estrutura de um programa Kof",
+        "Kof usa declarações no topo do arquivo: funções e classes. Um record agrupa dados imutáveis; uma função declara o tipo antes do nome.",
+        "record Ponto(Int x, Int y)\n\nString saudacao(String nome) {\n    return \"ola \" + nome\n}",
+        "O que o record Ponto guarda? (resposta: dois inteiros, x e y)"))
+    steps.add(LessonStep("variáveis e inferência",
+        "Dentro de funções, var declara uma variável cujo tipo é inferido do valor. Strings concatenam com + e comparam com == (conteúdo, não referência).",
+        "var n = 2 + 3\nvar s = \"total: \" + String.valueOf(n)",
+        "Qual o valor de s? (resposta: total: 5)"))
+    steps.add(LessonStep("condicionais e laços",
+        "if é expressão e pode devolver valor; for percorre listas com (var x in xs). Listas vêm de listOf(...).",
+        "var xs = listOf(1, 2, 3)\nfor (var x in xs) {\n    println(x)\n}",
+        "Quantos números são impressos? (resposta: 3)"))
+    steps.add(LessonStep("testes",
+        "O bloco test \"nome\" { assert(cond, \"mensagem\") } declara um teste; a mensagem do assert precisa ser literal de string.",
+        "test \"soma simples\" {\n    assert(2 + 2 == 4, \"soma\")\n}",
+        "O teste passa se 2 + 2 == 4?"))
+    return LessonPlan("kof", steps)
+}
+
+LessonPlan oopLesson() {
+    var steps: List<LessonStep> = listOf()
+    steps.add(LessonStep("o que é orientação a objetos",
+        "Orientação a objetos organiza o programa em objetos que juntam dados (estado) e comportamentos (métodos). A classe é o molde; o objeto é a instância.",
+        "class Conta {\n    double saldo = 0;\n    void deposita(double valor) {\n        saldo = saldo + valor;\n    }\n}",
+        "Depois de new Conta().deposita(10), qual o saldo? (resposta: 10)"))
+    steps.add(LessonStep("encapsulamento",
+        "Encapsular é expor só o necessário: campos ficam privados e o acesso acontece por métodos públicos, protegendo as regras de negócio.",
+        "class Conta {\n    private double saldo = 0;\n    public void deposita(double v) {\n        if (v > 0) saldo += v;\n    }\n    public double getSaldo() { return saldo; }\n}",
+        "Por que depositar um valor negativo não altera o saldo? (resposta: o if v > 0 bloqueia)"))
+    steps.add(LessonStep("herança e polimorfismo",
+        "Herança reutiliza um tipo base (extends); polimorfismo permite tratar objetos de subclasses como o tipo base, chamando o comportamento específico de cada um.",
+        "class Animal {\n    String som() { return \"...\"; }\n}\nclass Cachorro extends Animal {\n    String som() { return \"au\"; }\n}",
+        "O que new Cachorro().som() devolve? (resposta: au)"))
+    return LessonPlan("orientacao a objetos", steps)
+}
+
+// aula montada a partir do estado: passo atual do roteiro
+class TeachingEngine {
+    String lesson(String subject, Int step) {
+        var plan = lessonFor(subject)
+        if (plan.steps.size() == 0) {
+            return "Ainda não tenho uma lição montada para '" + subject + "'. Posso pesquisar sobre ele se você quiser — diga 'pesquise sobre " + subject + "' — ou você pode me ensinar o que já sabe."
+        }
+        var idx = step
+        if (idx < 0) {
+            idx = 0
+        }
+        if (idx >= plan.steps.size) {
+            return "Chegamos ao fim da lição de " + plan.subject + ". Quer revisar algum ponto, fazer um exercício ('me passa um exercício') ou começar outro assunto?"
+        }
+        var st = plan.steps[idx]
+        var out = "Passo " + String.valueOf(idx + 1) + " de " + String.valueOf(plan.steps.size()) + " — " + st.title + "\n\n"
+        out += st.body + "\n\n"
+        if (st.example.length() > 0) {
+            out += "Exemplo:\n" + st.example + "\n\n"
+        }
+        out += st.check
+        return out
+    }
+
+    Int stepCount(String subject) {
+        var plan = lessonFor(subject)
+        return plan.steps.size()
+    }
+
+    // resposta a "não entendi": reformula em outro nível, sem repetir igual
+    String clarify(String subject, Int step) {
+        var plan = lessonFor(subject)
+        if (plan.steps.size() == 0) {
+            return "Vou tentar de outro jeito: me diga qual parte ficou confusa que eu explico só ela."
+        }
+        var idx = step
+        if (idx < 0) {
+            idx = 0
+        }
+        if (idx >= plan.steps.size) {
+            idx = plan.steps.size - 1
+        }
+        var st = plan.steps[idx]
+        return "Vamos com calma em '" + st.title + "'. Em uma frase: " + st.body
+            + "\n\nFique com o exemplo primeiro:\n" + st.example
+            + "\n\nAgora me diga o que ficou confuso: a ideia geral ou o código?"
+    }
+
+    // exercício prático para o passo atual
+    String exercise(String subject, Int step) {
+        var plan = lessonFor(subject)
+        if (plan.steps.size() == 0) {
+            return "Para qual assunto você quer o exercício?"
+        }
+        var idx = step
+        if (idx < 0) {
+            idx = 0
+        }
+        if (idx >= plan.steps.size) {
+            idx = plan.steps.size - 1
+        }
+        var st = plan.steps[idx]
+        return "Exercício de " + plan.subject + " (" + st.title + "):\n" + st.check
+    }
+}
+
+test "ensino: java tem roteiro com passo 0 e avança" {
+    var te = TeachingEngine()
+    assert(te.stepCount("java") >= 5, "roteiro de java")
+    var p0 = te.lesson("java", 0)
+    assert(p0.contains("Passo 1 de"), "passo 1")
+    assert(p0.contains("class Ola"), "exemplo real de java")
+    var p1 = te.lesson("java", 1)
+    assert(p1.contains("Passo 2 de"), "passo 2")
+    assert(p1.contains("int idade"), "variaveis")
+}
+
+test "ensino: assunto sem roteiro diz o limite e oferece pesquisa" {
+    var te = TeachingEngine()
+    var r = te.lesson("fotossintese", 0)
+    assert(r.contains("pesquisar"), "oferece pesquisa")
+    assert(r.contains("lição montada") || r.contains("licao montada"), "explica limite")
+}
+
+test "ensino: clarify reformula sem repetir o texto original" {
+    var te = TeachingEngine()
+    var a = te.lesson("java", 1)
+    var b = te.clarify("java", 1)
+    assert(a != b, "não repete literal")
+    assert(b.contains("uma frase") || b.contains("Vamos com calma"), "reformula")
+}
+
+test "ensino: exercício usa o passo atual" {
+    var te = TeachingEngine()
+    var ex = te.exercise("java", 2)
+    assert(ex.contains("Exercício de java"), "titulo")
+    assert(ex.contains("condicionais") || ex.contains("idade"), "tema do passo")
+}

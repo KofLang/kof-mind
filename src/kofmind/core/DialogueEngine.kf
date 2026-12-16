@@ -23,6 +23,7 @@ import kofmind.tools.AuditLog
 import kofmind.neural.Classifier
 import kofmind.tools.EngineeringAgent
 import kofmind.tools.ToolPolicy
+import kofmind.core.TeachingEngine
 
 // Motor de diálogo: interpreta a mensagem, consulta a memória, decide se
 // usa uma ferramenta e compõe a resposta em PT-BR. Toda decisão é explícita
@@ -278,6 +279,19 @@ class DialogueEngine {
             this.episodes.recordTurn(userText, replyE.text, replyE.intent)
             return replyE
         }
+        // INTELIGÊNCIA CONVERSACIONAL: o ato comunicativo (ensino, emoção,
+        // continuidade) tem prioridade sobre o dispatch de forma
+        var act = interpretAct(normalized, intent, this.ctx.activity)
+        var convReply = conversationalReply(act, userText)
+        if (convReply != null) {
+            if (this.session.shouldCompact()) {
+                var compc = this.session.compact()
+                this.episodes.recordSessionSummary(compc.summary)
+            }
+            this.ctx.addAssistant(convReply.text)
+            this.episodes.recordTurn(userText, convReply.text, convReply.intent)
+            return convReply
+        }
         // MULTICONTEXTO: o modo decide o tratamento antes da intenção
         var mode = detectMode(resolved, tokenize(resolved))
         var reply = Reply("", "", "", false)
@@ -298,6 +312,74 @@ class DialogueEngine {
         this.ctx.addAssistant(reply.text)
         this.episodes.recordTurn(userText, reply.text, reply.intent)
         return reply
+    }
+
+    // resposta para os atos comunicativos da camada conversacional.
+    // Devolve null quando o ato deve seguir para o dispatch normal.
+    Reply? conversationalReply(CommunicationAct act, String raw) {
+        var te = TeachingEngine()
+        if (act.intent == "teach_request") {
+            var subject = act.subject
+            if (subject.length() == 0) {
+                if (this.ctx.activity == "teaching" && this.ctx.activitySubject.length() > 0) {
+                    subject = this.ctx.activitySubject
+                } else {
+                    return compose("teach_request", "", false, "Claro, mas sobre o que você quer aprender? Me diga o assunto, por exemplo: 'me ensina java'.")
+                }
+            }
+            // mesmo assunto já em andamento: continua de onde parou; assunto
+            // novo: começa do passo 1
+            var sameLesson = (this.ctx.activity == "teaching" && sameSubject(this.ctx.activitySubject, subject))
+            if (sameLesson == false) {
+                this.ctx.startTeaching(subject)
+            }
+            this.ctx.setTopic(subject)
+            var lesson = te.lesson(this.ctx.activitySubject, this.ctx.activityStep)
+            this.ctx.advanceTeaching()
+            var p = planOf("teach_request", goalForIntent("teach_request"))
+            p = withDirect(p, lesson)
+            return compose("teach_request", "teaching", false, composeResponse(p))
+        }
+        if (act.intent == "continue_lesson") {
+            var subj = this.ctx.activitySubject
+            if (subj.length() == 0) {
+                return compose("clarification", "", false, "Continuar o quê? Ainda não abrimos uma lição nesta conversa. Diga 'me ensina <assunto>'.")
+            }
+            var next = te.lesson(subj, this.ctx.activityStep)
+            this.ctx.advanceTeaching()
+            return compose("continue_lesson", "teaching", false, next)
+        }
+        if (act.intent == "clarify_concept") {
+            var subj2 = this.ctx.activitySubject
+            var step = this.ctx.activityStep - 1
+            if (step < 0) {
+                step = 0
+            }
+            return compose("clarify_concept", "teaching", false, te.clarify(subj2, step))
+        }
+        if (act.intent == "practice") {
+            var subj3 = this.ctx.activitySubject
+            var step3 = this.ctx.activityStep - 1
+            if (step3 < 0) {
+                step3 = 0
+            }
+            if (subj3.length() == 0) {
+                return compose("practice", "", false, "Prática de quê? Me diga o assunto, ex.: 'me passa um exercício de java'.")
+            }
+            return compose("practice", "teaching", false, te.exercise(subj3, step3))
+        }
+        if (act.intent == "emotional_disclosure") {
+            var topic = act.subject
+            if (topic.length() == 0) {
+                topic = "isso"
+            }
+            var body = "Tristeza é um sentimento que vale a pena olhar com calma. Você quer conversar sobre o que ele significa, entender quando ele costuma aparecer, ou falar de algo que está sentindo?"
+            if (normalize(topic) != "tristeza") {
+                body = "Sobre " + topic + ": posso conversar sobre o que você está sentindo, ou entender melhor o assunto. Por onde você prefere começar?"
+            }
+            return compose("emotional_disclosure", "", false, body)
+        }
+        return null
     }
 
     // pedido de engenharia: analisa projeto, git, testes, busca de símbolo

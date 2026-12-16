@@ -1,0 +1,261 @@
+package kofmind.core
+
+import kofmind.core.Text
+import kofmind.core.Intent
+
+// Conversational Intelligence (missão de inteligência conversacional, Fase B).
+//
+// Camada PRAGMÁTICA sobre o classificador de intenção. O classificador diz a
+// FORMA ("é uma afirmação"); esta camada decide o ATO comunicativo usando a
+// forma + o estado da conversa.
+//
+// Distinção obrigatória (nunca tratar como equivalentes):
+//   teach_request  "me ensina java" / "quero que você me ensine"
+//   learning_goal  "quero aprender java"
+//   explain        "explique java" / "me explica java"
+//   learn (armazenar)  "aprenda que java é ..." / "guarde que ..."
+//
+// A presença da palavra "aprenda" NÃO basta para decidir armazenamento: sem
+// "que" e com objetivo de ensino ("quero aprender X") é ensino.
+//
+// A camada é determinística e auditável: devolve CommunicationAct com a
+// intenção principal, secundárias e o motivo da decisão.
+
+record CommunicationAct(
+    String intent,
+    List<String> secondary,
+    String subject,
+    Double confidence,
+    String reason
+)
+
+Bool startsAny(List<String> tokens, List<String> words) {
+    if (tokens.size == 0) {
+        return false
+    }
+    var first = tokens[0]
+    var second = ""
+    if (tokens.size > 1) {
+        second = tokens[1]
+    }
+    if (words.contains(first)) {
+        return true
+    }
+    return words.contains(first + " " + second)
+}
+
+// "me ensina", "me ensine", "ensina-me", "quero que voce me ensine",
+// "pode me ensinar", "me da uma aula"
+Bool isTeachPhrase(String n) {
+    return n.contains("me ensina") || n.contains("me ensine") || n.contains("me ensinar")
+        || n.contains("ensina-me") || n.contains("me da uma aula") || n.contains("me de uma aula")
+        || n.contains("quero que voce me ensine") || n.contains("quero que você me ensine")
+        || n.contains("pode me ensinar") || n.contains("me explica") || n.contains("me explique")
+        || n.startsWith("explique ") || n.startsWith("explica ")
+}
+
+// "quero aprender X", "eu quero aprender", "gostaria de aprender"
+Bool isLearningGoalPhrase(String n) {
+    return n.contains("quero aprender") || n.contains("queria aprender")
+        || n.contains("gostaria de aprender") || n.contains("estou aprendendo")
+        || n.contains("quero estudar") || n.contains("quero estudar sobre")
+}
+
+// armazenamento explícito: "aprenda que", "guarde que", "lembre que",
+// "anote que", "aprenda:". O verbo de memória exige um complemento factual
+// ("que ...", "o seguinte", ou um conector explícito).
+Bool isStorePhrase(String n) {
+    var verbs = listOf("aprenda", "lembre", "anote", "grave", "memorize", "guarde", "salve")
+    for (var v in verbs) {
+        if (n.startsWith(v + " que ") || n.startsWith(v + " o seguinte") || n.startsWith(v + " isso")
+            || n.startsWith(v + ": ") || n == v) {
+            return true
+        }
+    }
+    return false
+}
+
+// "aprenda X", "estude X": verbo de memória/estudo SEM "que ..." — pedido de
+// aprendizado sobre X, não armazenamento de um fato
+Bool isBareMemoryVerb(String n) {
+    var verbs = listOf("aprenda", "quero aprender", "aprender", "estude", "estudar")
+    for (var v in verbs) {
+        if (n.startsWith(v + " ") || n.startsWith(v)) {
+            if (n.startsWith(v + " que ") == false) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// continuação de uma atividade didática em andamento
+Bool isContinuePhrase(String n) {
+    return n == "continua" || n == "continuar" || n == "continue" || n.contains("continue de onde")
+        || n.contains("continua de onde") || n.contains("vamos continuar") || n.contains("prossegue")
+        || n.contains("prossiga") || n.contains("pode continuar") || n.contains("segue")
+        || n.contains("mais um exemplo") || n.contains("outro exemplo") || n.contains("me da outro")
+}
+
+// pedido de exercício / teste
+Bool isPracticePhrase(String n) {
+    return n.contains("exercicio") || n.contains("exercício") || n.contains("exercicios")
+        || n.contains("quero praticar") || n.contains("me testa") || n.contains("me teste")
+        || n.contains("me passa um exercicio") || n.contains("me dar um exercicio")
+        || n.contains("quiz") || n.contains("desafio")
+}
+
+// não entendi / explica melhor
+Bool isClarifyPhrase(String n) {
+    return n == "nao entendi" || n == "não entendi" || n.contains("nao entendi")
+        || n.contains("não entendi") || n.contains("como assim") || n.contains("explica melhor")
+        || n.contains("me explica melhor") || n.contains("nao ficou claro")
+        || n.contains("não ficou claro") || n.contains("confuso")
+}
+
+// o usuário corrigiu a interação anterior, mas pediu a mesma coisa
+Bool isCorrectionWithReask(String n) {
+    return (n.contains("mas quero que") || n.contains("eu quero que") || n.contains("eu pedi")
+        || n.contains("nao foi isso") || n.contains("não foi isso") || n.contains("eu quis dizer"))
+        && (n.contains("ensina") || n.contains("ensine") || n.contains("explica") || n.contains("explique")
+            || n.contains("aprender") || n.contains("ensinar"))
+}
+
+// conteúdo emocional: declaração de sentimento
+Bool isEmotionalPhrase(String n) {
+    var emos = listOf("tristeza", "triste", "feliz", "felicidade", "ansioso", "ansiedade", "medo",
+        "raiva", "cansado", "cansaco", "cansação", "sozinho", "solidão", "solidao", "deprimido",
+        "depressao", "estressado", "estresse", "preocupado", "preocupação", "frustrado", "alegria")
+    for (var e in emos) {
+        if (n == e || n.startsWith(e + " ") || n.contains(" estou " + e) || n.contains(" me sinto " + e)
+            || n.contains(" sou " + e) || n.contains(" estou muito " + e)) {
+            return true
+        }
+    }
+    return false
+}
+
+// extrai o assunto de uma frase de ensino/aprendizagem
+String subjectOf(String n) {
+    var scaffolds = listOf("cara ", "por favor ", "mas ", "entao ", "então ", "eu ", "simplesmente ")
+    var work = n
+    var changed = true
+    while (changed) {
+        changed = false
+        for (var s in scaffolds) {
+            if (work.startsWith(s)) {
+                work = work.substring(s.length())
+                changed = true
+            }
+        }
+    }
+    var phrases = listOf("me ensine", "me ensina", "me ensinar", "me explique", "me explica",
+        "quero que voce me ensine", "quero que você me ensine", "pode me ensinar",
+        "quero aprender", "queria aprender", "eu quero aprender", "gostaria de aprender",
+        "quero estudar sobre", "quero estudar", "explique", "explica", "ensine", "ensina", "aprenda",
+        "me ensine a", "me ensina a")
+    for (var p in phrases) {
+        if (work.startsWith(p)) {
+            work = work.substring(p.length())
+        }
+    }
+    // remove "sobre", "de", artigos à esquerda
+    var toks = work.trim().split(" ")
+    var kept: List<String> = listOf()
+    for (var t in toks) {
+        if (t == "sobre" || t == "de" || t == "a" || t == "o" || t == "que" || t == "" || t == "?") {
+            continue
+        }
+        kept.add(t)
+    }
+    var out = ""
+    var first = true
+    for (var k in kept) {
+        if (first) {
+            first = false
+            out = k
+        } else {
+            out += " " + k
+        }
+    }
+    return out.trim()
+}
+
+// ATO comunicativo principal. Determinístico; a ordem é a prioridade.
+// ctx = intenção classificada pelo núcleo (forma)
+// activity = atividade em andamento ("teaching" ou "")
+CommunicationAct interpretAct(String normalized, Intent ruled, String activity) {
+    var n = normalized
+    // 1) armazenamento explícito tem prioridade sobre ensino quando o verbo
+    //    vem com complemento factual ("aprenda que X é Y")
+    if (isStorePhrase(n)) {
+        return CommunicationAct("learn", listOf(), subjectOf(n), 0.95, "verbo de memoria + complemento factual")
+    }
+    // "aprenda java" (verbo de memória SEM complemento factual): não é
+    // armazenamento de um fato — é pedido de aprendizado sobre o assunto
+    if (isBareMemoryVerb(n)) {
+        var subjBare = subjectOf(n)
+        if (subjBare.length() > 0) {
+            return CommunicationAct("teach_request", listOf("learning_goal"), subjBare, 0.8,
+                "verbo de memoria sem complemento factual -> ensino")
+        }
+        return CommunicationAct("teach_request", listOf(), "", 0.7, "verbo de memoria sem complemento nem assunto")
+    }
+    // 2) correção que reapresenta o pedido de ensino: mantém o objetivo
+    if (isCorrectionWithReask(n)) {
+        return CommunicationAct("teach_request", listOf("correction"), subjectOf(n), 0.9, "correcao com re-pedido de ensino")
+    }
+    // 3) pedido de ensino
+    if (isTeachPhrase(n)) {
+        var subj = subjectOf(n)
+        var sec: List<String> = listOf()
+        if (isPracticePhrase(n)) {
+            sec.add("practice")
+        }
+        if (subj.length() == 0 && activity == "teaching") {
+            // "me ensina" sem assunto, com aula em andamento -> continua
+            return CommunicationAct("continue_lesson", sec, "", 0.85, "ensino sem assunto + atividade ativa")
+        }
+        if (subj.length() == 0) {
+            return CommunicationAct("teach_request", sec, "", 0.8, "pedido de ensino sem assunto (pedir assunto)")
+        }
+        return CommunicationAct("teach_request", sec, subj, 0.92, "pedido de ensino com assunto")
+    }
+    // 4) objetivo de aprendizagem ("quero aprender X")
+    if (isLearningGoalPhrase(n)) {
+        var subj = subjectOf(n)
+        var sec: List<String> = listOf("learning_goal")
+        if (isPracticePhrase(n)) {
+            sec.add("practice")
+        }
+        return CommunicationAct("teach_request", sec, subj, 0.9, "objetivo de aprendizagem -> ensino")
+    }
+    // 5) prática
+    if (isPracticePhrase(n)) {
+        var t = subjectOf(n)
+        if (t.length() == 0) {
+            t = ""
+        }
+        return CommunicationAct("practice", listOf(), t, 0.85, "pedido de exercicio")
+    }
+    // 6) continuação
+    if (isContinuePhrase(n)) {
+        if (activity == "teaching") {
+            return CommunicationAct("continue_lesson", listOf(), "", 0.9, "continuacao de atividade ativa")
+        }
+        return CommunicationAct("clarification", listOf(), "", 0.6, "continuacao sem atividade (pedir contexto)")
+    }
+    // 7) esclarecimento
+    if (isClarifyPhrase(n)) {
+        if (activity == "teaching") {
+            return CommunicationAct("clarify_concept", listOf(), "", 0.9, "nao entendi durante ensino")
+        }
+        return CommunicationAct("clarification", listOf(), "", 0.7, "pedido de esclarecimento")
+    }
+    // 8) emoção
+    if (isEmotionalPhrase(n)) {
+        return CommunicationAct("emotional_disclosure", listOf(), subjectOf(n), 0.8, "declaracao emocional")
+    }
+    // 9) forma do núcleo
+    return CommunicationAct(ruled.name, listOf(), "", 0.6, "forma do classificador")
+}

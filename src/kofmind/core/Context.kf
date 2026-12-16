@@ -10,6 +10,14 @@ class ConversationContext {
     String topic
     String userName
     Int turnCount
+    // estado estruturado do diálogo (Fase C da missão conversacional):
+    // atividade em andamento ("teaching" ou ""), objetivo do usuário,
+    // assunto da atividade, passo didático atual e pendências
+    String activity
+    String activitySubject
+    Int activityStep
+    String goal
+    String pending
 
     constructor(UserName_: String) {
         recentUser = listOf()
@@ -17,6 +25,30 @@ class ConversationContext {
         topic = ""
         userName = UserName_
         turnCount = 0
+        activity = ""
+        activitySubject = ""
+        activityStep = 0
+        goal = ""
+        pending = ""
+    }
+
+    // inicia ou retoma a atividade didática
+    void startTeaching(String subject) {
+        this.activity = "teaching"
+        if (subject.length() > 0) {
+            this.activitySubject = subject
+        }
+        this.activityStep = 0
+    }
+
+    void advanceTeaching() {
+        this.activityStep = this.activityStep + 1
+    }
+
+    void endActivity() {
+        this.activity = ""
+        this.activitySubject = ""
+        this.activityStep = 0
     }
 
     void addUser(String text) {

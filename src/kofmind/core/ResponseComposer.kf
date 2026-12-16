@@ -1,0 +1,106 @@
+package kofmind.core
+
+// ResponsePlanner + ResponseComposer (missão conversacional, Fase D).
+//
+// Em vez de concatenar frases soltas em cada ramo, a resposta é um PLANO
+// estruturado (intenção, objetivo comunicativo, resposta direta, explicação,
+// exemplo, evidência, ressalva, próximo passo, nível). O compositor monta o
+// texto a partir do plano — e o mesmo plano sempre gera o mesmo texto.
+
+record ResponsePlan(
+    String intent,
+    String communicativeGoal,
+    String directAnswer,
+    String explanation,
+    String example,
+    String evidence,
+    String caveat,
+    String followUp,
+    String detailLevel,   // "compact" | "normal" | "didactic"
+    Double confidence,
+    String source
+)
+
+ResponsePlan planOf(String intent, String goal) {
+    return ResponsePlan(intent, goal, "", "", "", "", "", "", "normal", 0.8, "")
+}
+
+ResponsePlan withDirect(ResponsePlan p, String direct) {
+    return ResponsePlan(p.intent, p.communicativeGoal, direct, p.explanation, p.example, p.evidence, p.caveat, p.followUp, p.detailLevel, p.confidence, p.source)
+}
+
+// monta o texto: só as partes presentes, na ordem do plano; nada de template
+// fixo repetido — se o plano não tem exemplo, não aparece "Exemplo:"
+String composeResponse(ResponsePlan p) {
+    var out = ""
+    if (p.directAnswer.length() > 0) {
+        out = p.directAnswer
+    }
+    if (p.explanation.length() > 0) {
+        out = appendBlock(out, p.explanation)
+    }
+    if (p.example.length() > 0) {
+        out = appendBlock(out, "Exemplo:\n" + p.example)
+    }
+    if (p.evidence.length() > 0) {
+        out = appendBlock(out, p.evidence)
+    }
+    if (p.caveat.length() > 0) {
+        out = appendBlock(out, p.caveat)
+    }
+    if (p.followUp.length() > 0) {
+        out = appendBlock(out, p.followUp)
+    }
+    return out
+}
+
+String appendBlock(String acc, String part) {
+    if (acc.length() == 0) {
+        return part
+    }
+    return acc + "\n\n" + part
+}
+
+// estrutura recomendada por tipo (o que o plano deve preencher)
+String goalForIntent(String intent) {
+    if (intent == "teach_request" || intent == "continue_lesson" || intent == "practice") {
+        return "ensinar progressivamente"
+    }
+    if (intent == "emotional_disclosure") {
+        return "acolher e abrir espaco"
+    }
+    if (intent == "ask") {
+        return "responder direto, explicar se ajuda"
+    }
+    if (intent == "opinion") {
+        return "posicao fundamentada"
+    }
+    if (intent == "correction" || intent == "clarification") {
+        return "retomar o fio"
+    }
+    return "responder"
+}
+
+test "plano: compositor monta só as partes presentes" {
+    var p = planOf("ask", "responder")
+    p = withDirect(p, "Paris.")
+    var s = composeResponse(p)
+    assert(s == "Paris.", "só a resposta direta")
+}
+
+test "plano: com explicação e exemplo, blocos separados" {
+    var p = planOf("teach_request", "ensinar")
+    p = withDirect(p, "Java roda na JVM.")
+    var p2 = ResponsePlan(p.intent, p.communicativeGoal, p.directAnswer, "É tipada.", "int x = 1;", "", "", "Quer seguir?", "didactic", 0.9, "aula")
+    var s = composeResponse(p2)
+    assert(s.contains("Java roda na JVM."), "direta")
+    assert(s.contains("É tipada."), "explicação")
+    assert(s.contains("Exemplo:\nint x = 1;"), "exemplo")
+    assert(s.contains("Quer seguir?"), "próximo passo")
+}
+
+test "plano: determinístico (mesmo plano, mesmo texto)" {
+    var p = planOf("ask", "x")
+    p = withDirect(p, "a")
+    assert(composeResponse(p) == composeResponse(p), "igual")
+}

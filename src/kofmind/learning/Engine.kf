@@ -8,6 +8,7 @@ import kofmind.memory.MemoryStore
 import kofmind.research.Provider
 import kofmind.research.ProviderHit
 import kofmind.research.Safety
+import kofmind.tools.Runtime
 
 // AutonomousLearningEngine: orquestra a aquisição de conhecimento por inteiro,
 // centrada no classificador de intenção e nas ferramentas existentes — sem LLM.
@@ -71,10 +72,25 @@ class AutonomousLearningEngine {
     kofmind.research.SearchProvider provider
     Bool hasProvider
 
+    ToolPolicy policy
+    Bool hasPolicy
+
     constructor(MemoryStore store, LearningProfile profile) {
         this.store = store
         this.profile = profile
         this.hasProvider = false
+        this.policy = ToolPolicy()
+        this.hasPolicy = false
+    }
+
+    // com política central: a aprovação humana é registrada nela e o modo
+    // assisted pausa a consolidação até a aprovação
+    constructor(MemoryStore store, LearningProfile profile, ToolPolicy policy) {
+        this.store = store
+        this.profile = profile
+        this.hasProvider = false
+        this.policy = policy
+        this.hasPolicy = true
     }
 
     // injeta o coletor real (Wikipédia) no runtime; testes usam FakeProvider
@@ -175,6 +191,29 @@ class AutonomousLearningEngine {
             return LearningOutcome(false, subject, "inconclusive", accepted.size, rejected, 0, "", listOf(), 0,
                 "evidencias aceitas nao atingiram a confianca minima")
         }
+        // aprovação humana: pausa ANTES de persistir. 'assisted' sempre pausa;
+        // qualquer modo com requireHumanApproval pausa. Assim conhecimento
+        // aprendido não é gravado sem o usuário ver a síntese e aprovar.
+        var needsApproval = this.profile.learningMode == "assisted" || this.profile.requireHumanApproval
+        if (modeOverride == "approve") {
+            needsApproval = false
+        }
+        if (needsApproval) {
+            var synthGate = synthesisOf(subject, accepted)
+            if (modeOverride == "reject") {
+                // rejeitar descarta TODAS as pendencias do assunto (inclusive a
+                // da chamada anterior) e nao cria nova
+                removeAllPending(this.store, subject)
+                return LearningOutcome(false, subject, "rejected-by-user", accepted.size, rejected, contradictions,
+                    synthGate, listOf(), 0, "sintese rejeitada pelo usuario; nada foi persistido")
+            }
+            var pending = pendingApproval(this.store, subject, synthGate, accepted.size)
+            if (this.hasPolicy) {
+                this.policy.requestApproval("persistir conhecimento sobre " + subject + " (" + String.valueOf(units.size) + " unidades)")
+            }
+            return LearningOutcome(false, subject, "awaiting-approval", accepted.size, rejected, contradictions,
+                synthGate, listOf(), 0, "aguardando aprovacao humana (modo " + this.profile.learningMode + ")")
+        }
         // persistência: confirmada pelo store (nunca declara salvo sem prova)
         var persisted = persistUnits(this.store, units)
         // validação por recuperação (sem copiar a síntese)
@@ -254,6 +293,51 @@ String synthesisOf(String subject, List<ProviderHit> accepted) {
     return out
 }
 
+// ---- aprovação humana (kind knowledge_pending) ----
+// A síntese fica persistida como pendente, nunca como conhecimento; só a
+// aprovação a converte em unidades.
+String pendingApproval(MemoryStore store, String subject, String synthesis, Int sources) {
+    var text = "PENDING|assunto=" + subject + "|fontes=" + String.valueOf(sources) + "|sintese=" + synthesis
+    var e = store.remember("knowledge_pending", text, subject, "learning-engine", 0.5, "pending", false)
+    return e.id
+}
+
+record PendingKnowledge(Bool found, String id, String subject, Int sources, String synthesis)
+
+PendingKnowledge findPending(MemoryStore store, String subject) {
+    var key = normalizeTextOf(subject)
+    for (var e in store.byKind("knowledge_pending")) {
+        var topic = normalizeTextOf(e.topic)
+        if (topic == key || topic.contains(key) || key.contains(topic)) {
+            return PendingKnowledge(true, e.id, e.topic,
+                math.parseIntOrDefault(fieldValue(e.text, "fontes="), 0), fieldValue(e.text, "sintese="))
+        }
+    }
+    return PendingKnowledge(false, "", subject, 0, "")
+}
+
+// remove todas as pendencias do assunto (rejeicao)
+Int removeAllPending(MemoryStore store, String subject) {
+    var key = normalizeTextOf(subject)
+    var removed = 0
+    for (var e in store.byKind("knowledge_pending")) {
+        var topic = normalizeTextOf(e.topic)
+        if (topic == key || topic.contains(key) || key.contains(topic)) {
+            if (store.forget(e.id)) {
+                removed = removed + 1
+            }
+        }
+    }
+    return removed
+}
+
+Bool removePending(MemoryStore store, String id) {
+    if (id.length() == 0) {
+        return false
+    }
+    return store.forget(id)
+}
+
 // ---- registro do ciclo de aprendizagem (kind episodic_learning) ----
 MemoryEntry recordCycle(MemoryStore store, LearningRecord r) {
     var text = "LEARN|assunto=" + r.subject + "|outcome=" + r.outcome + "|fontes=" + String.valueOf(r.acceptedSources)
@@ -268,10 +352,26 @@ record LearnedStatus(Bool found, String subject, String outcome, Int sources, Do
 LearnedStatus learnedStatus(MemoryStore store, String subject) {
     // busca direta por kind (o rank geral pode ser dominado pelas unidades de
     // conhecimento e empurrar o registro para fora dos 10 primeiros)
+    // o registro mais RECENTE vence (um ciclo 'awaiting-approval' seguido de
+    // 'complete' apos a aprovacao deve reportar 'complete')
     var key = normalizeTextOf(subject)
+    var bestId = ""
     for (var e in store.byKind("episodic_learning")) {
         if (normalizeTextOf(e.topic).contains(key) || key.contains(normalizeTextOf(e.topic))) {
-            return statusFromEntry(e, subject)
+            if (bestId.length() == 0) {
+                bestId = e.id
+            } else {
+                var best = entryById(store, bestId)
+                if (best != null && e.ts >= best.ts) {
+                    bestId = e.id
+                }
+            }
+        }
+    }
+    if (bestId.length() > 0) {
+        var found = entryById(store, bestId)
+        if (found != null) {
+            return statusFromEntry(found, subject)
         }
     }
     var hits = store.search(subject, 10)
@@ -291,6 +391,15 @@ LearnedStatus learnedStatus(MemoryStore store, String subject) {
         }
     }
     return LearnedStatus(false, subject, "", 0, 0.0, 0, "", "nao registrei aprendizagem sobre este assunto")
+}
+
+MemoryEntry? entryById(MemoryStore store, String id) {
+    for (var e in store.items) {
+        if (e.id == id) {
+            return e
+        }
+    }
+    return null
 }
 
 String normalizeTextOf(String s) {

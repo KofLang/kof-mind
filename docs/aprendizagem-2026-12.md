@@ -63,9 +63,9 @@ limitação em vez de inventar.
 
 - A coleta real usa a Wikipédia PT-BR (único provedor aberto medido
   disponível); assuntos fora dela resultam em "insufficient", não invenção.
-- learningMode assisted/autonomous têm gating implementado; a aprovação
-  humana intermédia (requireHumanApproval) existe no perfil mas o fluxo
-  conversacional ainda persiste sem parada — próximo incremento.
+- learningMode assisted/autonomous e requireHumanApproval agora PAUSAM a
+  consolidação: a síntese é persistida como `knowledge_pending`, nunca como
+  conhecimento, e o usuário decide com "sim"/"não". Ver seção abaixo.
 - O tipo fino da unidade (risco/mitigação/exemplo) é por regra simples sobre
   o título da fonte.
 
@@ -82,3 +82,33 @@ limitação em vez de inventar.
 - `kofmind.learning`: 5 arquivos, 0 falhas (Profile 4, Planning 6,
   Consolidation 4, Benchmark 10, Engine via integração).
 - Nenhuma falha de lógica de aprendizagem, memória, neural ou ferramentas.
+
+## Aprovação humana na consolidação (incremento 17/12)
+
+O perfil `assisted` (ou qualquer modo com `requireHumanApproval`) pausa
+**antes** de persistir. A síntese é guardada como `knowledge_pending` — não é
+conhecimento — e a decisão do usuário a converte ou a descarta:
+
+| decisão | efeito |
+|---|---|
+| `approve` | persiste as unidades e registra o ciclo `complete` |
+| `reject` | remove TODAS as pendências do assunto, nada é gravado |
+| silêncio | a pendência fica recuperável entre sessões |
+
+Medido pelo CLI (`KOFMIND_LEARNING_MODE=assisted`, Wikipédia ao vivo):
+
+```
+me ensina fotossintese -> Pesquisei sobre fotossintese e preparei esta sintese
+                          (nada foi gravado ainda): ...
+sim                    -> Guardei o conhecimento sobre fotossintese (10 unidades).
+ja aprendeu?           -> Sim, aprendi. complete, 10 fontes, validacao 100/100.
+```
+
+Defeitos achados e corrigidos nesta fatia:
+- a pendência do ciclo anterior não era removida ao rejeitar (vazava)
+- `já aprendeu?` relatava o ciclo **antigo** (`awaiting-approval`) depois de
+  aprovar; agora o ciclo mais recente do assunto vence.
+
+Testes: `learning/ApprovalTests.kf` (6) e `core/ApprovalConversationTest.kf`
+(4), cobrindo pausa, persistência da pendência, approve, reject, decisão
+indevida e estado final consistente.

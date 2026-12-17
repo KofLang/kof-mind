@@ -149,7 +149,26 @@ DialogueEngine kmEngine(String home) {
     // (Wikipédia) injetado. Pergunta simples vira ciclo de pesquisa/consolidação.
     var learnOn = config.env("KOFMIND_LEARNING")
     if (learnOn == null || learnOn != "0") {
-        var le = AutonomousLearningEngine(store, defaultProfile())
+        // modo de aprendizagem configurável: KOFMIND_LEARNING_MODE
+        // (on_demand | assisted | autonomous | disabled). assisted pausa a
+        // consolidação para o usuário aprovar a síntese.
+        var prof = defaultProfile()
+        var modeEnv = config.env("KOFMIND_LEARNING_MODE")
+        if (modeEnv != null && validateProfile(
+                LearningProfile(modeEnv, prof.researchDepth, prof.minimumSources, prof.maximumSources,
+                    prof.maximumResearchIterations, prof.minimumRelevance, prof.minimumConfidence,
+                    prof.persistAutomatically, prof.requireHumanApproval, prof.allowKnowledgeInference,
+                    prof.refreshPolicy, prof.knowledgeTTLms, prof.maxMemoryPerTopic)).length() == 0) {
+            var gate = prof.requireHumanApproval
+            if (modeEnv == "assisted") {
+                gate = true
+            }
+            prof = LearningProfile(modeEnv, prof.researchDepth, prof.minimumSources, prof.maximumSources,
+                prof.maximumResearchIterations, prof.minimumRelevance, prof.minimumConfidence,
+                prof.persistAutomatically, gate, prof.allowKnowledgeInference,
+                prof.refreshPolicy, prof.knowledgeTTLms, prof.maxMemoryPerTopic)
+        }
+        var le = AutonomousLearningEngine(store, prof)
         le.useProvider(WikipediaPtBrProvider())
         engine.useLearning(le)
     }

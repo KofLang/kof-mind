@@ -330,6 +330,24 @@ class DialogueEngine {
         if (act.intent == "learn") {
             return learn(raw)
         }
+        // decisao de aprovacao pendente: sim/aprovo -> persiste; nao/rejeito -> descarta
+        if (this.ctx.pending.startsWith("approval:") && this.learning != null) {
+            var decision = approvalDecision(normalize(raw))
+            if (decision == "approve" || decision == "reject") {
+                var subj = this.ctx.pending.substring("approval:".length())
+                this.ctx.pending = ""
+                if (decision == "approve") {
+                    var oa = this.learning.learn(raw, subj, "approve")
+                    var ra = LearningRecord(subj, "aprovado pelo usuario", listOf("web"), oa.accepted, oa.rejected,
+                        oa.contradictions, oa.synthesis, oa.persistedIds, 0.8, oa.outcome, time.now(), oa.validationScore)
+                    recordCycle(this.memory, ra)
+                    return compose("learning", "learning", false, "Guardei o conhecimento sobre " + subj + " ("
+                        + String.valueOf(oa.persistedIds.size) + " unidade(s)).")
+                }
+                this.learning.learn(raw, subj, "reject")
+                return compose("learning", "learning", false, "Ok, descartei a síntese sobre " + subj + ". Nada foi guardado.")
+            }
+        }
         // "você aprendeu X?" / "já aprendeu?" -> registro real do ciclo
         if (isLearningStatusQuery(normalize(raw)) && this.learning != null) {
             return learningStatusReply(raw)
@@ -451,6 +469,20 @@ class DialogueEngine {
         this.learning = engine
     }
 
+    // decisao de aprovacao: "sim", "pode guardar", "aprovo" / "não", "descarta"
+    String approvalDecision(String n) {
+        var t = n.trim()
+        if (t == "sim" || t == "pode" || t == "pode guardar" || t == "aprovo" || t == "aprovado"
+            || t == "sim pode" || t == "sim, pode" || t == "guarda" || t == "salva") {
+            return "approve"
+        }
+        if (t == "nao" || t == "não" || t == "nao guarda" || t == "não guarda" || t == "rejeito"
+            || t == "descarta" || t == "nao, descarta" || t == "não, descarta" || t == "cancela") {
+            return "reject"
+        }
+        return ""
+    }
+
     // "você aprendeu X?", "já aprendeu?"
     Bool isLearningStatusQuery(String n) {
         return n.contains("voce aprendeu") || n.contains("você aprendeu") || n.contains("ja aprendeu")
@@ -479,6 +511,13 @@ class DialogueEngine {
             outcome.validationScore)
         recordCycle(this.memory, rec)
         var body = ""
+        if (outcome.outcome == "awaiting-approval") {
+            // pausa: mostra a sintese e pede a decisao; nada foi gravado
+            body = "Pesquisei sobre " + cleanSubject + " e preparei esta sintese (nada foi gravado ainda):\n\n"
+                + outcome.synthesis + "\n\nPosso guardar esse conhecimento? Responda 'sim' para aprovar ou 'não' para descartar."
+            this.ctx.pending = "approval:" + cleanSubject
+            return compose("learning-approval", "learning", false, body)
+        }
         if (outcome.outcome == "complete") {
             body = "Aprendi sobre " + cleanSubject + " (" + String.valueOf(outcome.persistedIds.size)
                 + " unidade(s) de conhecimento, " + String.valueOf(outcome.accepted) + " fonte(s) aceita(s)).\n\n"

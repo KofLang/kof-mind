@@ -1,0 +1,103 @@
+package kofmind.learning
+
+import kofmind.learning.Profile
+import kofmind.learning.Engine
+import kofmind.learning.LearningBenchTest
+import kofmind.learning.Consolidation
+import kofmind.memory.MemoryStore
+import kofmind.research.ProviderHit
+import kofmind.tools.Runtime
+
+// Aprovacao humana na consolidacao (requireHumanApproval / modo assisted).
+// A sintese pendente nunca vira conhecimento sem aprovacao explicita.
+
+MemoryStore apprStore(String d) {
+    Directory("/tmp/" + d).createDirectories()
+    deleteIfExists("/tmp/" + d + "/memory.jsonl")
+    var s = MemoryStore("/tmp/" + d)
+    s.load()
+    return s
+}
+
+FakeProvider apprProvider() {
+    var hits: List<ProviderHit> = listOf()
+    hits.add(ProviderHit("Prompt injection", "https://pt.wikipedia.org/wiki/Prompt_injection",
+        "Prompt injection e uma tecnica de ataque que insere instrucoes maliciosas prompt injection no conteudo."))
+    hits.add(ProviderHit("Prompt injection indireta", "https://owasp.org/pi",
+        "Na injecao indireta de prompt injection o ataque vem de conteudo externo prompt injection lido."))
+    return FakeProvider(hits)
+}
+
+LearningProfile assistedProfile() {
+    return LearningProfile("assisted", "standard", 2, 12, 5, 0.7, 0.75, false, true, false, "on_request", 1000L, 10)
+}
+
+test "aprovacao: modo assisted pausa antes de persistir" {
+    var s = apprStore("km-ap1")
+    var e = AutonomousLearningEngine(s, assistedProfile())
+    e.useProvider(apprProvider())
+    var o = e.learn("aprenda pi", "prompt injection", "")
+    println("AP1 " + o.outcome + " saved=" + String.valueOf(o.persistedIds.size))
+    assert(o.outcome == "awaiting-approval", "aguardando")
+    assert(o.persistedIds.size == 0, "nada persistido")
+    assert(s.byKind("knowledge").size == 0, "memoria limpa")
+    assert(s.byKind("knowledge_pending").size == 1, "pendente guardada")
+    assert(o.synthesis.length() > 0, "sintese para o usuario ver")
+}
+
+test "aprovacao: pendente e recuperavel entre sessoes" {
+    var s = apprStore("km-ap2")
+    var e = AutonomousLearningEngine(s, assistedProfile())
+    e.useProvider(apprProvider())
+    e.learn("aprenda pi", "prompt injection", "")
+    var s2 = MemoryStore("/tmp/km-ap2")
+    s2.load()
+    var p = findPending(s2, "prompt injection")
+    assert(p.found, "pendente sobreviveu a recarga")
+    assert(p.sources >= 2, "guarda o numero de fontes")
+    assert(p.synthesis.contains("Prompt injection"), "guarda a sintese")
+}
+
+test "aprovacao: approve persiste" {
+    var s = apprStore("km-ap3")
+    var e = AutonomousLearningEngine(s, assistedProfile())
+    e.useProvider(apprProvider())
+    e.learn("aprenda pi", "prompt injection", "")
+    var o2 = e.learn("aprovado", "prompt injection", "approve")
+    println("AP3 " + o2.outcome + " saved=" + String.valueOf(o2.persistedIds.size))
+    assert(o2.outcome == "complete", "persistiu apos aprovacao")
+    assert(o2.persistedIds.size >= 1, "unidades salvas")
+    assert(s.byKind("knowledge").size >= 1, "conhecimento no store")
+}
+
+test "aprovacao: reject descarta e nao persiste nada" {
+    var s = apprStore("km-ap4")
+    var e = AutonomousLearningEngine(s, assistedProfile())
+    e.useProvider(apprProvider())
+    e.learn("aprenda pi", "prompt injection", "")
+    var o2 = e.learn("rejeito", "prompt injection", "reject")
+    println("AP4 " + o2.outcome)
+    assert(o2.outcome == "rejected-by-user", "rejeitado")
+    assert(o2.persistedIds.size == 0, "nada salvo")
+    assert(s.byKind("knowledge").size == 0, "memoria limpa")
+    assert(findPending(s, "prompt injection").found == false, "pendencia removida")
+}
+
+test "aprovacao: on_demand sem exigencia persiste direto" {
+    var s = apprStore("km-ap5")
+    var e = AutonomousLearningEngine(s, defaultProfile())
+    e.useProvider(apprProvider())
+    var o = e.learn("aprenda pi", "prompt injection", "")
+    assert(o.outcome == "complete", "persistiu")
+    assert(s.byKind("knowledge_pending").size == 0, "sem pendencia")
+}
+
+test "aprovacao: requireHumanApproval em qualquer modo pausa" {
+    var s = apprStore("km-ap6")
+    var p = LearningProfile("autonomous", "standard", 2, 12, 5, 0.7, 0.75, true, true, false, "on_request", 1000L, 10)
+    var e = AutonomousLearningEngine(s, p)
+    e.useProvider(apprProvider())
+    var o = e.learn("aprenda pi", "prompt injection", "")
+    assert(o.outcome == "awaiting-approval", "autonomous com aprovacao pausa")
+    assert(s.byKind("knowledge").size == 0, "nada salvo antes")
+}

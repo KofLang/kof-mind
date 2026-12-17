@@ -1,0 +1,77 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.learning.Engine
+import kofmind.learning.Profile
+import kofmind.learning.LearningBenchTest
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.research.ProviderHit
+import kofmind.runtime.Fs
+
+// Fluxo conversacional de aprovacao: assisted pausa, mostra a sintese e espera
+// "sim"/"nao"; nada e gravado sem a decisao.
+
+DialogueEngine apprEng(String d) {
+    var dir = "/tmp/" + d + "-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    var e = DialogueEngine(s, reg, AuditLog(dir), "mel")
+    var prof = LearningProfile("assisted", "standard", 2, 12, 5, 0.7, 0.75, false, true, false, "on_request", 1000L, 10)
+    var le = AutonomousLearningEngine(s, prof)
+    var hits: List<ProviderHit> = listOf()
+    hits.add(ProviderHit("Prompt injection", "https://pt.wikipedia.org/wiki/Prompt_injection",
+        "Prompt injection e uma tecnica de ataque que insere instrucoes maliciosas prompt injection no conteudo."))
+    hits.add(ProviderHit("Prompt injection indireta", "https://owasp.org/pi",
+        "Na injecao indireta de prompt injection o ataque vem de conteudo externo prompt injection lido."))
+    le.useProvider(FakeProvider(hits))
+    e.useLearning(le)
+    return e
+}
+
+test "conversa: assisted pede aprovacao e nao grava antes" {
+    var e = apprEng("km-ca1")
+    var r = e.respond("me ensina prompt injection")
+    println("CA1 [" + r.intent + "] " + r.text.substring(0, math.min(100, r.text.length())))
+    assert(r.intent == "learning-approval", "pede aprovacao")
+    assert(r.text.contains("Posso guardar"), "pergunta")
+    assert(r.text.contains("nada foi gravado"), "avisa")
+}
+
+test "conversa: 'sim' aprova e persiste" {
+    var e = apprEng("km-ca2")
+    e.respond("me ensina prompt injection")
+    var r = e.respond("sim")
+    println("CA2 [" + r.intent + "] " + r.text)
+    assert(r.text.contains("Guardei o conhecimento"), "persistiu")
+    var q = e.respond("já aprendeu?")
+    println("CA2Q [" + q.intent + "] " + q.text.substring(0, math.min(90, q.text.length())))
+    assert(q.text.contains("Sim, aprendi"), "registro do ciclo mais recente")
+    assert(q.text.contains("awaiting-approval") == false, "nao relata estado antigo")
+}
+
+test "conversa: 'não' descarta sem gravar" {
+    var e = apprEng("km-ca3")
+    e.respond("me ensina prompt injection")
+    var r = e.respond("não")
+    println("CA3 [" + r.intent + "] " + r.text)
+    assert(r.text.contains("descartei"), "descartou")
+    var q = e.respond("já aprendeu?")
+    assert(q.text.contains("Sim, aprendi") == false, "nada aprendido")
+}
+
+test "conversa: decisao indevida nao consome a pendencia" {
+    var e = apprEng("km-ca4")
+    e.respond("me ensina prompt injection")
+    var r = e.respond("talvez depois")
+    var noApprove = r.text.contains("Guardei") == false
+    var noReject = r.text.contains("descartei") == false
+    assert(noApprove, "nao aprovou")
+    assert(noReject, "nao descartou")
+}

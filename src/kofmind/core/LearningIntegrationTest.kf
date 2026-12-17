@@ -73,7 +73,27 @@ test "fluxo 15: assunto desconhecido sem fontes e honesto" {
     assert(s.byKind("knowledge").size == 0, "nada salvo")
 }
 
-test "fluxo: sem motor de aprendizagem, licao local preservada" {
+test "status: nunca diz 'aprendi' quando nao conseguiu" {
+    var dir = "/tmp/km-li6-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    var e = DialogueEngine(s, reg, AuditLog(dir), "mel")
+    var le = AutonomousLearningEngine(s, defaultProfile())
+    var vazio: List<ProviderHit> = listOf()
+    le.useProvider(FakeProvider(vazio))
+    e.useLearning(le)
+    e.respond("me ensina assuntoinexistentexyz")
+    var r = e.respond("ja aprendeu?")
+    println("LI6 " + r.text.substring(0, math.min(80, r.text.length())))
+    assert(r.text.contains("Sim, aprendi") == false, "nao mente sobre sucesso")
+    assert(r.text.contains("Tentei aprender") || r.text.contains("Ainda não aprendi"), "honesto")
+}
+
+test "sem motor de aprendizagem, licao local preservada" {
     var dir = "/tmp/km-li5-" + String.valueOf(time.now())
     Directory(dir).createDirectories()
     deleteIfExists(dir + "/memory.jsonl")

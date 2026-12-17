@@ -512,9 +512,18 @@ class DialogueEngine {
         if (st.found == false) {
             return compose("learning-status", "", false, "Ainda não aprendi sobre " + subject + ". Quer que eu pesquise agora? Diga 'me ensina " + subject + "'.")
         }
-        var body = "Sim, aprendi sobre " + subject + ". Resultado: " + st.outcome
+        var valNote = "validação de recuperação " + String.valueOf(st.validation) + "/100"
+        if (st.validation == 0 && st.outcome != "complete") {
+            valNote = "nada foi persistido (aprendizagem " + st.outcome + "), então não há conhecimento recuperável ainda"
+        }
+        var okOutcome = st.outcome == "complete" || st.outcome == "partial"
+        var head = "Sim, aprendi sobre "
+        if (okOutcome == false) {
+            head = "Tentei aprender sobre "
+        }
+        var body = head + subject + ". Resultado: " + st.outcome
             + ", " + String.valueOf(st.sources) + " fonte(s), confiança " + String.valueOf(math.roundTo(st.confidence, 2))
-            + ", validação de recuperação " + String.valueOf(st.validation) + "/100. Limitações: " + st.limitations + "."
+            + ", " + valNote + ". Limitações: " + st.limitations + "."
         return compose("learning-status", "learning", false, body)
     }
 

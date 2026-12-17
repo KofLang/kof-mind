@@ -174,7 +174,12 @@ String subjectOf(String n) {
     var toks = work.trim().split(" ")
     var kept: List<String> = listOf()
     for (var t in toks) {
-        if (t == "sobre" || t == "de" || t == "a" || t == "o" || t == "que" || t == "" || t == "?" || t.contains("?")) {
+        // remove só o scaffolding à esquerda ("me ensina X"); preposições
+        // internas ("risoto de cogumelos") fazem parte do assunto
+        if (kept.size == 0 && (t == "sobre" || t == "de" || t == "a" || t == "o" || t == "que" || t == "")) {
+            continue
+        }
+        if (t == "" || t == "?" || t.contains("?")) {
             continue
         }
         kept.add(t)

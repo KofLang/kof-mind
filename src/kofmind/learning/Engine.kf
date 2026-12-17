@@ -266,6 +266,14 @@ MemoryEntry recordCycle(MemoryStore store, LearningRecord r) {
 record LearnedStatus(Bool found, String subject, String outcome, Int sources, Double confidence, Int validation, String when, String limitations)
 
 LearnedStatus learnedStatus(MemoryStore store, String subject) {
+    // busca direta por kind (o rank geral pode ser dominado pelas unidades de
+    // conhecimento e empurrar o registro para fora dos 10 primeiros)
+    var key = normalizeTextOf(subject)
+    for (var e in store.byKind("episodic_learning")) {
+        if (normalizeTextOf(e.topic).contains(key) || key.contains(normalizeTextOf(e.topic))) {
+            return statusFromEntry(e, subject)
+        }
+    }
     var hits = store.search(subject, 10)
     for (var h in hits) {
         if (h.entry.kind == "episodic_learning" && h.score >= 0.35) {
@@ -283,6 +291,48 @@ LearnedStatus learnedStatus(MemoryStore store, String subject) {
         }
     }
     return LearnedStatus(false, subject, "", 0, 0.0, 0, "", "nao registrei aprendizagem sobre este assunto")
+}
+
+String normalizeTextOf(String s) {
+    return collapseRt(s.toLowerCase()).trim()
+}
+
+String collapseRt(String s) {
+    var parts: List<String> = listOf()
+    var lastSpace = false
+    for (var ch in s.toCharArray()) {
+        if (ch == ' ' || ch == '\t' || ch == '\n') {
+            if (lastSpace == false) {
+                parts.add(" ")
+            }
+            lastSpace = true
+        } else {
+            parts.add(String.valueOf(ch))
+            lastSpace = false
+        }
+    }
+    return joinStringsOf(parts)
+}
+
+String joinStringsOf(List<String> parts) {
+    var out = ""
+    for (var p in parts) {
+        out += p
+    }
+    return out
+}
+
+LearnedStatus statusFromEntry(MemoryEntry e, String subject) {
+    var outcome = fieldValue(e.text, "outcome=")
+    var sources = math.parseIntOrDefault(fieldValue(e.text, "fontes="), 0)
+    var conf = math.parseDoubleOrDefault(fieldValue(e.text, "conf="), 0.0)
+    var vscore = math.parseIntOrDefault(fieldValue(e.text, "validacao="), 0)
+    var when = time.todayIso()
+    var lim = "sem limitacoes registradas"
+    if (outcome != "complete") {
+        lim = "aprendizagem " + outcome + "; pode faltar cobertura"
+    }
+    return LearnedStatus(true, subject, outcome, sources, conf, vscore, when, lim)
 }
 
 String entitiesOfField(String entities, String key) {

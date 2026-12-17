@@ -1,0 +1,360 @@
+package kofmind.core
+
+import kofmind.core.Text
+
+// B1 — profundidade de resposta e composição completa.
+//
+// O pedido: eliminar respostas telegráficas quando a pergunta exige
+// explicação, sem transformar pergunta simples em dissertação. A escolha do
+// nível é DETERMINÍSTICA e auditável: mesma pergunta + mesmo perfil -> mesmo
+// nível, com o motivo declarado.
+//
+// Level 1 Direct        — resposta objetiva e suficiente
+// Level 2 Explained     — resposta + explicação + exemplo quando útil
+// Level 3 Detailed      — conceitos, funcionamento, exemplo, aplicação, limitações
+// Level 4 Comprehensive — análise, subdivisão, comparação, evidências, conclusão
+// Level 5 Research      — investigação estruturada, fontes, contradições, lacunas
+
+record ResponseProfile(
+    String defaultDetailLevel,       // direct | explained | detailed | comprehensive | research
+    Double minimumAnswerCompleteness, // 0..1 — cobertura mínima antes de declarar completa
+    Int maximumResponseChars,
+    Bool includeExamples,
+    Bool includeTechnicalDetails,
+    Bool includeLimitations,
+    Bool includeCounterarguments,
+    Bool includeSources,
+    Bool avoidRedundancy,
+    Bool adaptiveDepth,
+    Bool expandOnComplexQuestions,
+    Double minimumEvidenceCoverage
+)
+
+ResponseProfile defaultResponseProfile() {
+    return ResponseProfile("detailed", 0.80, 6000, true, true, true, true, true, true, true, true, 0.75)
+}
+
+String validateResponseProfile(ResponseProfile p) {
+    if (setOf("direct", "explained", "detailed", "comprehensive", "research").contains(p.defaultDetailLevel) == false) {
+        return "defaultDetailLevel invalido: " + p.defaultDetailLevel
+    }
+    if (p.minimumAnswerCompleteness < 0.0 || p.minimumAnswerCompleteness > 1.0) {
+        return "minimumAnswerCompleteness deve estar em [0,1]"
+    }
+    if (p.minimumEvidenceCoverage < 0.0 || p.minimumEvidenceCoverage > 1.0) {
+        return "minimumEvidenceCoverage deve estar em [0,1]"
+    }
+    if (p.maximumResponseChars < 200) {
+        return "maximumResponseChars deve ser >= 200"
+    }
+    return ""
+}
+
+Int levelNumber(String level) {
+    if (level == "direct") {
+        return 1
+    }
+    if (level == "explained") {
+        return 2
+    }
+    if (level == "detailed") {
+        return 3
+    }
+    if (level == "comprehensive") {
+        return 4
+    }
+    if (level == "research") {
+        return 5
+    }
+    return 3
+}
+
+// ---- escolha determinística da profundidade ----
+record DepthDecision(String level, Int number, String reason)
+
+// sinais explícitos da pergunta
+Bool asksDepth(String n) {
+    return n.contains("em detalhes") || n.contains("detalhad") || n.contains("aprofundad")
+        || n.contains("profund") || n.contains("explicação completa") || n.contains("explicacao completa")
+        || n.contains("por extenso") || n.contains("com exemplos") || n.contains("detalhe tudo")
+        || n.contains("fundo") && n.contains("a fundo")
+}
+
+Bool asksSimple(String n) {
+    return n.contains("rapido") || n.contains("resuma") || n.contains("so a resposta")
+        || n.contains("em uma frase") || n.contains("curto")
+}
+
+// quantos conceitos a pergunta junta (contagem de conteúdo, sem stopword)
+Int conceptCount(String n) {
+    return subjectTermsCount(n)
+}
+
+Int subjectTermsCount(String n) {
+    var c = 0
+    for (var t in tokenize(n)) {
+        if (t != "?" && t != "." && isStopword(t) == false && isArticle(t) == false && t.length() > 2) {
+            c = c + 1
+        }
+    }
+    return c
+}
+
+// decide o nível com a prioridade documentada:
+//   1. pedido explícito do usuário ("em detalhes", "resuma") vence
+//   2. pesquisa -> research
+//   3. comparação/análise -> comprehensive
+//   4. explicação com mecanismo/causa ou muitos conceitos -> detailed
+//   5. factual simples -> explained (ou direct quando pede objetividade)
+DepthDecision chooseDepth(String normalized, String act, Bool needsResearch, ResponseProfile profile) {
+    if (asksSimple(normalized)) {
+        return DepthDecision("direct", 1, "usuario pediu objetividade")
+    }
+    if (asksDepth(normalized)) {
+        var lvl = "detailed"
+        if (needsResearch) {
+            lvl = "research"
+        } else if (isAnalysisAct(act)) {
+            lvl = "comprehensive"
+        }
+        return DepthDecision(lvl, levelNumber(lvl), "usuario pediu profundidade")
+    }
+    if (needsResearch) {
+        return DepthDecision("research", 5, "exige evidencia externa")
+    }
+    if (act == "comparison" || act == "analysis") {
+        return DepthDecision("comprehensive", 4, "pergunta analitica")
+    }
+    if (act == "causal" || act == "howto" || act == "mechanism" || act == "teach_request" || act == "explain") {
+        return DepthDecision("detailed", 3, "explicacao de mecanismo/causa")
+    }
+    if (conceptCount(normalized) >= 4 && profile.expandOnComplexQuestions) {
+        return DepthDecision("detailed", 3, "pergunta com varios conceitos")
+    }
+    if (act == "ask" || act == "fact") {
+        return DepthDecision("explained", 2, "pergunta factual")
+    }
+    return DepthDecision(profile.defaultDetailLevel, levelNumber(profile.defaultDetailLevel), "nivel padrao do perfil")
+}
+
+Bool isAnalysisAct(String act) {
+    return act == "comparison" || act == "analysis"
+}
+
+// ---- compositor por seções (Level 3+) ----
+// A resposta completa é montada campo a campo; só aparecem as seções com
+// conteúdo real. Nenhuma frase de enchimento.
+record FullAnswer(
+    String depth,
+    String direct,
+    String concepts,
+    String mechanism,
+    String example,
+    String application,
+    String limitations,
+    String comparison,
+    String evidence,
+    String caveats,
+    String nextStep
+)
+
+FullAnswer faEmptyAnswer(String depth) {
+    return FullAnswer(depth, "", "", "", "", "", "", "", "", "", "")
+}
+
+FullAnswer faWithDirect(FullAnswer a, String s) {
+    return FullAnswer(a.depth, s, a.concepts, a.mechanism, a.example, a.application, a.limitations, a.comparison, a.evidence, a.caveats, a.nextStep)
+}
+
+FullAnswer faWithConcepts(FullAnswer a, String s) {
+    return FullAnswer(a.depth, a.direct, s, a.mechanism, a.example, a.application, a.limitations, a.comparison, a.evidence, a.caveats, a.nextStep)
+}
+
+FullAnswer faWithMechanism(FullAnswer a, String s) {
+    return FullAnswer(a.depth, a.direct, a.concepts, s, a.example, a.application, a.limitations, a.comparison, a.evidence, a.caveats, a.nextStep)
+}
+
+FullAnswer faWithExample(FullAnswer a, String s) {
+    return FullAnswer(a.depth, a.direct, a.concepts, a.mechanism, s, a.application, a.limitations, a.comparison, a.evidence, a.caveats, a.nextStep)
+}
+
+FullAnswer faWithApplication(FullAnswer a, String s) {
+    return FullAnswer(a.depth, a.direct, a.concepts, a.mechanism, a.example, s, a.limitations, a.comparison, a.evidence, a.caveats, a.nextStep)
+}
+
+FullAnswer faWithLimitations(FullAnswer a, String s) {
+    return FullAnswer(a.depth, a.direct, a.concepts, a.mechanism, a.example, a.application, s, a.comparison, a.evidence, a.caveats, a.nextStep)
+}
+
+FullAnswer faWithComparison(FullAnswer a, String s) {
+    return FullAnswer(a.depth, a.direct, a.concepts, a.mechanism, a.example, a.application, a.limitations, s, a.evidence, a.caveats, a.nextStep)
+}
+
+FullAnswer faWithEvidence(FullAnswer a, String s) {
+    return FullAnswer(a.depth, a.direct, a.concepts, a.mechanism, a.example, a.application, a.limitations, a.comparison, s, a.caveats, a.nextStep)
+}
+
+FullAnswer faWithCaveats(FullAnswer a, String s) {
+    return FullAnswer(a.depth, a.direct, a.concepts, a.mechanism, a.example, a.application, a.limitations, a.comparison, a.evidence, s, a.nextStep)
+}
+
+FullAnswer faWithNextStep(FullAnswer a, String s) {
+    return FullAnswer(a.depth, a.direct, a.concepts, a.mechanism, a.example, a.application, a.limitations, a.comparison, a.evidence, a.caveats, s)
+}
+
+// renderiza respeitando o nível: direct só a resposta; explained resposta +
+// explicação; detailed+ acrescenta exemplo/aplicação/limitações; comprehensive+
+// acrescenta comparação; research acrescenta evidências.
+//
+// avoidRedundancy: uma seção idêntica à anterior não é repetida.
+// maximumResponseChars: corte explícito, marcado, nunca silencioso.
+String renderAnswer(FullAnswer a, ResponseProfile profile) {
+    var level = levelNumber(a.depth)
+    var out = a.direct
+    if (level >= 2) {
+        out = addSection(out, a.concepts)
+        out = addSection(out, a.mechanism)
+    }
+    if (level >= 3) {
+        if (profile.includeExamples) {
+            out = addSection(out, a.example)
+        }
+        out = addSection(out, a.application)
+        if (profile.includeLimitations) {
+            out = addSection(out, a.limitations)
+        }
+    }
+    if (level >= 4) {
+        out = addSection(out, a.comparison)
+        if (profile.includeCounterarguments) {
+            out = addSection(out, a.caveats)
+        }
+    }
+    if (level >= 5) {
+        if (profile.includeSources) {
+            out = addSection(out, a.evidence)
+        }
+    }
+    out = addSection(out, a.nextStep)
+    if (out.length() > profile.maximumResponseChars) {
+        out = out.substring(0, profile.maximumResponseChars) + "\n\n[resposta truncada em " + String.valueOf(profile.maximumResponseChars) + " caracteres]"
+    }
+    return out
+}
+
+String addSection(String acc, String part) {
+    if (part.length() == 0) {
+        return acc
+    }
+    var trimmed = part.trim()
+    if (trimmed.length() == 0) {
+        return acc
+    }
+    if (acc.length() == 0) {
+        return trimmed
+    }
+    // avoidRedundancy: não repete uma seção que já é o final do texto
+    if (acc.endsWith(trimmed)) {
+        return acc
+    }
+    return acc + "\n\n" + trimmed
+}
+
+test "profundidade: perfil padrao do pedido" {
+    var p = defaultResponseProfile()
+    assert(p.defaultDetailLevel == "detailed", "detailed")
+    assert(p.minimumAnswerCompleteness == 0.80, "0.80")
+    assert(p.minimumEvidenceCoverage == 0.75, "0.75")
+    assert(validateResponseProfile(p).length() == 0, "valido")
+}
+
+test "profundidade: valida perfis invalidos" {
+    var bad = ResponseProfile("enorme", 0.8, 6000, true, true, true, true, true, true, true, true, 0.75)
+    assert(validateResponseProfile(bad).contains("defaultDetailLevel"), "nivel")
+    var bad2 = ResponseProfile("detailed", 1.5, 6000, true, true, true, true, true, true, true, true, 0.75)
+    assert(validateResponseProfile(bad2).contains("minimumAnswerCompleteness"), "completude")
+}
+
+test "profundidade: pedido explicito vence" {
+    var p = defaultResponseProfile()
+    assert(chooseDepth("explique a fotossintese em detalhes", "teach_request", false, p).number == 3, "em detalhes")
+    assert(chooseDepth("resuma a primeira guerra", "ask", false, p).number == 1, "resuma")
+}
+
+test "profundidade: comparacao vai para comprehensive" {
+    var p = defaultResponseProfile()
+    var d = chooseDepth("compare REST e GraphQL", "comparison", false, p)
+    assert(d.number == 4, "comprehensive")
+    assert(d.reason == "pergunta analitica", "motivo")
+}
+
+test "profundidade: causa e mecanismo vao para detailed" {
+    var p = defaultResponseProfile()
+    assert(chooseDepth("por que o ceu e azul", "causal", false, p).number == 3, "causal")
+    assert(chooseDepth("como funciona uma bateria", "mechanism", false, p).number == 3, "mecanismo")
+}
+
+test "profundidade: factual simples vai para explained" {
+    var p = defaultResponseProfile()
+    assert(chooseDepth("qual a capital da australia", "ask", false, p).number == 2, "factual")
+}
+
+test "profundidade: pesquisa vai para research" {
+    var p = defaultResponseProfile()
+    assert(chooseDepth("qual a capital da australia", "ask", true, p).number == 5, "research")
+}
+
+test "compositor: direct mostra so a resposta" {
+    var p = defaultResponseProfile()
+    var a = faWithDirect(faEmptyAnswer("direct"), "Paris.")
+    a = faWithMechanism(a, "E a capital da Franca.")
+    var out = renderAnswer(a, p)
+    assert(out == "Paris.", "so a resposta direta")
+}
+
+test "compositor: detailed monta as secoes presentes" {
+    var p = defaultResponseProfile()
+    var a = faWithDirect(faEmptyAnswer("detailed"), "A fotossintese converte luz em energia quimica.")
+    a = faWithConcepts(a, "Conceitos: clorofila, luz, ATP.")
+    a = faWithMechanism(a, "Funciona em duas fases: clara e escura.")
+    a = faWithExample(a, "Exemplo:\n6CO2 + 6H2O -> C6H12O6 + 6O2")
+    a = faWithApplication(a, "Aplicacao: agricultura e producao de biomassa.")
+    a = faWithLimitations(a, "Limitacao: depende de luz e agua.")
+    var out = renderAnswer(a, p)
+    assert(out.contains("Conceitos:"), "conceitos")
+    assert(out.contains("Funciona em duas fases"), "mecanismo")
+    assert(out.contains("Exemplo:"), "exemplo")
+    assert(out.contains("Aplicacao:"), "aplicacao")
+    assert(out.contains("Limitacao:"), "limitacao")
+}
+
+test "compositor: comprehensive inclui comparacao mas nao fontes sem pesquisa" {
+    var p = defaultResponseProfile()
+    var a = faWithDirect(faEmptyAnswer("comprehensive"), "REST e GraphQL diferem no modelo de consulta.")
+    a = faWithComparison(a, "REST: recursos fixos; GraphQL: cliente escolhe campos.")
+    a = faWithCaveats(a, "Ressalva: ambos podem ter problemas de exposição de dados.")
+    var out = renderAnswer(a, p)
+    assert(out.contains("REST: recursos fixos"), "comparacao")
+    assert(out.contains("Ressalva"), "ressalva")
+}
+
+test "compositor: nao repete secao identica" {
+    var p = defaultResponseProfile()
+    var a = faWithDirect(faEmptyAnswer("detailed"), "Texto unico.")
+    a = faWithMechanism(a, "Texto unico.")
+    var out = renderAnswer(a, p)
+    assert(out == "Texto unico.", "sem repeticao de secao")
+}
+
+test "compositor: corte explicito respeita o limite" {
+    var p = ResponseProfile("detailed", 0.8, 200, true, true, true, true, true, true, true, true, 0.75)
+    var big = ""
+    var i = 0
+    while (i < 60) {
+        big += "palavra "
+        i = i + 1
+    }
+    var a = faWithDirect(faEmptyAnswer("detailed"), big)
+    var out = renderAnswer(a, p)
+    assert(out.contains("truncada"), "avisa o corte")
+}

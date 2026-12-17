@@ -1,0 +1,70 @@
+# Aprendizagem autônoma — 16/12/2026
+
+> branch `lab` · commits `191ce26`, `c9a23f4`
+> tudo medido executando o código e o CLI com a Wikipédia real.
+
+## O que foi reutilizado (nada duplicado)
+
+| componente existente | uso |
+|---|---|
+| `research/Provider` (`SearchProvider`, `ProviderHit`) | coletor injetável — Wikipédia no runtime, FakeProvider nos testes |
+| `research/Safety` (`looksLikeInjection`, `sanitizeExternalText`) | conteúdo externo é DADO; injeção não vira conhecimento nem instrução |
+| `memory/MemoryStore` (`remember`, `search`, `byKind`) | persistência confirmada (kinds `knowledge`, `episodic_learning`) |
+| `core/ConversationalIntelligence` | ato `teach_request` aciona a aquisição |
+| `core/DialogueEngine` | orquestração conversacional |
+
+## Módulos novos (`kofmind.learning`)
+
+- **Profile.kf** — todos os parâmetros do pedido (learningMode on_demand,
+  researchDepth standard, minimumSources 2, maximumSources 12,
+  maximumResearchIterations 5, minimumRelevance 0.70, minimumConfidence 0.75,
+  persistAutomatically, requireHumanApproval, allowKnowledgeInference,
+  refreshPolicy, knowledgeTTL, maxMemoryPerTopic), validateProfile e
+  independência de fonte por URL normalizada.
+- **Planning.kf** — decomposição em subtemas (prompt injection: definição,
+  mecanismo, direta, indireta, ataques a agentes, exfiltração, isolamento,
+  mitigação, testes) e relevância real com componentes explícitos
+  (tema/frase/cobertura). OGM, novela e astronomia são rejeitados como
+  irrelevantes para "prompt injection".
+- **Consolidation.kf** — Evidence com tipo e estado (candidate/supported/
+  verified/disputed/rejected/outdated), KnowledgeUnit com proveniência e
+  versão, deduplicação, atualização versionada (a antiga é preservada).
+  Persistência só conta como salva depois de reler o id no store.
+- **Engine.kf** — ciclo completo: lacuna, plano, coleta, relevância,
+  consolidação, persistência confirmada, validação por recuperação,
+  registro (episodic_learning); learnedStatus lê o registro real.
+- **LearningBenchTest.kf** — 10 cenários do pedido com coletor determinístico.
+
+## Prova pelo CLI real (`kof run src/Main.kf`, Wikipédia ao vivo)
+
+```
+me ensina fotossintese -> Aprendi sobre fotossintese (10 unidades, 10 fontes aceitas)
+ja aprendeu?           -> Sim, aprendi sobre fotossintese. complete, 10 fontes,
+                          confianca 0.8, validacao 100/100.
+
+me ensina kubectl      -> Nao consegui aprender sobre kubectl: pesquisa nao
+                          retornou fontes.
+ja aprendeu?           -> Tentei aprender sobre kubectl. insufficient, 0 fontes,
+                          nada foi persistido.
+```
+
+A Wikipédia PT não tem "kubectl" (medido: totalhits=0) — o agente declarou a
+limitação em vez de inventar.
+
+## Defeitos achados pela validação real (corrigidos)
+
+| sintoma | causa | correção |
+|---|---|---|
+| "já aprendeu?" dizia "Sim, aprendi" após falha total | status não distinguia sucesso de tentativa | "Tentei aprender" quando outcome não é complete/partial |
+| assunto perdia preposição ("risoto de cogumelos" para "risoto cogumelos") | filtro removia "de" em qualquer posição | só remove scaffolding à esquerda |
+| após 10 unidades, "já aprendeu?" dizia "não aprendi" | as unidades knowledge empatavam e empurravam o registro fora dos 10 | learnedStatus busca direto por kind + tópico |
+
+## Limites honestos
+
+- A coleta real usa a Wikipédia PT-BR (único provedor aberto medido
+  disponível); assuntos fora dela resultam em "insufficient", não invenção.
+- learningMode assisted/autonomous têm gating implementado; a aprovação
+  humana intermédia (requireHumanApproval) existe no perfil mas o fluxo
+  conversacional ainda persiste sem parada — próximo incremento.
+- O tipo fino da unidade (risco/mitigação/exemplo) é por regra simples sobre
+  o título da fonte.

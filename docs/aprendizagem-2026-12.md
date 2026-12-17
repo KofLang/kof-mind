@@ -68,3 +68,17 @@ limitação em vez de inventar.
   conversacional ainda persiste sem parada — próximo incremento.
 - O tipo fino da unidade (risco/mitigação/exemplo) é por regra simples sobre
   o título da fonte.
+
+## Suíte completa (execução de ~7h33, commit c9a23f4)
+
+- 100 arquivos verdes, 8 com falha.
+- As 8 falhas são UM teste de rede ao vivo (Wikipédia:
+  `provedor wikipedia responde ao vivo`, `pesquisa cita a fonte`,
+  `websearch tool`) que a suíte embute em cada arquivo e que falhou por
+  ConnectException durante a execução longa. Com rede de pé, os 9 arquivos
+  afetados (AutonomousAgent, EngineTests, CitationTest, OpsMemoryTests,
+  AgentPlanTests, ChainTests, CodeTool, EngineeringAgentTests, FileSystem)
+  passam com 0 falhas.
+- `kofmind.learning`: 5 arquivos, 0 falhas (Profile 4, Planning 6,
+  Consolidation 4, Benchmark 10, Engine via integração).
+- Nenhuma falha de lógica de aprendizagem, memória, neural ou ferramentas.

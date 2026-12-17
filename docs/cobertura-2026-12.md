@@ -86,3 +86,50 @@ aparece é falha de composição/roteamento, não de rede.
 - Sem LLM, sem Transformers, sem banco de respostas prontas.
 - O classificador de intenção continua o ponto de entrada.
 - Determinismo: toda escolha de profundidade e de rota é por regra explícita.
+---
+
+## Resultado das fatias B1–B5 (medido, 17/12)
+
+| fatia | entrega | commit |
+|---|---|---|
+| B1 | `ResponseDepth` (Levels 1–5) + `FullAnswer`/`renderAnswer` + `ResponseProfile` | `ed51d67` |
+| B2+B3 | atos `comparison`/`causal`/`howto`/`mechanism`/`analysis`; `stripDepthModifiers`; `research` só com verbo; `observeFact` não grava imperativo | `409d8ee` |
+| B4+B5 | `KnowledgeCoverageAnalyzer` integrado ao fallback + benchmark de rubricas | `8c36d9d` |
+
+### Antes → depois, pelo CLI real (as mesmas perguntas da auditoria)
+
+| pergunta | antes | agora |
+|---|---|---|
+| compare REST e GraphQL | `fact` → gravava *"Compare rest é graphql"* | `comparison` → pede critérios, oferece pesquisa; **nada gravado** |
+| por que o céu é azul? | "Não sei ... (assunto desconhecido)" | `causal` → explica a lacuna e oferece pesquisa do mecanismo |
+| como configurar um servidor nginx? | idem | `howto` → pede o procedimento verificado ou oferece documentação |
+| como funciona uma bateria? | idem | `mechanism` |
+| o que é uma árvore binária de busca? | `research` → "O que você quer que eu pesquise?" | `ask` normal |
+| explique a fotossíntese em detalhes | lição *"fotossintese em detalhes"* | assunto limpo → usa o que já sabe / aprende |
+| vantagens e desvantagens de energia solar | `ask` genérico | `analysis` |
+
+### Medições
+
+- **Auditoria (antes):** 12 perguntas — 1 correta, 11 com defeito de rota/
+  composição; 1 delas **gravava fato falso** na memória.
+- **Benchmark de rubricas (depois, sem rede):** 15/15 PASS — intenção 0
+  falhas, conteúdo 0, defeito 0 (`bench/CoverageBench.kf`).
+- **Regressão:** ConversationSuite, TranscriptFixes, EngineTests,
+  CoverageEngineTest, ApprovalConversation — `0 failed of 385`.
+
+### Limites honestos desta entrega
+
+- Os atos analíticos **respondem com o que há na memória**; quando não há,
+  oferecem pesquisa em vez de inventar. A resposta completa nível 3–5 depende
+  de conhecimento/pesquisa real; os níveis estão implementados e testados,
+  mas só ficam ricos quando a fonte existe.
+- `renderAnswer` já corta por limite e evita redundância; a seção de evidências
+  só aparece em nível 5 (pesquisa), então respostas locais não citam fontes
+  externas — por desenho.
+- A pesquisa adaptativa por lacuna (parâmetros `researchDepth`,
+  `minimumSubtopicCoverage`, `stopWhenSufficient`, retomada) **não entrou**
+  neste incremento: é a próxima fatia e exige integrar
+  `AutonomousLearningEngine` ao caminho de pergunta comum sem duplicar
+  `DeepResearch`.
+- Recuperação híbrida (sinônimos/relações) também ficou para depois; hoje a
+  busca é lexical com cobertura por tipo.

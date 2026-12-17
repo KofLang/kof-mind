@@ -75,3 +75,11 @@ test "auditoria: comparação com conhecimento registrado cita o que sabe" {
     var r = e.respond("compare REST e GraphQL")
     assert(r.text.contains("REST") || r.text.contains("Graphql") || r.text.contains("comparação"), "menciona os elementos")
 }
+
+test "auditoria: assunto preserva grafia original (acentos e caixa)" {
+    var e = covEng("km-cv7")
+    var r1 = e.respond("por que o céu é azul?")
+    var r2 = e.respond("compare REST e GraphQL")
+    assert(r1.text.contains("céu"), "acento preservado na causal")
+    assert(r2.text.contains("REST"), "caixa preservada na comparacao")
+}

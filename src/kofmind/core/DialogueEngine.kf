@@ -1037,10 +1037,45 @@ class DialogueEngine {
             return compose("ask", "websearch", false, src)
     }
 
+    // recupera a grafia original do assunto a partir da frase do usuário:
+    // remove o mesmo scaffolding que o ato removeu, mas sem normalizar
+    String originalSubject(String raw, String normalizedSubject) {
+        if (normalizedSubject.length() == 0) {
+            return normalizedSubject
+        }
+        var original = raw.trim()
+        var lower = normalize(raw)
+        var prefixes = listOf("por que ", "porque ", "o que causa ", "quais as causas de ",
+            "como funciona ", "como fazer ", "como configurar ", "como resolver ",
+            "como construir ", "como instalar ", "quais as vantagens e desvantagens de ",
+            "compare ", "comparar ", "qual a diferenca entre ", "qual a diferença entre ",
+            "qual e a diferenca entre ", "qual é a diferença entre ", "o que é ", "o que e ",
+            "explique ", "explica ")
+        var work = original
+        var changed = true
+        while (changed) {
+            changed = false
+            for (var p in prefixes) {
+                if (normalize(work).startsWith(p)) {
+                    work = work.substring(p.length())
+                    changed = true
+                }
+            }
+        }
+        work = trimPunct(work)
+        // o assunto original só é usado se o conteúdo casar (senão mantém o normalizado)
+        if (normalize(work).contains(normalizedSubject) || normalizedSubject.contains(normalize(work))) {
+            return work
+        }
+        return normalizedSubject
+    }
+
     // resposta a um ato analítico: usa o que sabe sobre o assunto/subtemas;
     // se não cobre, declara a lacuna e indica o próximo passo
     Reply analyticReply(CommunicationAct act, String raw) {
-        var subject = act.subject
+        // usa a forma ORIGINAL do assunto quando ela aparece na frase (para a
+        // mensagem ao usuário preservar acentos: "o céu é azul")
+        var subject = originalSubject(raw, act.subject)
         var profile = defaultResponseProfile()
         var depth = chooseDepth(normalize(raw), act.intent, false, profile)
         var known = coveredKnowledge(subject)

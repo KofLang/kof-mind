@@ -1,0 +1,212 @@
+package kofmind.core
+
+import kofmind.core.Text
+import kofmind.core.Intent
+
+// B2 — atos comunicativos analíticos e pragmáticos que a auditoria mostrou
+// sem caminho: comparação, causalidade, "como fazer", mecanismo e análise
+// (vantagens/desvantagens). Todos determinísticos, por regra explícita.
+//
+// A ordem importa: estes atos são checados ANTES do formato genérico de
+// pergunta, porque "qual a diferença entre X e Y?" tem a forma de `ask` mas o
+// objetivo é comparar.
+
+Bool isComparisonAct(String n) {
+    if (n.startsWith("compare ") || n.startsWith("comparar ") || n.startsWith("comparação")
+        || n.startsWith("comparacao")) {
+        return true
+    }
+    return n.contains("qual a diferença") || n.contains("qual a diferenca")
+        || n.contains("diferenças entre") || n.contains("diferencas entre")
+        || n.contains("qual e a diferenca") || n.contains("qual é a diferença")
+        || n.contains("versus ") || n.contains(" vs ") || n.contains("em vez de")
+            && n.contains("entre ")
+}
+
+Bool isCausalAct(String n) {
+    return n.startsWith("por que") || n.startsWith("porque") || n.startsWith("porquê")
+        || n.startsWith("o que causa") || n.contains("o que causa") || n.contains("causas de")
+        || n.contains("por que motivo") || n.contains("que provoca") || n.startsWith("quais as causas")
+}
+
+Bool isHowToAct(String n) {
+    // "como" + verbo de ação (não "como funciona", que é mecanismo)
+    if (n.startsWith("como funciona") || n.startsWith("como funcionam")) {
+        return false
+    }
+    if (n.startsWith("como ") || n.contains(" como ")) {
+        var verbs = listOf("fazer", "configurar", "instalar", "resolver", "construir", "montar",
+            "criar", "usar", "utilizar", "melhorar", "aprender", "escolher", "planejar",
+            "implementar", "corrigir", "diagnosticar", "testar", "deployar", "otimizar",
+            "consertar", "tirar", "preparar", "cozinhar")
+        for (var v in verbs) {
+            if (n.contains(" " + v + " ") || n.endsWith(" " + v) || n.contains("como " + v + " ")) {
+                return true
+            }
+        }
+        return false
+    }
+    return false
+}
+
+Bool isMechanismAct(String n) {
+    return n.startsWith("como funciona") || n.startsWith("como funcionam")
+        || n.contains("como e que funciona") || n.contains("qual o mecanismo")
+        || n.contains("como se da") || n.contains("de que forma funciona")
+}
+
+Bool isTradeoffQuestion(String n) {
+    return n.contains("vantagens e desvantagens") || n.contains("prós e contras")
+        || n.contains("pros e contras") || n.contains("pontos positivos e negativos")
+        || n.contains("vale a pena") || n.contains("qual melhor") || n.contains("trade-off")
+        || n.contains("analise critica") || n.contains("análise crítica")
+}
+
+// decide o ato analítico; devolve "" quando nenhum casa
+String analyticAct(String n) {
+    if (isComparisonAct(n)) {
+        return "comparison"
+    }
+    if (isCausalAct(n)) {
+        return "causal"
+    }
+    if (isHowToAct(n)) {
+        return "howto"
+    }
+    if (isMechanismAct(n)) {
+        return "mechanism"
+    }
+    if (isTradeoffQuestion(n)) {
+        return "analysis"
+    }
+    return ""
+}
+
+// assunto de comparação: "compare X e Y" / "diferença entre X e Y"
+String comparisonSubjects(String n) {
+    var w = n
+    var prefixes = listOf("compare ", "comparar ", "comparacao ", "comparação ",
+        "qual a diferenca entre ", "qual a diferença entre ", "qual e a diferenca entre ",
+        "qual é a diferença entre ", "diferencas entre ", "diferenças entre ",
+        "quais as diferencas entre ", "quais as diferenças entre ")
+    for (var p in prefixes) {
+        if (w.startsWith(p)) {
+            w = w.substring(p.length())
+        }
+    }
+    w = trimPunct(w)
+    return w
+}
+
+// assunto de pergunta analítica: remove o scaffolding do pedido
+String analyticSubject(String n) {
+    var w = n
+    var prefixes = listOf("por que ", "porque ", "porquê ", "o que causa ", "quais as causas de ",
+        "quais as causas da ", "quais as causas do ", "como funciona ", "como funcionam ",
+        "como fazer ", "como configurar ", "como resolver ", "como construir ", "como instalar ",
+        "como melhorar ", "como escolher ", "como planejar ", "como utilizar ", "como usar ",
+        "quais as vantagens e desvantagens de ", "quais as vantagens e desvantagens da ",
+        "quais as vantagens e desvantagens do ", "vantagens e desvantagens de ",
+        "o que é ", "o que e ", "explique ", "explica ")
+    var changed = true
+    while (changed) {
+        changed = false
+        for (var p in prefixes) {
+            if (w.startsWith(p)) {
+                w = w.substring(p.length())
+                changed = true
+            }
+        }
+    }
+    return trimPunct(w)
+}
+
+String trimPunct(String s) {
+    var w = s.trim()
+    var punct = listOf("?", ".", "!", ",", ";")
+    for (var p in punct) {
+        if (w.endsWith(p)) {
+            w = w.substring(0, w.length() - p.length()).trim()
+        }
+    }
+    return w
+}
+
+// B2 — remove modificadores de profundidade do assunto de ensino
+// ("fotossíntese em detalhes" -> "fotossíntese")
+String stripDepthModifiers(String s) {
+    var w = s
+    var suffixes = listOf(" em detalhes", " em detalhe", " em profundidade", " de forma aprofundada",
+        " de forma detalhada", " aprofundado", " aprofundada", " detalhado", " detalhada",
+        " completo e detalhado", " por extenso", " com exemplos", " com detalhes",
+        " em linguagem simples", " de forma simples", " do zero", " do basico ao avancado")
+    var changed = true
+    while (changed) {
+        changed = false
+        for (var sf in suffixes) {
+            if (w.endsWith(sf)) {
+                w = w.substring(0, w.length() - sf.length())
+                changed = true
+            }
+        }
+    }
+    return trimPunct(w)
+}
+
+// B3 — imperativo não é afirmação: "compare REST e GraphQL" não pode ser
+// gravado como fato. O core é agnóstico de idioma, mas o PT-BR do agente é
+// conhecido: verbos de comando no início sinalizam pedido, não declaração.
+Bool isImperativeStart(String normalized) {
+    var verbs = listOf("compare", "comparar", "explique", "explica", "mostre", "mostra",
+        "liste", "lista", "calcule", "calcular", "pesquise", "pesquisa", "procure", "procura",
+        "busque", "descreva", "descreve", "resuma", "resume", "faça", "faca", "fazer",
+        "crie", "criar", "escreva", "escrever", "corrija", "corrigir", "revise", "revisar",
+        "analise", "analisar", "avalie", "avaliar", "traduza", "traduzir", "ensine", "ensinar")
+    var toks = tokenize(normalized)
+    if (toks.size == 0) {
+        return false
+    }
+    return verbs.contains(toks[0])
+}
+
+test "B3: imperativo no inicio e reconhecido" {
+    assert(isImperativeStart("compare rest e graphql"), "compare")
+    assert(isImperativeStart("explique a fotossintese"), "explique")
+    assert(isImperativeStart("a agua ferve a 100 graus") == false, "declaracao")
+}
+
+test "analitico: comparacao" {
+    assert(analyticAct("compare rest e graphql") == "comparison", "compare")
+    assert(analyticAct("qual a diferenca entre mitose e meiose?") == "comparison", "diferenca")
+    assert(comparisonSubjects("compare rest e graphql") == "rest e graphql", "sujeitos")
+    assert(comparisonSubjects("qual a diferenca entre mitose e meiose?") == "mitose e meiose", "entre")
+}
+
+test "analitico: causal" {
+    assert(analyticAct("por que o ceu e azul?") == "causal", "por que")
+    assert(analyticAct("o que causa a chuva acida") == "causal", "causa")
+    assert(analyticSubject("por que o ceu e azul?") == "o ceu e azul", "assunto")
+}
+
+test "analitico: como fazer vs mecanismo" {
+    assert(analyticAct("como configurar um servidor nginx?") == "howto", "configurar")
+    assert(analyticAct("como fazer um bolo de cenoura") == "howto", "fazer")
+    assert(analyticAct("como funciona uma bateria de litio?") == "mechanism", "funciona")
+    assert(analyticSubject("como funciona uma bateria de litio?") == "uma bateria de litio", "assunto")
+}
+
+test "analitico: vantagens e desvantagens" {
+    assert(analyticAct("quais as vantagens e desvantagens de energia solar?") == "analysis", "analysis")
+}
+
+test "analitico: pergunta factual nao e analitica" {
+    assert(analyticAct("qual a capital da australia?") == "", "vazio")
+    assert(analyticAct("o que e uma arvore binaria?") == "", "definicao")
+}
+
+test "profundidade: modificadores removidos do assunto" {
+    assert(stripDepthModifiers("fotossintese em detalhes") == "fotossintese", "em detalhes")
+    assert(stripDepthModifiers("design patterns de forma aprofundada") == "design patterns", "aprofundada")
+    assert(stripDepthModifiers("docker") == "docker", "sem modificador")
+    assert(stripDepthModifiers("java do zero") == "java", "do zero")
+}

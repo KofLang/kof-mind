@@ -451,6 +451,13 @@ class DialogueEngine {
             }
             return compose("greeting", "", false, g)
         }
+        // atos analíticos: comparação, causa, como fazer, mecanismo, análise.
+        // Respondem com o que a memória/conhecimento dá; quando falta, a
+        // resposta é honesta e aponta o caminho (pesquisar/aprender).
+        if (act.intent == "comparison" || act.intent == "causal" || act.intent == "howto"
+            || act.intent == "mechanism" || act.intent == "analysis") {
+            return analyticReply(act, raw)
+        }
         if (act.intent == "emotional_disclosure") {
             var topic = act.subject
             if (topic.length() == 0) {
@@ -1020,6 +1027,72 @@ class DialogueEngine {
             return compose("ask", "websearch", false, src)
     }
 
+    // resposta a um ato analítico: usa o que sabe sobre o assunto/subtemas;
+    // se não cobre, declara a lacuna e indica o próximo passo
+    Reply analyticReply(CommunicationAct act, String raw) {
+        var subject = act.subject
+        var profile = defaultResponseProfile()
+        var depth = chooseDepth(normalize(raw), act.intent, false, profile)
+        var known = coveredKnowledge(subject)
+        if (known.size > 0) {
+            var a = faWithDirect(faEmptyAnswer(depth.level), intakeOf(known, act.intent, subject))
+            if (depth.number >= 3) {
+                a = faWithConcepts(a, "Pontos que já tenho registrados sobre " + subject + ":")
+                for (var k in known) {
+                    a = faWithConcepts(a, "- " + k)
+                }
+            }
+            a = faWithNextStep(a, "Se quiser a análise completa com fontes, diga 'pesquise sobre " + subject + "'.")
+            return compose(act.intent, "memory", false, renderAnswer(a, profile))
+        }
+        var a0 = faWithDirect(faEmptyAnswer(depth.level), analyticIntro(act.intent, subject))
+        a0 = faWithNextStep(a0, "Posso pesquisar agora se você pedir.")
+        return compose(act.intent, "", false, renderAnswer(a0, profile))
+    }
+
+    // unidades de conhecimento adquirido que cobrem o assunto
+    List<String> coveredKnowledge(String subject) {
+        var out: List<String> = listOf()
+        var key = subjectQuery(subject)
+        if (key.length() == 0) {
+            return out
+        }
+        var hits = this.memory.search(key, 8)
+        for (var h in hits) {
+            if (h.entry.kind == "knowledge" && h.score >= 0.45 && out.size < 5) {
+                out.add(h.entry.text)
+            }
+        }
+        return out
+    }
+
+    // primeira frase da melhor unidade como resposta direta
+    String intakeOf(List<String> known, String act, String subject) {
+        var first = known[0]
+        var prefix = "Sobre " + subject + ": "
+        if (act == "comparison") {
+            prefix = "Sobre a comparação de " + subject + ", o que já registrei: "
+        }
+        return prefix + first
+    }
+
+    // abertura de um ato analítico: o que preciso para responder bem
+    String analyticIntro(String act, String subject) {
+        if (act == "comparison") {
+            return "Boa comparação sobre " + subject + ". Para comparar com critérios reais eu preciso das diferenças concretas entre os dois — me diga os critérios que importam (desempenho, custo, simplicidade) ou peça 'pesquise sobre " + subject + "' que eu busco as fontes."
+        }
+        if (act == "causal") {
+            return "Boa pergunta causal sobre " + subject + ". Não tenho isso de cabeça; se você quiser, eu pesquiso o mecanismo e as causas com fontes (diga 'pesquise sobre " + subject + "')."
+        }
+        if (act == "howto") {
+            return "Para o passo a passo de " + subject + " eu prefiro dar o procedimento verificado. Diga 'pesquise sobre " + subject + "' que eu busco a documentação, ou me ensine o procedimento com 'aprenda que ...'."
+        }
+        if (act == "mechanism") {
+            return "Sobre como " + subject + " funciona: não tenho o mecanismo na memória. Quer que eu pesquise e aprenda com fontes?"
+        }
+        return "Sobre " + subject + ": posso pesquisar e montar uma análise com evidências. Quer que eu faça isso agora?"
+    }
+
     // responde a metabpergunta sobre a PRÓPRIA ação ("você disse X por causa
     // do corpus ou porque viu a hora?"). Devolve "" quando não é meta.
     String metaAnswer(String raw) {
@@ -1297,6 +1370,15 @@ class DialogueEngine {
 
     Reply observeFact(String raw, Intent intent) {
         var normalized = normalize(raw)
+        // B3: um pedido no imperativo ("compare REST e GraphQL") não é uma
+        // afirmação — gravar aqui produzia fato falso na memória.
+        if (isImperativeStart(normalized)) {
+            var a = analyticAct(normalized)
+            if (a.length() > 0) {
+                return compose(a, "", false, analyticIntro(a, analyticSubject(normalized)))
+            }
+            return compose("statement", "", false, "Isso parece um pedido, não uma afirmação. Diga o que você quer que eu faça — por exemplo 'pesquise sobre ...', 'explique ...' ou 'aprenda que ...'.")
+        }
         var facts = extractFacts(normalized)
         if (facts.size > 0) {
             var f = facts[0]

@@ -114,7 +114,7 @@ DepthDecision chooseDepth(String normalized, String act, Bool needsResearch, Res
         var lvl = "detailed"
         if (needsResearch) {
             lvl = "research"
-        } else if (isAnalysisAct(act)) {
+        } else if (depthIsAnalyticAct(act)) {
             lvl = "comprehensive"
         }
         return DepthDecision(lvl, levelNumber(lvl), "usuario pediu profundidade")
@@ -137,7 +137,7 @@ DepthDecision chooseDepth(String normalized, String act, Bool needsResearch, Res
     return DepthDecision(profile.defaultDetailLevel, levelNumber(profile.defaultDetailLevel), "nivel padrao do perfil")
 }
 
-Bool isAnalysisAct(String act) {
+Bool depthIsAnalyticAct(String act) {
     return act == "comparison" || act == "analysis"
 }
 

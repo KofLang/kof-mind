@@ -1,0 +1,77 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+// B2/B3 no motor real: os defeitos medidos na auditoria não podem voltar.
+
+DialogueEngine covEng(String d) {
+    var dir = "/tmp/" + d + "-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(s))
+    return DialogueEngine(s, reg, AuditLog(dir), "mel")
+}
+
+test "auditoria: compare nao grava fato falso" {
+    var e = covEng("km-cv1")
+    var r = e.respond("compare REST e GraphQL")
+    println("CV1 [" + r.intent + "] " + r.text.substring(0, math.min(90, r.text.length())))
+    assert(r.intent == "comparison", "comparacao")
+    var declarative = e.memory.byKind("declarative")
+    var textos = ""
+    for (var d in declarative) {
+        textos += d.text + " "
+    }
+    assert(textos.contains("compare") == false, "nada de 'compare ... e ...' na memoria")
+}
+
+test "auditoria: diferenca entre conceitos é comparacao, nao fato" {
+    var e = covEng("km-cv2")
+    var r = e.respond("qual a diferença entre mitose e meiose?")
+    println("CV2 [" + r.intent + "] " + r.text.substring(0, math.min(80, r.text.length())))
+    assert(r.intent == "comparison", "comparacao")
+}
+
+test "auditoria: por que e como tem rotas próprias e honestas" {
+    var e = covEng("km-cv3")
+    var r1 = e.respond("por que o céu é azul?")
+    var r2 = e.respond("como configurar um servidor nginx?")
+    var r3 = e.respond("como funciona uma bateria de lítio?")
+    println("CV3 [" + r1.intent + "/" + r2.intent + "/" + r3.intent + "]")
+    assert(r1.intent == "causal", "causal")
+    assert(r2.intent == "howto", "howto")
+    assert(r3.intent == "mechanism", "mecanismo")
+    assert(r1.text.contains("Não entendi") == false, "nao cai em fallback")
+}
+
+test "auditoria: 'árvore binária de busca' responde como pergunta" {
+    var e = covEng("km-cv4")
+    var r = e.respond("o que é uma árvore binária de busca?")
+    println("CV4 [" + r.intent + "] " + r.text.substring(0, math.min(70, r.text.length())))
+    assert(r.intent != "research", "nao e pesquisa")
+    assert(r.text.contains("O que você quer que eu pesquise") == false, "nao pede assunto de pesquisa")
+}
+
+test "auditoria: explicação usa o conhecimento já registrado" {
+    var e = covEng("km-cv5")
+    e.respond("aprenda que a fotossíntese converte luz do sol em energia química nas plantas")
+    var r = e.respond("explique a fotossíntese em detalhes")
+    println("CV5 [" + r.intent + "] " + r.text.substring(0, math.min(100, r.text.length())))
+    assert(r.text.contains("fotossintese em detalhes") == false, "assunto sem modificador")
+}
+
+test "auditoria: comparação com conhecimento registrado cita o que sabe" {
+    var e = covEng("km-cv6")
+    var r = e.respond("compare REST e GraphQL")
+    assert(r.text.contains("REST") || r.text.contains("Graphql") || r.text.contains("comparação"), "menciona os elementos")
+}

@@ -232,7 +232,7 @@ CommunicationAct interpretAct(String normalized, Intent ruled, String activity) 
     }
     // 3) pedido de ensino
     if (isTeachPhrase(n)) {
-        var subj = subjectOf(n)
+        var subj = stripDepthModifiers(subjectOf(n))
         var sec: List<String> = listOf()
         if (isPracticePhrase(n)) {
             sec.add("practice")
@@ -300,6 +300,15 @@ CommunicationAct interpretAct(String normalized, Intent ruled, String activity) 
     // 8.7) "quero conversar" é abertura de conversa
     if (n == "quero conversar" || n == "vamos conversar" || n == "bora conversar" || n == "bater um papo") {
         return CommunicationAct("greeting", listOf(), "", 0.8, "abertura de conversa")
+    }
+    // 8.8) atos analíticos (comparação, causa, como fazer, mecanismo,
+    //      vantagens/desvantagens): têm caminho próprio de resposta
+    var analytic = analyticAct(n)
+    if (analytic == "comparison") {
+        return CommunicationAct("comparison", listOf(), stripDepthModifiers(comparisonSubjects(n)), 0.88, "comparacao explicita")
+    }
+    if (analytic.length() > 0) {
+        return CommunicationAct(analytic, listOf(), stripDepthModifiers(analyticSubject(n)), 0.85, "pergunta analitica")
     }
     // 9) forma do núcleo
     return CommunicationAct(ruled.name, listOf(), "", 0.6, "forma do classificador")

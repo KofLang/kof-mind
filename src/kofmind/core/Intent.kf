@@ -250,12 +250,34 @@ Bool looksCopular(List<String> tokens) {
 // índice do verbo de pesquisa na frase (-1 se não houver). "estuda/PESQUISA
 // sobre X" é pedido de conhecimento: o agente precisa ir buscar, não anotar.
 Int researchVerbIndex(List<String> tokens) {
+    // "busca"/"procura"/"pesquisa" como SUBSTANTIVO ("árvore de busca",
+    // "sistema de busca interna") não são verbo: o verbo de pesquisa só
+    // aparece no início ou logo após um conector/auxiliar. Sem isso,
+    // "o que é uma árvore binária de busca?" virava pedido de pesquisa.
     var verbs: List<String> = listOf("pesquise", "pesquisa", "pesquisar", "procure", "procura", "busque",
         "busca", "estuda", "estude", "estudar", "investiga", "investigue")
+    var aux: List<String> = listOf("entao", "então", "agora", "tambem", "também", "vamos", "pode",
+        "poderia", "quero", "queria", "voce", "você", "me", "por", "favor")
     var i = 0
-    for (var t in tokens) {
+    while (i < tokens.size) {
+        var t = tokens[i]
         if (verbs.contains(t)) {
-            return i
+            var atStart = (i == 0)
+            // após auxiliar de comando ("então pesquisa", "quer que eu pesquise")
+            // o verbo pode ser a forma do indicativo ("pesquisa", "busca")
+            var afterAux = (i > 0 && aux.contains(tokens[i - 1]))
+            var afterPrep = (i > 0 && (tokens[i - 1] == "de" || tokens[i - 1] == "para" || tokens[i - 1] == "e"))
+            if (atStart || afterAux) {
+                return i
+            }
+            if (afterPrep) {
+                // "pesquise sobre X" / "vamos pesquisar": verbo após conector,
+                // mas "árvore de busca" é substantivo
+                var isNoun = (t == "busca" || t == "procura" || t == "pesquisa")
+                if (isNoun == false) {
+                    return i
+                }
+            }
         }
         i = i + 1
     }

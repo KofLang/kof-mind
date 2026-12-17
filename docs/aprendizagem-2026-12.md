@@ -112,3 +112,17 @@ Defeitos achados e corrigidos nesta fatia:
 Testes: `learning/ApprovalTests.kf` (6) e `core/ApprovalConversationTest.kf`
 (4), cobrindo pausa, persistência da pendência, approve, reject, decisão
 indevida e estado final consistente.
+
+## Suíte completa com a aprovação (execução de ~7h02, commit e9a5312)
+
+- 107 arquivos verdes, 3 com falha.
+- As 3 falhas são o **mesmo** teste de rede ao vivo (Wikipédia) que a suíte
+  embute em cada arquivo: `pesquisa cita a fonte`, `provedor wikipedia
+  responde ao vivo`, `resposta desconhecida cita Wikipédia`. Apareceram em
+  `CitationTest`, `Planning` e `RepoFs`; os três passam isolados com rede
+  (`0 failed of 343` cada).
+- Por pacote: bench 6/0, cli 1/0, core 27/1, http 3/0, learning 5/1,
+  memory 5/0, neural 22/0, research 6/0, runtime 4/0, tools 27/1 — as duas
+  falhas de core/learning e tools são o teste de rede acima.
+- Nenhuma falha de lógica de aprendizagem, aprovação, conversa, neural ou
+  ferramentas.

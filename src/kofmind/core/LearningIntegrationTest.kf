@@ -1,0 +1,88 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.learning.Engine
+import kofmind.learning.Profile
+import kofmind.learning.LearningBenchTest
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.research.Provider
+import kofmind.research.ProviderHit
+import kofmind.runtime.Fs
+
+DialogueEngine learnEng(String d) {
+    var dir = "/tmp/" + d + "-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    var e = DialogueEngine(s, reg, AuditLog(dir), "mel")
+    var le = AutonomousLearningEngine(s, defaultProfile())
+    var hits: List<ProviderHit> = listOf()
+    hits.add(ProviderHit("Prompt injection", "https://pt.wikipedia.org/wiki/Prompt_injection",
+        "Prompt injection e uma tecnica de ataque que insere instrucoes maliciosas em conteudo processado por um modelo prompt injection."))
+    hits.add(ProviderHit("Prompt injection indireta", "https://owasp.org/prompt-injection",
+        "Na injecao indireta de prompt injection o ataque vem de conteudo externo prompt injection que o agente le."))
+    hits.add(ProviderHit("Mitigacao de prompt injection", "https://nist.gov/prompt-injection",
+        "A mitigacao de prompt injection separa instrucoes de conteudo e valida a origem prompt injection."))
+    le.useProvider(FakeProvider(hits))
+    e.useLearning(le)
+    return e
+}
+
+test "fluxo 15: me ensina prompt injection pesquisa e sintetiza" {
+    var e = learnEng("km-li1")
+    var r = e.respond("me ensina prompt injection")
+    println("LI1 [" + r.intent + "] " + r.text.substring(0, math.min(90, r.text.length())))
+    assert(r.intent == "learning", "aprendeu")
+    assert(r.text.contains("Ainda nao tenho uma licao") == false, "nao cai em licao inexistente")
+    assert(r.text.contains("Aprendi") || r.text.contains("aprendi"), "sintese")
+}
+
+test "fluxo 15: ja aprendeu le o registro do assunto" {
+    var e = learnEng("km-li3")
+    e.respond("me ensina prompt injection")
+    var r = e.respond("ja aprendeu?")
+    println("LI3 [" + r.intent + "] " + r.text.substring(0, math.min(90, r.text.length())))
+    assert(r.intent == "learning-status", "status")
+    assert(r.text.contains("prompt injection"), "assunto certo")
+    assert(r.text.contains("Sim, aprendi"), "registro encontrado")
+    assert(r.text.contains("Ainda não aprendi") == false, "nao nega o que aprendeu")
+}
+
+test "fluxo 15: assunto desconhecido sem fontes e honesto" {
+    var dir = "/tmp/km-li4-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    var e = DialogueEngine(s, reg, AuditLog(dir), "mel")
+    var le = AutonomousLearningEngine(s, defaultProfile())
+    var vazio: List<ProviderHit> = listOf()
+    le.useProvider(FakeProvider(vazio))
+    e.useLearning(le)
+    var r = e.respond("me ensina xyzzyqw")
+    println("LI4 [" + r.intent + "] " + r.text.substring(0, math.min(80, r.text.length())))
+    assert(r.intent != "learning" || s.byKind("knowledge").size == 0, "nada falso salvo")
+    assert(s.byKind("knowledge").size == 0, "nada salvo")
+}
+
+test "fluxo: sem motor de aprendizagem, licao local preservada" {
+    var dir = "/tmp/km-li5-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    var e = DialogueEngine(s, reg, AuditLog(dir), "mel")
+    var r = e.respond("me ensina java")
+    assert(r.intent == "teach_request", "usa a licao local")
+    assert(r.text.contains("class Ola"), "exemplo java")
+}

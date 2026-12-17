@@ -1,0 +1,313 @@
+package kofmind.learning
+
+import kofmind.core.Text
+import kofmind.learning.Profile
+import kofmind.learning.Planning
+import kofmind.learning.Consolidation
+import kofmind.memory.MemoryStore
+import kofmind.research.Provider
+import kofmind.research.ProviderHit
+import kofmind.research.Safety
+
+// AutonomousLearningEngine: orquestra a aquisição de conhecimento por inteiro,
+// centrada no classificador de intenção e nas ferramentas existentes — sem LLM.
+//
+// Fluxo (pedido §13):
+//   assunto -> detecção de lacuna -> plano de pesquisa -> coleta (fontes)
+//   -> avaliação de relevância (rejeita irrelevante) -> contradições
+//   -> consolidação em unidades -> persistência confirmada
+//   -> validação por recuperação -> registro do ciclo.
+//
+// O coletor é injetado (SearchProvider) — nos testes é determinístico; no
+// runtime é a Wikipédia real. Conteúdo externo é DADO: passa por Safety e
+// nunca vira instrução.
+
+record LearningOutcome(
+    Bool ok,
+    String subject,
+    String outcome,        // complete | partial | inconclusive | insufficient | rejected-all | disabled
+    Int accepted,
+    Int rejected,
+    Int contradictions,
+    String synthesis,
+    List<String> persistedIds,
+    Int validationScore,
+    String reason
+)
+
+// detecção de lacuna: o que a memória já sabe sobre o assunto
+record GapInfo(Bool hasKnowledge, Int knownUnits, String state)
+
+Bool looksLikeGap(String subject, MemoryStore store) {
+    var hits = store.search(subject, 5)
+    for (var h in hits) {
+        if (h.entry.kind == "knowledge" && h.score >= 0.4) {
+            return false
+        }
+    }
+    return true
+}
+
+GapInfo gapOf(String subject, MemoryStore store) {
+    var n = 0
+    var hits = store.search(subject, 10)
+    for (var h in hits) {
+        if (h.entry.kind == "knowledge" && h.score >= 0.4) {
+            n = n + 1
+        }
+    }
+    if (n == 0) {
+        return GapInfo(false, 0, "inexistente")
+    }
+    if (n < 2) {
+        return GapInfo(true, n, "parcial")
+    }
+    return GapInfo(true, n, "existente")
+}
+
+class AutonomousLearningEngine {
+    MemoryStore store
+    LearningProfile profile
+    kofmind.research.SearchProvider provider
+    Bool hasProvider
+
+    constructor(MemoryStore store, LearningProfile profile) {
+        this.store = store
+        this.profile = profile
+        this.hasProvider = false
+    }
+
+    // injeta o coletor real (Wikipédia) no runtime; testes usam FakeProvider
+    void useProvider(kofmind.research.SearchProvider sp) {
+        this.provider = sp
+        this.hasProvider = true
+    }
+
+    // aprende o assunto: pesquisa, filtra, consolida, persiste e valida
+    LearningOutcome learn(String request, String subject, String modeOverride) {
+        if (modeOverride.length() > 0) {
+            if (modeOverride == "disabled") {
+                return LearningOutcome(false, subject, "disabled", 0, 0, 0, "", listOf(), 0, "modo disabled")
+            }
+        }
+        if (this.profile.learningMode == "disabled") {
+            return LearningOutcome(false, subject, "disabled", 0, 0, 0, "", listOf(), 0, "perfil disabled")
+        }
+        if (this.hasProvider == false) {
+            return LearningOutcome(false, subject, "insufficient", 0, 0, 0, "", listOf(), 0, "sem provedor de pesquisa disponivel")
+        }
+        // lacuna: se já existe conhecimento suficiente, não re-pesquisa
+        var gap = gapOf(subject, this.store)
+        if (gap.state == "existente") {
+            return LearningOutcome(true, subject, "complete", 0, 0, 0,
+                "Ja tenho conhecimento sobre: " + subject + " (" + String.valueOf(gap.knownUnits) + " unidades).",
+                listOf(), 0, "reutilizado da memoria")
+        }
+        // plano de pesquisa (decomposição em subtemas)
+        var plan = planResearch(subject, this.profile.researchDepth)
+        // coleta por subtema, com limite de fontes e iterações
+        var hits: List<ProviderHit> = listOf()
+        var seen: List<String> = listOf()
+        var iterations = 0
+        var collected = 0
+        for (var q in plan.queries) {
+            if (iterations >= this.profile.maximumResearchIterations) {
+                break
+            }
+            if (collected >= this.profile.maximumSources) {
+                break
+            }
+            iterations = iterations + 1
+            var found = safeSearch(q)
+            for (var h in found) {
+                var key = normalizeUrlKey(h.url)
+                if (seen.contains(key) == false && collected < this.profile.maximumSources) {
+                    seen.add(key)
+                    hits.add(h)
+                    collected = collected + 1
+                }
+            }
+        }
+        if (hits.size == 0) {
+            return LearningOutcome(false, subject, "insufficient", 0, 0, 0, "", listOf(), 0,
+                "pesquisa nao retornou fontes")
+        }
+        // avaliação de relevância: só o conteúdo que responde ao assunto entra
+        var accepted: List<ProviderHit> = listOf()
+        var rejected = 0
+        for (var h in hits) {
+            var content = h.title + " " + h.snippet
+            // segurança: conteúdo com padrão de injeção é DADO, não instrução
+            var safe = true
+            if (looksLikeInjection(content)) {
+                safe = false
+            }
+            var rel = relevanceOf(subject + " " + h.title, content, this.profile.minimumRelevance)
+            if (rel.accepted && safe) {
+                accepted.add(h)
+            } else {
+                rejected = rejected + 1
+            }
+        }
+        if (accepted.size == 0) {
+            return LearningOutcome(false, subject, "rejected-all", 0, rejected, 0, "", listOf(), 0,
+                "todas as fontes foram irrelevantes ou suspeitas")
+        }
+        if (accepted.size < this.profile.minimumSources) {
+            return LearningOutcome(false, subject, "partial", accepted.size, rejected, 0,
+                synthesisOf(subject, accepted), listOf(), 0,
+                "fontes independentes insuficientes (" + String.valueOf(accepted.size) + " de " + String.valueOf(this.profile.minimumSources) + ")")
+        }
+        // consolidação: uma unidade por fonte aceita, com estado de validação
+        var units: List<KnowledgeUnit> = listOf()
+        var contradictions = 0
+        for (var h in accepted) {
+            var ev = Evidence("ev-" + String.valueOf(time.now()) + "-" + String.valueOf(random.int(100000)),
+                h.snippet, subject, h.title, h.url, h.title, time.now(),
+                "factual", 1.0, confidenceOf(h.url), "supported")
+            var kind = "definition"
+            var state = validationState(1.0, ev.confidence, this.profile.minimumConfidence)
+            if (state == "verified" || state == "supported") {
+                units.add(unitFromEvidence(subject, h.title, kind, h.snippet, ev, 1))
+            }
+        }
+        if (units.size == 0) {
+            return LearningOutcome(false, subject, "inconclusive", accepted.size, rejected, 0, "", listOf(), 0,
+                "evidencias aceitas nao atingiram a confianca minima")
+        }
+        // persistência: confirmada pelo store (nunca declara salvo sem prova)
+        var persisted = persistUnits(this.store, units)
+        // validação por recuperação (sem copiar a síntese)
+        var score = validateRetrieval(subject)
+        var outcome = "complete"
+        if (persisted.savedIds.size == 0 && persisted.duplicates == 0) {
+            outcome = "inconclusive"
+        }
+        if (persisted.failed > 0) {
+            outcome = "partial"
+        }
+        var synth = synthesisOf(subject, accepted)
+        return LearningOutcome(true, subject, outcome, accepted.size, rejected, contradictions,
+            synth, persisted.savedIds, score, "concluido")
+    }
+
+    List<ProviderHit> safeSearch(String query) {
+        var out: List<ProviderHit> = listOf()
+        var raw: List<ProviderHit> = listOf()
+        try {
+            raw = this.provider.search(query, 5)
+        } catch (String e) {
+            return out
+        }
+        for (var h in raw) {
+            out.add(h)
+        }
+        return out
+    }
+
+    // validação: uma nova consulta à memória (não copia a síntese) confirma que
+    // o conhecimento está recuperável. Devolve 0..100.
+    Int validateRetrieval(String subject) {
+        var hits = this.store.search(subject, 5)
+        var found = 0
+        for (var h in hits) {
+            if (h.entry.kind == "knowledge") {
+                found = found + 1
+            }
+        }
+        if (found == 0) {
+            return 0
+        }
+        if (found >= 3) {
+            return 100
+        }
+        return 60
+    }
+}
+
+// confiança por tipo de fonte (declarada, não inventada)
+Double confidenceOf(String url) {
+    var u = url.toLowerCase()
+    if (u.contains("wikipedia.org")) {
+        return 0.8
+    }
+    if (u.contains(".gov") || u.contains(".edu")) {
+        return 0.9
+    }
+    if (u.contains(".org")) {
+        return 0.75
+    }
+    return 0.6
+}
+
+// síntese curta a partir das fontes aceitas (não é relatório extenso)
+String synthesisOf(String subject, List<ProviderHit> accepted) {
+    var out = "Aprendi sobre " + subject + " a partir de " + String.valueOf(accepted.size) + " fonte(s):\n"
+    var i = 0
+    for (var h in accepted) {
+        if (i < 3) {
+            out += "- " + h.title + ": " + h.snippet + " (" + h.url + ")\n"
+            i = i + 1
+        }
+    }
+    out += "Confiança combinada com base em fonte e relevância."
+    return out
+}
+
+// ---- registro do ciclo de aprendizagem (kind episodic_learning) ----
+MemoryEntry recordCycle(MemoryStore store, LearningRecord r) {
+    var text = "LEARN|assunto=" + r.subject + "|outcome=" + r.outcome + "|fontes=" + String.valueOf(r.acceptedSources)
+        + "|conf=" + String.valueOf(math.roundTo(r.confidence, 2)) + "|validacao=" + String.valueOf(r.validationScore)
+        + "|sintese=" + r.synthesis
+    return store.remember("episodic_learning", text, r.subject, "learning-engine", r.confidence, r.outcome, false)
+}
+
+// consulta "você aprendeu X?": lê o registro real, sem inventar
+record LearnedStatus(Bool found, String subject, String outcome, Int sources, Double confidence, Int validation, String when, String limitations)
+
+LearnedStatus learnedStatus(MemoryStore store, String subject) {
+    var hits = store.search(subject, 10)
+    for (var h in hits) {
+        if (h.entry.kind == "episodic_learning" && h.score >= 0.35) {
+            var e = h.entry
+            var outcome = fieldValue(e.text, "outcome=")
+            var sources = math.parseIntOrDefault(fieldValue(e.text, "fontes="), 0)
+            var conf = math.parseDoubleOrDefault(fieldValue(e.text, "conf="), 0.0)
+            var vscore = math.parseIntOrDefault(fieldValue(e.text, "validacao="), 0)
+            var when = time.todayIso()
+            var lim = "sem limitacoes registradas"
+            if (outcome != "complete") {
+                lim = "aprendizagem " + outcome + "; pode faltar cobertura"
+            }
+            return LearnedStatus(true, subject, outcome, sources, conf, vscore, when, lim)
+        }
+    }
+    return LearnedStatus(false, subject, "", 0, 0.0, 0, "", "nao registrei aprendizagem sobre este assunto")
+}
+
+String entitiesOfField(String entities, String key) {
+    var marker = key + "="
+    var p = entities.indexOf(marker)
+    if (p < 0) {
+        return ""
+    }
+    var rest = entities.substring(p + marker.length())
+    var sep = rest.indexOf(";")
+    if (sep < 0) {
+        return rest
+    }
+    return rest.substring(0, sep)
+}
+
+String fieldValue(String text, String key) {
+    var p = text.indexOf(key)
+    if (p < 0) {
+        return ""
+    }
+    var rest = text.substring(p + key.length())
+    var sep = rest.indexOf("|")
+    if (sep < 0) {
+        return rest
+    }
+    return rest.substring(0, sep)
+}

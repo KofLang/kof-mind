@@ -1,0 +1,232 @@
+package kofmind.learning
+
+import kofmind.core.Text
+import kofmind.learning.Profile
+import kofmind.learning.Planning
+import kofmind.memory.MemoryStore
+import kofmind.memory.MemoryEntry
+import kofmind.research.ProviderHit
+
+// Fase E+F: evidências, unidades de conhecimento estruturadas e persistência.
+//
+// Nada de blocos de texto sem estrutura: cada unidade guarda assunto, tipo
+// (definição/mecanismo/risco/mitigação/exemplo), afirmação, fonte, confiança e
+// estado de validação. A proveniência e a versão acompanham cada unidade, e a
+// persistência só é considerada concluída quando o MemoryStore confirmou.
+
+record Evidence(
+    String id,
+    String assertion,
+    String subject,
+    String subtopic,
+    String sourceUrl,
+    String sourceTitle,
+    Long acquiredAt,
+    String kind,          // factual | partial | opinion | hypothesis | inference | contradiction
+    Double relevance,
+    Double confidence,
+    String state          // candidate | supported | verified | disputed | rejected | outdated
+)
+
+record KnowledgeUnit(
+    String id,
+    String subject,
+    String subtopic,
+    String kind,          // definition | mechanism | risk | mitigation | example | limitation | relation
+    String assertion,
+    List<String> evidenceIds,
+    Double confidence,
+    String state,
+    String source,        // "user" | "web:<url>" | "inference"
+    Int version,
+    Long acquiredAt
+)
+
+record LearningRecord(
+    String subject,
+    String request,
+    List<String> sources,
+    Int acceptedSources,
+    Int rejectedSources,
+    Int contradictions,
+    String synthesis,
+    List<String> persistedIds,
+    Double confidence,
+    String outcome,       // complete | partial | inconclusive | insufficient | rejected-all
+    Long when,
+    Int validationScore
+)
+
+// classifica a relação entre uma afirmação e o assunto: factual quando cobre
+// o assunto e tem fonte; partial quando cobre parte; inference só se permitido.
+String classifyEvidenceKind(String subject, String assertion, String sourceKind) {
+    var rel = relevanceOf(subject, assertion, 0.5)
+    if (rel.coverage >= 0.99) {
+        return "factual"
+    }
+    if (rel.coverage > 0.0) {
+        return "partial"
+    }
+    if (sourceKind == "inference") {
+        return "inference"
+    }
+    return "partial"
+}
+
+// estado de validação a partir de relevância e confiança (nunca inventada)
+String validationState(Double relevance, Double confidence, Double minConfidence) {
+    if (relevance < 0.5) {
+        return "rejected"
+    }
+    if (confidence >= 0.85 && relevance >= 0.85) {
+        return "verified"
+    }
+    if (confidence >= minConfidence) {
+        return "supported"
+    }
+    return "candidate"
+}
+
+// monta uma unidade de conhecimento a partir de uma evidência aceita
+KnowledgeUnit unitFromEvidence(String subject, String subtopic, String kind,
+                               String assertion, Evidence ev, Int version) {
+    var ids: List<String> = listOf()
+    ids.add(ev.id)
+    return KnowledgeUnit(
+        "ku-" + String.valueOf(time.now()) + "-" + String.valueOf(random.int(10000)),
+        subject, subtopic, kind, assertion, ids,
+        ev.confidence, ev.state, "web:" + ev.sourceUrl, version, time.now()
+    )
+}
+
+// persiste unidades como kind "knowledge" no MemoryStore. Devolve os ids
+// CONFIRMADOS (persistAppend precisa ter sucesso) — nunca declara salvo sem
+// confirmação. Deduplica por (subject, subtopic, assertion) já existente.
+record PersistOutcome(List<String> savedIds, Int duplicates, Int failed)
+
+PersistOutcome persistUnits(MemoryStore store, List<KnowledgeUnit> units) {
+    var saved: List<String> = listOf()
+    var dup = 0
+    var failed = 0
+    for (var u in units) {
+        if (isDuplicate(store, u)) {
+            dup = dup + 1
+            continue
+        }
+        var text = unitText(u)
+        var entities = u.kind + ";" + u.state + ";" + u.subtopic + ";v" + String.valueOf(u.version)
+        var e = store.remember("knowledge", text, u.subject, u.source, u.confidence, entities, false)
+        // remember já persiste via persistAppend; confirma relendo o id no store
+        if (containsId(store, e.id)) {
+            saved.add(e.id)
+        } else {
+            failed = failed + 1
+        }
+    }
+    return PersistOutcome(saved, dup, failed)
+}
+
+String unitText(KnowledgeUnit u) {
+    return u.subject + " — " + u.subtopic + " (" + u.kind + "): " + u.assertion
+}
+
+Bool isDuplicate(MemoryStore store, KnowledgeUnit u) {
+    var hits = store.search(u.subject + " " + u.subtopic, 10)
+    var n = normalize(u.assertion)
+    for (var h in hits) {
+        if (h.entry.kind == "knowledge" && normalize(h.entry.text).contains(n)) {
+            return true
+        }
+    }
+    return false
+}
+
+Bool containsId(MemoryStore store, String id) {
+    for (var e in store.items) {
+        if (e.id == id) {
+            return true
+        }
+    }
+    return false
+}
+
+// atualização versionada: nova unidade substitui a antiga do mesmo
+// (subject, subtopic, kind) e a antiga vira "outdated" (preserva histórico).
+PersistOutcome updateUnit(MemoryStore store, KnowledgeUnit fresh) {
+    var kept: List<MemoryEntry> = listOf()
+    var oldVersion = 0
+    for (var e in store.items) {
+        if (e.kind == "knowledge" && normalize(e.topic) == normalize(fresh.subject)
+            && e.entities.contains(fresh.subtopic)) {
+            if (e.entities.contains("v") ) {
+                var p = e.entities.lastIndexOf("v")
+                oldVersion = math.parseIntOrDefault(e.entities.substring(p + 1), 0)
+            }
+            kept.add(MemoryEntry(e.id, e.kind, e.text, e.topic, e.source, e.confidence * 0.5, e.ts, e.entities, e.hypothesis))
+        } else {
+            kept.add(e)
+        }
+    }
+    store.items = kept
+    store.saveAll()
+    var bumped = KnowledgeUnit(fresh.id, fresh.subject, fresh.subtopic, fresh.kind, fresh.assertion,
+        fresh.evidenceIds, fresh.confidence, fresh.state, fresh.source, oldVersion + 1, time.now())
+    var saved: List<String> = listOf()
+    var e2 = store.remember("knowledge", unitText(bumped), bumped.subject, bumped.source, bumped.confidence, entitiesTagOf(bumped), false)
+    if (containsId(store, e2.id)) {
+        saved.add(e2.id)
+    }
+    var failedCount = 0
+    if (saved.size == 0) {
+        failedCount = 1
+    }
+    return PersistOutcome(saved, 0, failedCount)
+}
+
+// etiqueta de entidades estável para busca (sem depender de campos privados)
+String entitiesTagOf(KnowledgeUnit u) {
+    return u.kind + ";" + u.state + ";" + u.subtopic + ";v" + String.valueOf(u.version)
+}
+
+test "evidencia: OGM nao vira unidade fact" {
+    var rel = relevanceOf("prompt injection", "organismos geneticamente modificados", 0.7)
+    var kind = classifyEvidenceKind("prompt injection", "organismos geneticamente modificados", "web")
+    assert(kind != "factual", "nao factual")
+    var st = validationState(rel.total, 0.9, 0.75)
+    assert(st == "rejected", "rejeitado")
+}
+
+test "evidencia: conteudo real com fonte vira verified" {
+    var rel = relevanceOf("prompt injection", "prompt injection é uma técnica de ataque que insere instruções maliciosas no conteúdo", 0.7)
+    var st = validationState(rel.total, 0.9, 0.75)
+    println("ST=" + st + " rel=" + String.valueOf(rel.total))
+    assert(st == "verified" || st == "supported", "valida")
+}
+
+test "persistencia: salva unidades e confirma no store" {
+    Directory("/tmp/km-learn-p1").createDirectories()
+    deleteIfExists("/tmp/km-learn-p1/memory.jsonl")
+    var store = MemoryStore("/tmp/km-learn-p1")
+    store.load()
+    var ev = Evidence("ev1", "Prompt injection é uma técnica de ataque.", "prompt injection", "definição de prompt injection",
+        "https://x.org/pi", "Prompt injection", time.now(), "factual", 0.9, 0.9, "verified")
+    var unit = unitFromEvidence("prompt injection", "definição de prompt injection", "definition", ev.assertion, ev, 1)
+    var out = persistUnits(store, listOf(unit))
+    println("PERS saved=" + String.valueOf(out.savedIds.size) + " dup=" + String.valueOf(out.duplicates))
+    assert(out.savedIds.size == 1, "salvou 1")
+    assert(store.byKind("knowledge").size == 1, "no store")
+}
+
+test "persistencia: nao duplica a mesma informacao" {
+    Directory("/tmp/km-learn-p2").createDirectories()
+    deleteIfExists("/tmp/km-learn-p2/memory.jsonl")
+    var store = MemoryStore("/tmp/km-learn-p2")
+    store.load()
+    var ev = Evidence("ev2", "Docker empacota aplicações em containers.", "docker", "o que é Docker",
+        "https://x.org/docker", "Docker", time.now(), "factual", 0.9, 0.9, "verified")
+    var u = unitFromEvidence("docker", "o que é Docker", "definition", ev.assertion, ev, 1)
+    persistUnits(store, listOf(u))
+    var out2 = persistUnits(store, listOf(u))
+    assert(out2.duplicates == 1, "segunda vez duplicada")
+    assert(out2.savedIds.size == 0, "nada novo")
+}

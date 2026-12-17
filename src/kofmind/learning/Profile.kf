@@ -1,0 +1,123 @@
+package kofmind.learning
+
+// Fase B da missão de aprendizagem autônoma: perfil de aprendizagem
+// configurável. Nenhum valor fica espalhado pelo código — o motor de
+// aquisição recebe um LearningProfile com defaults, validação e campos
+// ajustáveis por sessão/projeto.
+//
+// Os nomes e defaults seguem o pedido: learningMode on_demand, researchDepth
+// standard, minimumSources 2, maximumSources 12, maximumResearchIterations 5,
+// minimumRelevance 0.70, minimumConfidence 0.75.
+
+record LearningProfile(
+    String learningMode,              // on_demand | assisted | autonomous | disabled
+    String researchDepth,             // quick | standard | deep
+    Int minimumSources,
+    Int maximumSources,
+    Int maximumResearchIterations,
+    Double minimumRelevance,
+    Double minimumConfidence,
+    Bool persistAutomatically,
+    Bool requireHumanApproval,
+    Bool allowKnowledgeInference,
+    String refreshPolicy,             // static | on_request | ttl | event_driven
+    Long knowledgeTTLms,
+    Int maxMemoryPerTopic
+)
+
+LearningProfile defaultProfile() {
+    return LearningProfile("on_demand", "standard", 2, 12, 5, 0.70, 0.75,
+        true, false, false, "on_request", 2592000000L, 20)
+}
+
+// validação: modo, profundidade e refreshPolicy precisam estar entre os
+// valores suportados; números fora da faixa são recusados (nunca silencioso).
+String validateProfile(LearningProfile p) {
+    if (setOf("on_demand", "assisted", "autonomous", "disabled").contains(p.learningMode) == false) {
+        return "learningMode invalido: " + p.learningMode
+    }
+    if (setOf("quick", "standard", "deep").contains(p.researchDepth) == false) {
+        return "researchDepth invalido: " + p.researchDepth
+    }
+    if (setOf("static", "on_request", "ttl", "event_driven").contains(p.refreshPolicy) == false) {
+        return "refreshPolicy invalido: " + p.refreshPolicy
+    }
+    if (p.minimumSources < 1) {
+        return "minimumSources deve ser >= 1"
+    }
+    if (p.maximumSources < p.minimumSources) {
+        return "maximumSources nao pode ser menor que minimumSources"
+    }
+    if (p.maximumResearchIterations < 1) {
+        return "maximumResearchIterations deve ser >= 1"
+    }
+    if (p.minimumRelevance < 0.0 || p.minimumRelevance > 1.0) {
+        return "minimumRelevance deve estar em [0,1]"
+    }
+    if (p.minimumConfidence < 0.0 || p.minimumConfidence > 1.0) {
+        return "minimumConfidence deve estar em [0,1]"
+    }
+    if (p.maxMemoryPerTopic < 1) {
+        return "maxMemoryPerTopic deve ser >= 1"
+    }
+    return ""
+}
+
+// quão fundo pesquisar: quick = 1 requisicao por assunto, standard = 1 por
+// subtema, deep = 2 por subtema (variação da consulta). Determinístico.
+Int queriesPerSubtopic(LearningProfile p) {
+    if (p.researchDepth == "quick") {
+        return 1
+    }
+    if (p.researchDepth == "deep") {
+        return 2
+    }
+    return 1
+}
+
+// desconta cópias: url normalizada (sem fragmento, sem barra final)
+String normalizeUrlKey(String url) {
+    var u = url.trim()
+    var hash = u.indexOf("#")
+    if (hash >= 0) {
+        u = u.substring(0, hash)
+    }
+    while (u.length() > 0 && u.charAt(u.length() - 1) == '/') {
+        u = u.substring(0, u.length() - 1)
+    }
+    return u.toLowerCase()
+}
+
+test "perfil: defaults do pedido" {
+    var p = defaultProfile()
+    assert(p.learningMode == "on_demand", "on_demand")
+    assert(p.researchDepth == "standard", "standard")
+    assert(p.minimumSources == 2, "2")
+    assert(p.maximumSources == 12, "12")
+    assert(p.maximumResearchIterations == 5, "5")
+    assert(p.minimumRelevance == 0.70, "0.70")
+    assert(p.minimumConfidence == 0.75, "0.75")
+    assert(validateProfile(p).length() == 0, "valido")
+}
+
+test "perfil: recusa valores invalidos" {
+    var bad = LearningProfile("turbo", "standard", 2, 12, 5, 0.7, 0.75, true, false, false, "ttl", 1000L, 10)
+    assert(validateProfile(bad).contains("learningMode"), "modo")
+    var bad2 = LearningProfile("on_demand", "standard", 5, 2, 5, 0.7, 0.75, true, false, false, "ttl", 1000L, 10)
+    assert(validateProfile(bad2).contains("maximumSources"), "max<min")
+    var bad3 = LearningProfile("on_demand", "standard", 2, 12, 5, 1.5, 0.75, true, false, false, "ttl", 1000L, 10)
+    assert(validateProfile(bad3).contains("minimumRelevance"), "relevancia")
+}
+
+test "perfil: profundidade altera consultas" {
+    var q = LearningProfile("on_demand", "quick", 2, 12, 5, 0.7, 0.75, true, false, false, "ttl", 1000L, 10)
+    assert(queriesPerSubtopic(q) == 1, "quick=1")
+    var d = LearningProfile("on_demand", "deep", 2, 12, 5, 0.7, 0.75, true, false, false, "ttl", 1000L, 10)
+    assert(queriesPerSubtopic(d) == 2, "deep=2")
+}
+
+test "perfil: url normalizada para independencia" {
+    assert(normalizeUrlKey("https://x.org/a#frag") == "https://x.org/a", "fragmento")
+    assert(normalizeUrlKey("https://x.org/a/") == "https://x.org/a", "barra")
+    assert(normalizeUrlKey("HTTPS://X.ORG/A") == "https://x.org/a", "caixa")
+}

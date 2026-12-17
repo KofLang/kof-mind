@@ -1,0 +1,177 @@
+package kofmind.learning
+
+import kofmind.core.Text
+import kofmind.learning.Profile
+import kofmind.research.Provider
+import kofmind.research.ProviderHit
+
+// Fase C+D: planejamento de pesquisa e avaliação de RELEVÂNCIA REAL.
+//
+// O problema medido no relatório: uma consulta sobre "prompt injection" que
+// retorna conteúdo sobre organismos geneticamente modificados, novelas ou
+// astronomia contamina a memória. Aqui a relevância é avaliada por
+// componentes explícitos e a fonte só entra se o CONTEÚDO responde ao assunto.
+
+record ResearchPlan(String subject, List<String> subtopics, String depth, List<String> queries)
+
+record RelevanceScore(
+    Double topic,        // termos do assunto/subtema presentes no conteúdo
+    Double phrase,       // a expressão do assunto aparece como frase
+    Double coverage,     // fração dos termos de conteúdo do assunto cobertos
+    Double total,
+    Bool accepted,
+    String reason
+)
+
+// subtemas por assunto: específicos quando conhecidos, genéricos por padrão.
+// A decomposição NUNCA pesquisa só a expressão literal do usuário.
+List<String> subtopicsFor(String subject) {
+    var s = normalize(subject)
+    if (s.contains("prompt injection") || s.contains("injecao de prompt") || s.contains("injeção de prompt")) {
+        return listOf(
+            "definição de prompt injection",
+            "como funciona prompt injection",
+            "injeção direta de prompt",
+            "injeção indireta de prompt",
+            "ataques a agentes com ferramentas",
+            "exfiltração de dados via prompt injection",
+            "limitações de isolamento entre instruções e conteúdo",
+            "mitigação de prompt injection",
+            "testes e avaliação de prompt injection"
+        )
+    }
+    if (s.contains("docker")) {
+        return listOf("o que é Docker", "imagens e containers Docker", "Dockerfile", "volumes Docker", "redes Docker")
+    }
+    // genérico: definição, mecanismo, riscos/limitações, exemplos, referências
+    var base = subject.trim()
+    return listOf(
+        "o que é " + base,
+        "como funciona " + base,
+        "riscos e limitações de " + base,
+        "exemplos de " + base
+    )
+}
+
+ResearchPlan planResearch(String subject, String depth) {
+    var subs = subtopicsFor(subject)
+    var queries: List<String> = listOf()
+    var per = 1
+    if (depth == "deep") {
+        per = 2
+    }
+    for (var sub in subs) {
+        queries.add(sub)
+        if (per == 2) {
+            queries.add(sub + " detalhado")
+        }
+    }
+    return ResearchPlan(subject, subs, depth, queries)
+}
+
+// termos de conteúdo do assunto (sem stopword/artigo, sem pontuação)
+List<String> subjectTerms(String subject) {
+    var out: List<String> = listOf()
+    for (var t in tokenize(normalize(subject))) {
+        if (t != "?" && t != "." && t != "!" && isStopword(t) == false && isArticle(t) == false
+            && t.length() > 2 && out.contains(t) == false) {
+            out.add(t)
+        }
+    }
+    return out
+}
+
+// avalia relevância do conteúdo de uma fonte para um assunto.
+// aceita só quando o CONTEÚDO responde ao assunto — não basta a URL/decs.
+RelevanceScore relevanceOf(String subject, String content, Double minRelevance) {
+    var terms = subjectTerms(subject)
+    if (terms.size == 0) {
+        return RelevanceScore(0.0, 0.0, 0.0, 0.0, false, "assunto sem termos de conteudo")
+    }
+    var hay = normalize(content)
+    var hit = 0
+    for (var t in terms) {
+        if (hay.contains(t)) {
+            hit = hit + 1
+        }
+    }
+    var coverage = hit * 1.0 / (terms.size * 1.0)
+    var phrase = 0.0
+    if (hay.contains(normalize(subject))) {
+        phrase = 1.0
+    }
+    // componente tema: fração de termos presentes (mesmo sinal do pedido)
+    var topic = coverage
+    var total = 0.5 * topic + 0.3 * phrase + 0.2 * coverage
+    var accepted = total >= minRelevance
+    var reason = "cobertura " + String.valueOf(roundRel(coverage)) + ", frase " + String.valueOf(roundRel(phrase))
+    if (accepted == false) {
+        reason = "irrelevante: " + reason + " < minimo " + String.valueOf(roundRel(minRelevance))
+    }
+    return RelevanceScore(topic, phrase, coverage, total, accepted, reason)
+}
+
+Double roundRel(Double v) {
+    return math.roundTo(v, 2)
+}
+
+// quantas fontes INDEPENDENTES (url distinta) superaram a relevância
+Int independentAccepted(List<ProviderHit> hits, String subject, Double minRelevance) {
+    var seen: List<String> = listOf()
+    var n = 0
+    for (var h in hits) {
+        var key = normalizeUrlKey(h.url)
+        if (seen.contains(key)) {
+            continue
+        }
+        seen.add(key)
+        var rel = relevanceOf(subject + " " + h.title, h.title + " " + h.snippet, minRelevance)
+        if (rel.accepted) {
+            n = n + 1
+        }
+    }
+    return n
+}
+
+test "plano: prompt injection decomposto em subtemas reais" {
+    var p = planResearch("prompt injection", "standard")
+    assert(p.subtopics.size >= 6, "varios subtemas")
+    assert(p.subtopics.contains("mitigação de prompt injection"), "mitigacao")
+    assert(p.queries.size >= 6, "consultas por subtema")
+}
+
+test "plano: assunto desconhecido gera subtemas genericos, nao a expressao crua" {
+    var p = planResearch("xilofone", "quick")
+    assert(p.subtopics.contains("o que é xilofone"), "definicao")
+    assert(p.subtopics.contains("como funciona xilofone"), "mecanismo")
+    assert(p.subtopics.size >= 3, "varios")
+}
+
+test "relevancia: conteudo sobre OGM e rejeitado para prompt injection" {
+    var ogm = "Organismos geneticamente modificados são produzidos por engenharia genética de plantas."
+    var r = relevanceOf("prompt injection", ogm, 0.70)
+    assert(r.accepted == false, "rejeitado")
+    assert(r.reason.contains("irrelevante"), "motivo")
+}
+
+test "relevancia: conteudo de novela e astronomia rejeitados" {
+    var novela = "A novela exibiu cenas de amor entre os personagens na noite de sexta."
+    var astro = "O telescópio observou a nebulosa de Órion e mediu a distância de estrelas."
+    assert(relevanceOf("prompt injection", novela, 0.7).accepted == false, "novela")
+    assert(relevanceOf("prompt injection", astro, 0.7).accepted == false, "astronomia")
+}
+
+test "relevancia: conteudo que responde ao assunto e aceito" {
+    var real = "Prompt injection é uma técnica em que texto malicioso inserido no conteúdo engana o modelo para executar instruções não autorizadas."
+    var r = relevanceOf("prompt injection", real, 0.70)
+    println("REL=" + String.valueOf(r.total) + " " + r.reason)
+    assert(r.accepted, "aceito")
+}
+
+test "relevancia: fontes iguais nao contam como independentes" {
+    var hits: List<ProviderHit> = listOf()
+    hits.add(ProviderHit("Prompt injection", "https://pt.wikipedia.org/wiki/Prompt_injection", "prompt injection é ataque"))
+    hits.add(ProviderHit("Prompt injection", "https://pt.wikipedia.org/wiki/Prompt_injection#frag", "prompt injection é ataque"))
+    var n = independentAccepted(hits, "prompt injection", 0.5)
+    assert(n == 1, "mesma url conta uma vez")
+}

@@ -22,6 +22,10 @@ import kofmind.tools.ToolResult
 import kofmind.tools.AuditLog
 import kofmind.neural.Classifier
 import kofmind.tools.EngineeringAgent
+import kofmind.learning.Engine
+import kofmind.learning.Profile
+import kofmind.learning.Planning
+import kofmind.learning.Consolidation
 import kofmind.tools.ToolPolicy
 import kofmind.core.TeachingEngine
 
@@ -57,6 +61,9 @@ class DialogueEngine {
     EngineeringAgent engineering
     // política central aplicada pelo guard do ToolRegistry
     ToolPolicy guardPolicy
+    // motor de aprendizagem autônoma (opcional): pesquisa, avalia relevância,
+    // consolida e persiste conhecimento; consulta o registro de ciclos
+    AutonomousLearningEngine learning
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -323,6 +330,14 @@ class DialogueEngine {
         if (act.intent == "learn") {
             return learn(raw)
         }
+        // "você aprendeu X?" / "já aprendeu?" -> registro real do ciclo
+        if (isLearningStatusQuery(normalize(raw)) && this.learning != null) {
+            return learningStatusReply(raw)
+        }
+        // "pesquisa sobre ele/ela" -> resolve o assunto da conversa e aprende
+        if (isResearchAboutIt(normalize(raw)) && this.learning != null && this.ctx.topic.length() > 0) {
+            return learnSubjectReply(this.ctx.topic, raw)
+        }
         if (act.intent == "teach_request") {
             var subject = act.subject
             if (subject.length() == 0) {
@@ -334,6 +349,13 @@ class DialogueEngine {
             }
             // mesmo assunto já em andamento: continua de onde parou; assunto
             // novo: começa do passo 1
+            // assunto sem roteiro e com motor de aprendizagem: pesquisa e
+            // consolida conhecimento em vez de dizer "nao tenho licao"
+            var hasLesson = lessonFor(subject).steps.size > 0
+            if (hasLesson == false && this.learning != null) {
+                this.ctx.setTopic(subject)
+                return learnSubjectReply(subject, raw)
+            }
             var sameLesson = (this.ctx.activity == "teaching" && sameSubject(this.ctx.activitySubject, subject))
             if (sameLesson == false) {
                 this.ctx.startTeaching(subject)
@@ -423,6 +445,105 @@ class DialogueEngine {
             return compose("emotional_disclosure", "", false, body)
         }
         return null
+    }
+
+    void useLearning(AutonomousLearningEngine engine) {
+        this.learning = engine
+    }
+
+    // "você aprendeu X?", "já aprendeu?"
+    Bool isLearningStatusQuery(String n) {
+        return n.contains("voce aprendeu") || n.contains("você aprendeu") || n.contains("ja aprendeu")
+            || n.contains("já aprendeu") || n.contains("aprendeu sobre") || n.contains("o que voce aprendeu")
+            || n.contains("o que você aprendeu")
+    }
+
+    // "pesquisa sobre ele", "pesquisa sobre isso então"
+    Bool isResearchAboutIt(String n) {
+        return (n.contains("pesquisa") || n.contains("pesquise") || n.contains("busca") || n.contains("busque"))
+            && (n.contains(" sobre ele") || n.contains(" sobre ela") || n.contains(" sobre isso")
+                || n.contains(" entao") || n.trim() == "pesquisa" || n.trim() == "pesquise")
+    }
+
+    // executa o ciclo de aprendizagem sobre um assunto e devolve a síntese
+    Reply learnSubjectReply(String subject, String raw) {
+        var cleanSubject = subjectOf(normalize(subject))
+        if (cleanSubject.length() == 0) {
+            cleanSubject = subject
+        }
+        var outcome = this.learning.learn(raw, cleanSubject, "")
+        this.ctx.setTopic(cleanSubject)
+        // registra o ciclo de aprendizagem (recuperável em 'ja aprendeu?')
+        var rec = LearningRecord(cleanSubject, raw, listOf("web"), outcome.accepted, outcome.rejected,
+            outcome.contradictions, outcome.synthesis, outcome.persistedIds, 0.8, outcome.outcome, time.now(),
+            outcome.validationScore)
+        recordCycle(this.memory, rec)
+        var body = ""
+        if (outcome.outcome == "complete") {
+            body = "Aprendi sobre " + cleanSubject + " (" + String.valueOf(outcome.persistedIds.size)
+                + " unidade(s) de conhecimento, " + String.valueOf(outcome.accepted) + " fonte(s) aceita(s)).\n\n"
+                + outcome.synthesis
+        } else if (outcome.outcome == "partial") {
+            body = "Aprendi parcialmente sobre " + cleanSubject + ": " + outcome.reason + ".\n\n" + outcome.synthesis
+        } else if (outcome.outcome == "rejected-all") {
+            body = "Pesquisei sobre " + cleanSubject + ", mas nenhuma fonte respondia de verdade ao assunto, então não guardei nada. " + outcome.reason
+        } else if (outcome.outcome == "disabled") {
+            body = "A aquisição de conhecimento está desligada (" + outcome.reason + ")."
+        } else {
+            body = "Não consegui aprender sobre " + cleanSubject + ": " + outcome.reason + "."
+        }
+        var kind = "learning"
+        if (outcome.ok == false) {
+            kind = "learning-inconclusive"
+        }
+        return compose(kind, "learning", false, body)
+    }
+
+    // relatório real do registro de aprendizagem ("já aprendeu X?")
+    Reply learningStatusReply(String raw) {
+        var subject = statusSubjectOf(normalize(raw))
+        if (subject.length() == 0) {
+            subject = this.ctx.topic
+        }
+        if (subject.length() == 0) {
+            return compose("learning-status", "", false, "Ainda não registrei nenhuma aprendizagem nesta conversa. Diga o assunto, ex.: 'você aprendeu prompt injection?'.")
+        }
+        var st = learnedStatus(this.memory, subject)
+        if (st.found == false) {
+            return compose("learning-status", "", false, "Ainda não aprendi sobre " + subject + ". Quer que eu pesquise agora? Diga 'me ensina " + subject + "'.")
+        }
+        var body = "Sim, aprendi sobre " + subject + ". Resultado: " + st.outcome
+            + ", " + String.valueOf(st.sources) + " fonte(s), confiança " + String.valueOf(math.roundTo(st.confidence, 2))
+            + ", validação de recuperação " + String.valueOf(st.validation) + "/100. Limitações: " + st.limitations + "."
+        return compose("learning-status", "learning", false, body)
+    }
+
+    String statusSubjectOf(String n) {
+        var scaffold = listOf("voce aprendeu", "você aprendeu", "ja aprendeu", "já aprendeu", "o que voce aprendeu",
+            "o que você aprendeu", "sobre", "aprendeu", "?")
+        var work = n
+        for (var sw in scaffold) {
+            work = replaceAllText(work, sw, " ")
+        }
+        return work.trim()
+    }
+
+    String replaceAllText(String s, String find, String repl) {
+        if (find.length() == 0) {
+            return s
+        }
+        var out = ""
+        var i = 0
+        while (i < s.length()) {
+            if (s.substring(i).startsWith(find)) {
+                out += repl
+                i = i + find.length()
+            } else {
+                out += String.valueOf(s.charAt(i))
+                i = i + 1
+            }
+        }
+        return out
     }
 
     // pedido de engenharia: analisa projeto, git, testes, busca de símbolo

@@ -21,6 +21,8 @@ import kofmind.core.AutonomousAgent
 import kofmind.core.LongSession
 import kofmind.tools.EngineeringAgent
 import kofmind.memory.OpsMemory
+import kofmind.learning.Engine
+import kofmind.learning.Profile
 import kofmind.memory.EpisodeStore
 
 // Kof Mind — CLI REPL (entrypoint na raiz do módulo).
@@ -142,6 +144,14 @@ DialogueEngine kmEngine(String home) {
         } catch (String e) {
             log.warn("rede neural indisponível, usando regras: " + e)
         }
+    }
+    // motor de aprendizagem autônoma: on_demand por padrão; provedor real
+    // (Wikipédia) injetado. Pergunta simples vira ciclo de pesquisa/consolidação.
+    var learnOn = config.env("KOFMIND_LEARNING")
+    if (learnOn == null || learnOn != "0") {
+        var le = AutonomousLearningEngine(store, defaultProfile())
+        le.useProvider(WikipediaPtBrProvider())
+        engine.useLearning(le)
     }
     // agente de engenharia: trabalha no workspace configurado (kofmind.workspace)
     var wsRoot = config.str("kofmind.workspace", "")

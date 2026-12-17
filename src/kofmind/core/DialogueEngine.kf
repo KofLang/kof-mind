@@ -749,6 +749,16 @@ class DialogueEngine {
         if (bankReply2.length() > 0) {
             return compose("unknown", "dialogos", false, bankReply2)
         }
+        // último recurso: antes de recusar, mede a cobertura. Se há termos de
+        // assunto sem fonte local, usa o motor de aprendizagem (se houver)
+        var cover = analyzeCoverage(raw, this.memory, asksDepth(normalize(raw)))
+        if (cover.state != "inexistente" || cover.covered.size > 0) {
+            return compose("statement", "memory", false, coverageNote(cover))
+        }
+        var terms = substantiveTerms(coverageTerms(raw))
+        if (terms.size > 0 && this.learning != null) {
+            return learnSubjectReply(joinTerms(terms), raw)
+        }
         return compose("unknown", "", false, "Não entendi o que você quer com essa frase. Se for um assunto, diga 'pesquise sobre ...'; se for um fato, 'aprenda que ...'; ou me dê um comando direto.")
     }
 
@@ -1074,6 +1084,29 @@ class DialogueEngine {
             prefix = "Sobre a comparação de " + subject + ", o que já registrei: "
         }
         return prefix + first
+    }
+
+    String joinTerms(List<String> terms) {
+        var out = ""
+        for (var t in terms) {
+            if (out.length() == 0) {
+                out = t
+            } else {
+                out += " " + t
+            }
+        }
+        return out
+    }
+
+    // explica a cobertura quando a memória tem algo mas não cobre tudo
+    String coverageNote(CoverageReport c) {
+        if (c.state == "contraditorio") {
+            return "Sobre isso eu tenho informação conflitante na memória (um fato e uma hipótese). Prefiro não afirmar um sem confirmar: posso pesquisar para desempatar."
+        }
+        if (c.covered.size > 0 && c.missing.size > 0) {
+            return "Tenho conhecimento parcial sobre isso (cobre: " + joinTerms(c.covered) + "; falta: " + joinTerms(c.missing) + "). Quer que eu pesquise a parte que falta?"
+        }
+        return "Tenho apenas uma correspondência fraca na memória para isso. Quer que eu pesquise para responder com evidência?"
     }
 
     // abertura de um ato analítico: o que preciso para responder bem

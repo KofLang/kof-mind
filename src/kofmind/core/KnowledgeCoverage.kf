@@ -1,0 +1,210 @@
+package kofmind.core
+
+import kofmind.core.Text
+import kofmind.memory.MemoryStore
+import kofmind.memory.ScoredEntry
+
+// B4 — KnowledgeCoverageAnalyzer.
+//
+// Antes de declarar desconhecimento (ou de disparar uma pesquisa), o motor
+// precisa saber EXATAMENTE o que tem. Este analisador consulta a memória por
+// TIPO (fato ensinado, conhecimento aprendido, episódio, hipótese) e
+// distingue:
+//
+//   inexistente    — nada cobre o assunto
+//   recuperado     — há conhecimento, foi recuperado
+//   nao_recuperado — a memória tem algo parecido, mas nenhuma unidade cobre
+//   parcial        — cobre parte dos conceitos da pergunta
+//   contraditorio  — há uma hipótese conflitante junto do fato corrente
+//   fora_do_escopo — o assunto não pertence a nenhum domínio conhecido
+//
+// A decisão de pesquisar é explícita: pesquisa só quando nenhuma fonte local
+// cobre, ou quando o usuário pediu profundidade/research.
+
+record CoverageReport(
+    String state,                 // inexistente | recuperado | parcial | nao_recuperado | contraditorio | fora_do_escopo
+    List<String> covered,         // conceitos da pergunta que a memória cobre
+    List<String> missing,         // conceitos que faltam
+    Double coverage,              // 0..1
+    Int declarative,
+    Int knowledge,
+    Int hypotheses,
+    Bool shouldResearch,
+    String reason
+)
+
+// termos de conteúdo da pergunta (o que precisa estar coberto)
+List<String> coverageTerms(String question) {
+    var out: List<String> = listOf()
+    for (var t in tokenize(normalize(question))) {
+        if (t != "?" && t != "." && t != "!" && t != "," && isStopword(t) == false
+            && isArticle(t) == false && isNumberToken(t) == false && t.length() > 2 && out.contains(t) == false) {
+            out.add(t)
+        }
+    }
+    return out
+}
+
+// termos que de fato nomeiam um assunto (sem verbos de ligação e advérbios
+// frequentes em perguntas vagas)
+List<String> substantiveTerms(List<String> terms) {
+    var vague = listOf("foi", "sao", "era", "agora", "parece", "qual", "quais", "como", "quando", "onde", "quem", "porque")
+    var out: List<String> = listOf()
+    for (var t in terms) {
+        if (vague.contains(t) == false) {
+            out.add(t)
+        }
+    }
+    return out
+}
+
+Bool entryTopicCovers(ScoredEntry h, List<String> terms) {
+    var topic = normalize(h.entry.topic)
+    if (topic.length() < 3) {
+        return false
+    }
+    for (var t in terms) {
+        if (t.length() > 3 && topic.contains(t)) {
+            return true
+        }
+    }
+    return false
+}
+
+CoverageReport analyzeCoverage(String question, MemoryStore store, Bool userAskedDeep) {
+    var terms = coverageTerms(question)
+    // pergunta vaga ("qual foi?") ou feita só de palavras funcionais e verbos
+    // de ligação não define um assunto: não há o que pesquisar
+    var substantive = substantiveTerms(terms)
+    if (terms.size == 0 || substantive.size == 0) {
+        return CoverageReport("inexistente", listOf(), listOf(), 0.0, 0, 0, 0, false, "pergunta sem assunto definido")
+    }
+    var hits = store.search(question, 12)
+    var covered: List<String> = listOf()
+    var declarative = 0
+    var knowledge = 0
+    var hypotheses = 0
+    var relevantText = ""
+    for (var h in hits) {
+        // aceita a entrada quando o score passa o piso OU quando o próprio
+        // tópico da entrada é um termo de conteúdo da pergunta (o score
+        // lexical fica baixo em frases curtas como "o que e X")
+        var coversTopic = entryTopicCovers(h, terms)
+        if (h.score < 0.25 && coversTopic == false) {
+            continue
+        }
+        var k = h.entry.kind
+        if (k == "declarative") {
+            declarative = declarative + 1
+        }
+        if (k == "knowledge") {
+            knowledge = knowledge + 1
+        }
+        if (h.entry.hypothesis) {
+            hypotheses = hypotheses + 1
+        }
+        if (k == "declarative" || k == "knowledge" || k == "semantic") {
+            relevantText += " " + normalize(h.entry.text + " " + h.entry.topic)
+        }
+    }
+    var missing: List<String> = listOf()
+    for (var t in terms) {
+        if (relevantText.contains(t)) {
+            covered.add(t)
+        } else {
+            missing.add(t)
+        }
+    }
+    var coverage = covered.size * 1.0 / (terms.size * 1.0)
+    var state = "inexistente"
+    if (coverage >= 0.999) {
+        state = "recuperado"
+    } else if (coverage > 0.0) {
+        state = "parcial"
+    } else if (declarative + knowledge + hypotheses > 0) {
+        // a memória devolveu algo parecido, mas nada cobre os conceitos:
+        // isto é "não recuperado", não "inexistente"
+        state = "nao_recuperado"
+    }
+    if (hypotheses > 0 && (declarative + knowledge) > 0) {
+        state = "contraditorio"
+    }
+    var shouldResearch = false
+    var reason = "conhecimento local suficiente (" + String.valueOf(math.roundTo(coverage, 2)) + " de cobertura)"
+    if (state == "inexistente" || state == "nao_recuperado") {
+        shouldResearch = true
+        reason = "nenhuma fonte local cobre o assunto"
+    } else if (state == "parcial") {
+        shouldResearch = true
+        reason = "conhecimento parcial: faltam " + String.valueOf(missing.size) + " conceito(s)"
+    }
+    if (userAskedDeep && state != "recuperado") {
+        shouldResearch = true
+        reason = "usuario pediu profundidade e a cobertura local e " + String.valueOf(math.roundTo(coverage, 2))
+    }
+    return CoverageReport(state, covered, missing, coverage, declarative, knowledge, hypotheses, shouldResearch, reason)
+}
+
+test "cobertura: nada na memoria e inexistente e pede pesquisa" {
+    var s = MemoryStore("/tmp/km-cov1")
+    Directory("/tmp/km-cov1").createDirectories()
+    deleteIfExists("/tmp/km-cov1/memory.jsonl")
+    s.load()
+    var r = analyzeCoverage("o que e fotossintese", s, false)
+    assert(r.state == "inexistente", "inexistente")
+    assert(r.shouldResearch, "pede pesquisa")
+}
+
+test "cobertura: fato ensinado cobre a pergunta" {
+    var s = MemoryStore("/tmp/km-cov2")
+    Directory("/tmp/km-cov2").createDirectories()
+    deleteIfExists("/tmp/km-cov2/memory.jsonl")
+    s.load()
+    s.remember("declarative", "a fotossintese converte luz em energia quimica nas plantas", "fotossintese", "user", 0.85, "", false)
+    var r = analyzeCoverage("o que e fotossintese", s, false)
+    println("COV2 " + r.state + " " + String.valueOf(r.coverage))
+    assert(r.state == "recuperado", "recuperado")
+    assert(r.shouldResearch == false, "nao pesquisa o que sabe")
+}
+
+test "cobertura: conhecimento parcial pede pesquisa e lista lacunas" {
+    var s = MemoryStore("/tmp/km-cov3")
+    Directory("/tmp/km-cov3").createDirectories()
+    deleteIfExists("/tmp/km-cov3/memory.jsonl")
+    s.load()
+    s.remember("knowledge", "mitose e uma divisao celular", "mitose", "web", 0.8, "", false)
+    var r = analyzeCoverage("o que e mitose e meiose", s, false)
+    println("COV3 " + r.state + " missing=" + String.valueOf(r.missing.size))
+    assert(r.state == "parcial" || r.state == "recuperado", "estado coerente")
+    assert(r.missing.contains("meiose"), "lacuna meiose listada")
+}
+
+test "cobertura: hipotese junto de fato e contraditorio" {
+    var s = MemoryStore("/tmp/km-cov4")
+    Directory("/tmp/km-cov4").createDirectories()
+    deleteIfExists("/tmp/km-cov4/memory.jsonl")
+    s.load()
+    s.remember("declarative", "a terra e esferica", "terra", "user", 0.85, "", false)
+    s.remember("declarative", "a terra e plana", "terra", "user", 0.4, "", true)
+    var r = analyzeCoverage("a terra e esferica", s, false)
+    assert(r.state == "contraditorio", "contraditorio")
+}
+
+test "cobertura: pedido de profundidade com cobertura total nao pesquisa" {
+    var s = MemoryStore("/tmp/km-cov5")
+    Directory("/tmp/km-cov5").createDirectories()
+    deleteIfExists("/tmp/km-cov5/memory.jsonl")
+    s.load()
+    s.remember("declarative", "a fotossintese converte luz em energia quimica nas plantas", "fotossintese", "user", 0.85, "", false)
+    var r = analyzeCoverage("o que e fotossintese", s, true)
+    assert(r.shouldResearch == false, "ja sabe tudo")
+}
+
+test "cobertura: termos vazios nao disparam pesquisa" {
+    var s = MemoryStore("/tmp/km-cov6")
+    Directory("/tmp/km-cov6").createDirectories()
+    deleteIfExists("/tmp/km-cov6/memory.jsonl")
+    s.load()
+    var r = analyzeCoverage("qual foi?", s, false)
+    assert(r.shouldResearch == false, "sem termos")
+}

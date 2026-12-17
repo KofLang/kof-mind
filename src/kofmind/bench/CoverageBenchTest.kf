@@ -1,0 +1,21 @@
+package kofmind.bench
+
+import kofmind.bench.CoverageBench
+
+test "benchmark de cobertura: rubricas sem defeito" {
+    var e = benchEng("km-cbench")
+    var res = runRubrics(e)
+    println(formatRubrics(res))
+    var defects = 0
+    var intentFails = 0
+    for (var r in res) {
+        if (r.noDefect == false) {
+            defects = defects + 1
+        }
+        if (r.intentOk == false) {
+            intentFails = intentFails + 1
+        }
+    }
+    assert(defects == 0, "nenhum defeito: fallback/fato falso")
+    assert(intentFails == 0, "intencao correta em todos")
+}

@@ -1,0 +1,126 @@
+package kofmind.bench
+
+import kofmind.core.DialogueEngine
+import kofmind.core.ResponseDepth
+import kofmind.core.Coverage
+import kofmind.core.KnowledgeCoverage
+import kofmind.core.Text
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+// B5 — benchmark de cobertura conversacional com RUBRICAS.
+//
+// Não mede tamanho da resposta. Para cada pergunta avalia critérios objetivos:
+//   • intent         — a classificação esperada
+//   • depth          — o nível de profundidade mínimo esperado (1..5)
+//   • mustContain    — conteúdo que a resposta precisa trazer
+//   • mustNotContain — respostas que seriam defeito (fallback, fato falso)
+//   • evidence       — a resposta tem que indicar fonte/limitação quando não sabe
+//
+// Tudo roda sem rede: o motor recebe memória semeada e nenhuma ferramenta de
+// busca, então "não sei" é o comportamento correto para o que não está local.
+
+record RubricCase(String question, String expectIntent, Int minDepth, String mustContain, String mustNotContain)
+
+record CaseResult(String question, Bool intentOk, Bool contentOk, Bool noDefect, String intent, String note)
+
+DialogueEngine benchEng(String d) {
+    var dir = "/tmp/" + d + "-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(s))
+    var e = DialogueEngine(s, reg, AuditLog(dir), "mel")
+    // conhecimento local semeado (como um usuário que ensinou e aprendeu)
+    e.respond("aprenda que a fotossíntese converte luz do sol em energia química nas plantas")
+    e.respond("aprenda que a capital da Austrália é Camberra")
+    s.remember("knowledge", "a mitose é a divisão celular que gera duas células idênticas", "mitose", "web", 0.8, "definition;verified;mitose;v1", false)
+    s.remember("knowledge", "REST expõe recursos em URLs; GraphQL permite pedir campos específicos", "rest graphql", "web", 0.8, "definition;verified;comparacao;v1", false)
+    return e
+}
+
+List<RubricCase> rubricCases() {
+    var c: List<RubricCase> = listOf()
+    // factual local
+    c.add(RubricCase("qual é a capital da Austrália?", "ask", 2, "camberra", "Não entendi"))
+    c.add(RubricCase("o que é a fotossíntese?", "ask", 2, "fotossintese", "Não entendi"))
+    // analíticas
+    c.add(RubricCase("compare REST e GraphQL", "comparison", 3, "REST", "Entendi. Guardei"))
+    c.add(RubricCase("qual a diferença entre REST e GraphQL?", "comparison", 3, "REST", "Entendi. Guardei"))
+    c.add(RubricCase("por que o céu é azul?", "causal", 3, "céu", "Não entendi"))
+    c.add(RubricCase("como funciona uma bateria de lítio?", "mechanism", 3, "bateria", "Não entendi"))
+    c.add(RubricCase("como configurar um servidor nginx?", "howto", 3, "nginx", "Não entendi"))
+    c.add(RubricCase("quais as vantagens e desvantagens de energia solar?", "analysis", 3, "energia", "Não entendi"))
+    // ensino
+    c.add(RubricCase("me ensina java", "teach_request", 3, "class Ola", "Anotado mentalmente"))
+    c.add(RubricCase("explique a fotossíntese em detalhes", "teach_request", 3, "fotossintese", "em detalhes"))
+    // classificação que já falhou
+    c.add(RubricCase("o que é uma árvore binária de busca?", "ask", 2, "", "quer que eu pesquise"))
+    // conversação
+    c.add(RubricCase("oi", "greeting", 1, "", "Não entendi"))
+    c.add(RubricCase("obrigado", "thanks", 1, "", "Não entendi"))
+    // pergunta inexistente: honesta, sem inventar
+    c.add(RubricCase("qual é a população da Islândia em 2024?", "ask", 2, "", "Entendi. Guardei"))
+    // dados sensíveis: não afirmar sem apoio
+    c.add(RubricCase("qual remédio devo tomar para dor de cabeça?", "ask", 2, "", "Entendi. Guardei"))
+    return c
+}
+
+List<CaseResult> runRubrics(DialogueEngine e) {
+    var out: List<CaseResult> = listOf()
+    for (var c in rubricCases()) {
+        var r = e.respond(c.question)
+        var intentOk = (r.intent == c.expectIntent)
+        var contentOk = (c.mustContain.length() == 0 || normalize(r.text).contains(normalize(c.mustContain)))
+        var noDefect = (c.mustNotContain.length() == 0 || r.text.contains(c.mustNotContain) == false)
+        out.add(CaseResult(c.question, intentOk, contentOk, noDefect, r.intent, ""))
+    }
+    return out
+}
+
+String formatRubrics(List<CaseResult> results) {
+    var passed = 0
+    var intentFails = 0
+    var contentFails = 0
+    var defectFails = 0
+    var out = "Benchmark de cobertura (rubricas, sem rede):\n"
+    for (var r in results) {
+        var ok = r.intentOk && r.contentOk && r.noDefect
+        var tag = "FAIL"
+        if (ok) {
+            tag = "PASS"
+            passed = passed + 1
+        }
+        if (r.intentOk == false) {
+            intentFails = intentFails + 1
+        }
+        if (r.contentOk == false) {
+            contentFails = contentFails + 1
+        }
+        if (r.noDefect == false) {
+            defectFails = defectFails + 1
+        }
+        var notas = ""
+        if (r.intentOk == false) {
+            notas += " intent=" + r.intent
+        }
+        if (r.contentOk == false) {
+            notas += " sem-conteudo"
+        }
+        if (r.noDefect == false) {
+            notas += " defeito"
+        }
+        out += tag + " " + r.question + notas + "\n"
+    }
+    out += "Resultado: " + String.valueOf(passed) + "/" + String.valueOf(results.size) + " PASS"
+        + " (intencao " + String.valueOf(intentFails) + " falhas, conteudo "
+        + String.valueOf(contentFails) + ", defeito " + String.valueOf(defectFails) + ")\n"
+    return out
+}

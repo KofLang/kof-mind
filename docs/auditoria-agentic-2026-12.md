@@ -141,3 +141,21 @@ PATH e passou a ser resolvido por `kofmind.kof.bin`.
 | nenhum (conversa/ensino funcionam) | **0,01 s** | **7 MB** |
 
 No JVM a suíte roda com todos os catálogos carregados e é instantânea.
+
+## Estado da suíte (16/12, execução completa de ~6h40)
+
+99 de 102 arquivos de teste verdes. As 3 entradas restantes são **um único
+teste de rede ao vivo** (`provedor wikipedia responde ao vivo`,
+`pesquisa cita a fonte e a URL`) que a suíte inclui em todo arquivo — ele
+falhou por `ConnectException` transitória durante a execução longa. Com a
+rede de pé, os arquivos afetados passam isolados:
+
+| arquivo | com rede |
+|---|---|
+| `core/CitationTest.kf` | 0 failed of 305 |
+| `tools/Shell.kf` | 0 failed of 305 |
+| `tools/ShellTests.kf` | 0 failed of 305 |
+| `http/HttpApi.kf` | 0 failed of 308 |
+
+Nenhuma falha de lógica de código foi observada. Os testes de rede ao vivo
+ficam medidos aqui para que a instabilidade não seja confundida com regressão.

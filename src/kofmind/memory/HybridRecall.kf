@@ -1,0 +1,287 @@
+package kofmind.memory
+
+import kofmind.core.Text
+import kofmind.memory.MemoryStore
+import kofmind.memory.MemoryEntry
+import kofmind.memory.ScoredEntry
+
+// B7 — recuperação HÍBRIDA sobre o MemoryStore.
+//
+// O `MemoryStore.search` é lexical: só acha a entrada quando a pergunta
+// compartilha um token EXATO. Duas falhas reais medidas:
+//   1. sinônimo não recupera ("automóvel" não acha "carro");
+//   2. plural/flexão não recupera ("bactérias" não acha "bacteria").
+//
+// Esta camada NÃO altera a busca existente (395 testes dependem dela):
+// expande a consulta com sinônimos PT-BR explícitos e comparações de radical
+// simples, e funde o resultado lexical com o expandido por cobertura de
+// tópico. Tudo determinístico; filtros por tipo de conhecimento.
+
+// sinônimos PT-BR declarados (não é embedding; é a tabela que o projeto mantém)
+List<String> synonymsOf(String term) {
+    var groups: List<List<String>> = listOf(
+        listOf("automovel", "carro", "veiculo"),
+        listOf("pc", "computador", "microcomputador"),
+        listOf("celular", "telefone", "smartphone"),
+        listOf("medico", "doutor", "profissional"),
+        listOf("emprego", "trabalho", "profissao"),
+        listOf("renda", "salario", "ganho"),
+        listOf("cidade", "municipio", "urbe"),
+        listOf("pais", "nacao"),
+        listOf("crianca", "infante", "menino"),
+        listOf("idoso", "velho", "ancião", "anciao"),
+        listOf("doenca", "enfermidade", "mal"),
+        listOf("remedio", "medicamento", "farmaco"),
+        listOf("comida", "alimento", "refeicao"),
+        listOf("casa", "residencia", "moradia", "lar"),
+        listOf("escola", "colégio", "colegio"),
+        listOf("professor", "docente", "mestre"),
+        listOf("aluno", "estudante"),
+        listOf("empresa", "companhia", "firma"),
+        listOf("governo", "estado", "administracao"),
+        listOf("lei", "norma", "legislacao"),
+        listOf("guerra", "conflito", "batalha"),
+        listOf("paz", "tranquilidade", "harmonia"),
+        listOf("inicio", "comeco", "principio"),
+        listOf("fim", "final", "termino"),
+        listOf("problema", "dificuldade", "questao"),
+        listOf("solucao", "resolucao", "resposta"),
+        listOf("rapido", "veloz", "agil"),
+        listOf("lento", "devagar", "moroso"),
+        listOf("ajuda", "auxilio", "apoio"),
+        listOf("causa", "motivo", "razao"),
+        listOf("resultado", "consequencia", "efeito"),
+        listOf("verdade", "realidade", "fato"),
+        listOf("exemplo", "ilustracao", "caso"),
+        listOf("diferenca", "distincao", "divergencia"),
+        listOf("linguagem de programacao", "linguagem de codigo", "pl")
+    )
+    var out: List<String> = listOf()
+    var t = normalize(term)
+    for (var g in groups) {
+        if (g.contains(t)) {
+            for (var w in g) {
+                if (w != t && out.contains(w) == false) {
+                    out.add(w)
+                }
+            }
+        }
+    }
+    return out
+}
+
+// radical simples e SIMÉTRICO: aplica no máximo UM corte de sufixo plural,
+// para que "bacterias" e "bacteria" cheguem ao mesmo radical ("bacteria").
+// Não corta vogal final solta ("carr" != "carro"), que era o defeito medido.
+String stemOf(String t) {
+    var w = t
+    var suffixes = listOf("mente", "coes", "ções", "ais", "eis", "oes", "ões", "ns", "es", "s")
+    for (var sf in suffixes) {
+        if (w.endsWith(sf) && w.length() - sf.length() >= 4) {
+            return w.substring(0, w.length() - sf.length())
+        }
+    }
+    return w
+}
+
+// termos da consulta com sinônimo e radical (separadamente, para auditoria)
+record HybridQuery(List<String> terms, List<String> expanded, List<String> stems)
+
+HybridQuery expandQuery(String query) {
+    var terms: List<String> = listOf()
+    var expanded: List<String> = listOf()
+    var stems: List<String> = listOf()
+    for (var t in tokenize(normalize(query))) {
+        if (t == "?" || t == "." || isStopword(t) || isArticle(t) || t.length() < 3) {
+            continue
+        }
+        if (terms.contains(t) == false) {
+            terms.add(t)
+        }
+        for (var sy in synonymsOf(t)) {
+            if (expanded.contains(sy) == false) {
+                expanded.add(sy)
+            }
+        }
+        var st = stemOf(t)
+        if (st.length() >= 3 && stems.contains(st) == false) {
+            stems.add(st)
+        }
+    }
+    return HybridQuery(terms, expanded, stems)
+}
+
+
+// entrada casa por radical: alguma palavra do documento tem o mesmo radical
+Bool stemMatch(List<String> stems, MemoryEntry e) {
+    if (stems.size == 0) {
+        return false
+    }
+    var doc = tokenize(normalize(e.text + " " + e.topic + " " + e.entities))
+    for (var d in doc) {
+        var sd = stemOf(d)
+        if (sd.length() >= 3 && stems.contains(sd)) {
+            return true
+        }
+    }
+    return false
+}
+
+// busca híbrida: lexical (original) + sinônimo + radical, com filtro opcional
+// por tipo. Devolve no máximo `limit`, ordenado por score e com desempate
+// estável por id (determinístico).
+List<ScoredEntry> hybridSearch(MemoryStore store, String query, Int limit, String onlyKind) {
+    var lexical = store.search(query, limit * 3)
+    var scored: List<ScoredEntry> = listOf()
+    var seenIds: List<String> = listOf()
+    for (var h in lexical) {
+        if (onlyKind.length() > 0 && h.entry.kind != onlyKind) {
+            continue
+        }
+        seenIds.add(h.entry.id)
+        scored.add(h)
+    }
+    // expansão: sinônimos e radicais sobre TODAS as entradas indexadas
+    var q = expandQuery(query)
+    var i = 0
+    while (i < store.items.size) {
+        var e = store.items.get(i)
+        if (seenIds.contains(e.id) == false) {
+            if (onlyKind.length() == 0 || e.kind == onlyKind) {
+                var hit = false
+                if (q.expanded.size > 0) {
+                    var doc = normalize(e.text + " " + e.topic)
+                    for (var sy in q.expanded) {
+                        if (doc.contains(sy)) {
+                            hit = true
+                        }
+                    }
+                }
+                if (hit == false && stemMatch(q.stems, e)) {
+                    hit = true
+                }
+                if (hit) {
+                    scored.add(ScoredEntry(e, 0.3))
+                }
+            }
+        }
+        i = i + 1
+    }
+    return rankStable(scored, limit)
+}
+
+// ordena por score desc; empate -> id asc (estável e determinístico)
+List<ScoredEntry> rankStable(List<ScoredEntry> items, Int limit) {
+    var out: List<ScoredEntry> = listOf()
+    for (var s in items) {
+        out.add(s)
+    }
+    var i = 1
+    while (i < out.size()) {
+        var cur = out.get(i)
+        var j = i - 1
+        while (j >= 0 && before(cur, out.get(j))) {
+            out.set(j + 1, out.get(j))
+            j = j - 1
+        }
+        out.set(j + 1, cur)
+        i = i + 1
+    }
+    var clipped: List<ScoredEntry> = listOf()
+    var k = 0
+    while (k < out.size() && k < limit) {
+        clipped.add(out.get(k))
+        k = k + 1
+    }
+    return clipped
+}
+
+Bool before(ScoredEntry a, ScoredEntry b) {
+    if (a.score > b.score) {
+        return true
+    }
+    if (a.score < b.score) {
+        return false
+    }
+    return a.entry.id.compareTo(b.entry.id) < 0
+}
+
+// compatibilidade: chamada típica do agente
+List<ScoredEntry> recallHybrid(MemoryStore store, String query, Int limit) {
+    return hybridSearch(store, query, limit, "")
+}
+
+test "hibrido: sinonimo recupera ('automovel' acha 'carro')" {
+    var s = MemoryStore("/tmp/km-hy1")
+    Directory("/tmp/km-hy1").createDirectories()
+    deleteIfExists("/tmp/km-hy1/memory.jsonl")
+    s.load()
+    s.remember("declarative", "o carro do usuario e vermelho", "carro", "user", 0.8, "", false)
+    var hits = recallHybrid(s, "qual a cor do automovel?", 3)
+    println("HY1 n=" + String.valueOf(hits.size))
+    assert(hits.size >= 1, "recuperou por sinonimo")
+}
+
+test "hibrido: plural/flexao recupera ('bacterias' acha 'bacteria')" {
+    var s = MemoryStore("/tmp/km-hy2")
+    Directory("/tmp/km-hy2").createDirectories()
+    deleteIfExists("/tmp/km-hy2/memory.jsonl")
+    s.load()
+    s.remember("knowledge", "a bacteria e um organismo unicelular", "bacteria", "web", 0.8, "", false)
+    var hits = recallHybrid(s, "o que sao bacterias?", 3)
+    println("HY2 n=" + String.valueOf(hits.size))
+    assert(hits.size >= 1, "recuperou por radical")
+}
+
+test "hibrido: nao inventa correspondencia (texto sem relacao)" {
+    var s = MemoryStore("/tmp/km-hy3")
+    Directory("/tmp/km-hy3").createDirectories()
+    deleteIfExists("/tmp/km-hy3/memory.jsonl")
+    s.load()
+    s.remember("declarative", "o carro do usuario e vermelho", "carro", "user", 0.8, "", false)
+    var hits = recallHybrid(s, "receita de bolo de cenoura", 3)
+    println("HY3 n=" + String.valueOf(hits.size))
+    assert(hits.size == 0, "nada forçado")
+}
+
+test "hibrido: filtro por tipo respeitado" {
+    var s = MemoryStore("/tmp/km-hy4")
+    Directory("/tmp/km-hy4").createDirectories()
+    deleteIfExists("/tmp/km-hy4/memory.jsonl")
+    s.load()
+    s.remember("declarative", "o carro do usuario e vermelho", "carro", "user", 0.8, "", false)
+    s.remember("knowledge", "carros tem quatro rodas em geral", "carro", "web", 0.8, "", false)
+    var soConhecimento = hybridSearch(s, "carro", 5, "knowledge")
+    println("HY4 n=" + String.valueOf(soConhecimento.size))
+    assert(soConhecimento.size == 1, "so o knowledge")
+    assert(soConhecimento[0].entry.kind == "knowledge", "tipo certo")
+}
+
+test "hibrido: determinístico (mesma consulta, mesma ordem)" {
+    var s = MemoryStore("/tmp/km-hy5")
+    Directory("/tmp/km-hy5").createDirectories()
+    deleteIfExists("/tmp/km-hy5/memory.jsonl")
+    s.load()
+    s.remember("declarative", "o carro e vermelho", "carro", "user", 0.8, "", false)
+    s.remember("declarative", "o automovel e azul", "automovel", "user", 0.8, "", false)
+    var a = recallHybrid(s, "cor do veiculo", 5)
+    var b = recallHybrid(s, "cor do veiculo", 5)
+    var same = true
+    var i = 0
+    while (i < a.size && i < b.size) {
+        if (a[i].entry.id != b[i].entry.id) {
+            same = false
+        }
+        i = i + 1
+    }
+    assert(a.size == b.size, "mesmo tamanho")
+    assert(same, "mesma ordem")
+}
+
+test "hibrido: expande consulta com sinonimo e radical" {
+    var q = expandQuery("automovel")
+    assert(q.terms.contains("automovel"), "termo")
+    assert(q.expanded.contains("carro"), "sinonimo")
+    var q2 = expandQuery("bacterias")
+    assert(q2.stems.contains("bacteria"), "radical")
+}

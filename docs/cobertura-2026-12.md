@@ -133,3 +133,17 @@ aparece é falha de composição/roteamento, não de rede.
   `DeepResearch`.
 - Recuperação híbrida (sinônimos/relações) também ficou para depois; hoje a
   busca é lexical com cobertura por tipo.
+
+### Suíte completa (execução de ~7h17, commit 4b0eea8)
+
+- **115 arquivos verdes, 2 com falha.**
+- As 2 falhas são o **mesmo** teste de rede ao vivo da Wikipédia
+  (`websearch tool retorna linhas citáveis`, `pesquisa cita a fonte`),
+  embutido em `NeuralBridge.kf` e `DialogueBank.kf`; os dois passam isolados
+  com 0 falhas quando a rede está de pé (`0 failed of 386` cada).
+- Por pacote: bench 8/0, cli 1/0, core 32/1, http 3/0, learning 6/0,
+  memory 5/0, neural 22/0, research 6/0, runtime 3/1, tools 28/0. As duas
+  falhas de arquivo são o teste de rede acima.
+- Aumento de testes nesta missão: 386 mensagens de suíte (era 333) —
+  +12 ResponseDepth, +10 CoverageClassification, +7 CoverageEngine,
+  +6 KnowledgeCoverage, +1 CoverageBench, +6 atos/Coverage.

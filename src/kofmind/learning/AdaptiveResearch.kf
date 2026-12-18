@@ -1,0 +1,397 @@
+package kofmind.learning
+
+import kofmind.core.Text
+import kofmind.learning.Profile
+import kofmind.learning.Planning
+import kofmind.research.Provider
+import kofmind.research.ProviderHit
+import kofmind.research.Safety
+
+// B6 — pesquisa ADAPTATIVA por lacuna.
+//
+// Diferença em relação ao `AutonomousLearningEngine.learn`: ali a coleta é uma
+// passada única pelos subtemas. Aqui a pesquisa ITERA: pesquisa -> mede a
+// cobertura dos subtemas -> gera consultas complementares para o que faltou ->
+// repete, com limites e critérios de parada EXPLÍCITOS.
+//
+// Não duplica o motor: ele continua responsável por consolidação/persistência.
+// Este módulo devolve evidências aceitas + um relatório de cobertura, para o
+// motor (ou o caminho conversacional) consumir.
+//
+// Critérios de parada (§7 do pedido): cobertura suficiente dos subtemas,
+// evidências adequadas, limite de iterações, orçamento de fontes, ausência de
+// fontes novas. Se parar por limite com cobertura insuficiente, o resultado é
+// PARCIAL e diz isso — nunca "completo".
+
+record ResearchConfig(
+    Int maximumIterations,
+    Int maximumSources,
+    Int maximumSubtopics,
+    Int minimumIndependentSources,
+    Double minimumRelevance,
+    Double minimumSubtopicCoverage,
+    Bool stopWhenSufficient,
+    Bool allowPartialResults,
+    Bool contradictionAnalysis
+)
+
+ResearchConfig defaultResearchConfig() {
+    return ResearchConfig(8, 20, 12, 3, 0.75, 0.80, true, true, true)
+}
+
+String validateResearchConfig(ResearchConfig c) {
+    if (c.maximumIterations < 1) {
+        return "maximumIterations deve ser >= 1"
+    }
+    if (c.minimumIndependentSources < 1) {
+        return "minimumIndependentSources deve ser >= 1"
+    }
+    if (c.maximumSources < c.minimumIndependentSources) {
+        return "maximumSources menor que minimumIndependentSources"
+    }
+    if (c.minimumRelevance < 0.0 || c.minimumRelevance > 1.0) {
+        return "minimumRelevance deve estar em [0,1]"
+    }
+    if (c.minimumSubtopicCoverage < 0.0 || c.minimumSubtopicCoverage > 1.0) {
+        return "minimumSubtopicCoverage deve estar em [0,1]"
+    }
+    return ""
+}
+
+record SubtopicCoverage(String subtopic, Int sources, Bool covered)
+
+record ResearchReport(
+    String subject,
+    Int iterations,
+    Int queriesRun,
+    Int sourcesSeen,
+    Int accepted,
+    Int rejected,
+    Int independent,
+    List<SubtopicCoverage> coverage,
+    Double subtopicCoverage,
+    List<String> remainingGaps,
+    List<SourceNote> sources,
+    String stopReason,
+    String outcome        // complete | partial | insufficient | no_sources
+)
+
+record SourceNote(String url, String title, Double relevance, String subtopic, Bool accepted, String why)
+
+// a fonte responde ao SUBTEMA pesquisado (não só à consulta literal).
+// Subltemas descritivos ("mitigação de prompt injection") têm palavras de
+// enquadramento além do conceito; exigir TODAS as palavras rejeitaria uma
+// fonte legítima. Aceita quando a fonte cobre o CONCEITO (cobertura parcial
+// acima do piso) e não apenas a URL.
+Bool sourceCoversSubtopic(String subtopic, ProviderHit h, Double minRelevance) {
+    var content = h.title + " " + h.snippet
+    var rel = relevanceOf(subtopic, content, 0.0)
+    // ORDEM EXPLÍCITA (o subtema é uma PERGUNTA, não uma string a casar):
+    //  1. o conceito do subtema aparece no conteúdo (frase normalizada) -> sim;
+    //  2. o conteúdo cobre ao menos metade dos termos do subtema e o título
+    //     contém o conceito -> sim;
+    //  3. caso contrário, exige a relevância estrita (relevanceOf).
+    if (rel.phrase >= 1.0) {
+        return true
+    }
+    if (rel.coverage >= 0.5 && normalize(h.title).length() > 0 && titleSharesConcept(subtopic, h.title)) {
+        return true
+    }
+    var strict = relevanceOf(subtopic + " " + h.title, content, minRelevance)
+    return strict.accepted
+}
+
+// o título compartilha ao menos um termo de conteúdo com o subtema
+Bool titleSharesConcept(String subtopic, String title) {
+    var tt = tokenize(normalize(title))
+    for (var t in tt) {
+        if (t.length() > 2 && isStopword(t) == false && normalize(subtopic).contains(t)) {
+            return true
+        }
+    }
+    return false
+}
+
+// consultas complementares para um subtema descoberto: variações que NÃO
+// repetem a consulta original
+List<String> complementaryQueries(String subtopic) {
+    var q: List<String> = listOf()
+    q.add(subtopic + " exemplos")
+    q.add(subtopic + " riscos e limitações")
+    return q
+}
+
+class AdaptiveResearcher {
+    kofmind.research.SearchProvider provider
+    Bool hasProvider
+
+    constructor() {
+        this.hasProvider = false
+    }
+
+    void useProvider(kofmind.research.SearchProvider sp) {
+        this.provider = sp
+        this.hasProvider = true
+    }
+
+    ResearchReport research(String subject, ResearchConfig cfg) {
+        var plan = planResearch(subject, "deep")
+        // limita subtemas pela configuração (determinístico: primeiros N)
+        var subtopics: List<String> = listOf()
+        var si = 0
+        while (si < plan.subtopics.size && si < cfg.maximumSubtopics) {
+            subtopics.add(plan.subtopics[si])
+            si = si + 1
+        }
+        var report = emptyReport(subject)
+        if (this.hasProvider == false) {
+            return withStop(report, "insufficient", "sem provedor de pesquisa")
+        }
+        var sources: List<SourceNote> = listOf()
+        var acceptedHits: List<ProviderHit> = listOf()
+        var seenUrls: List<String> = listOf()
+        var subtopicSources: List<Int> = listOf()
+        var i = 0
+        while (i < subtopics.size) {
+            subtopicSources.add(0)
+            i = i + 1
+        }
+        var queriesRun = 0
+        var rejected = 0
+        var iterations = 0
+        // fila de consultas: o subtema em si; complementares entram quando o
+        // subtema ficou sem cobertura na passada anterior
+        var pendingIndex = 0
+        var complementIdx = 0
+        var stopReason = "limite de iteracoes"
+        var outcome = "insufficient"
+        while (iterations < cfg.maximumIterations) {
+            iterations = iterations + 1
+            var progressed = false
+            // passada principal: um subtema por iteração, em ordem
+            if (pendingIndex < subtopics.size) {
+                var st = subtopics[pendingIndex]
+                var res = searchSafe(st, 5)
+                queriesRun = queriesRun + 1
+                var r = consumeResults(res, st, subtopics, sources, acceptedHits, seenUrls, subtopicSources, cfg, rejected)
+                rejected = r
+                if (r > 0 || acceptedHits.size > 0) {
+                    progressed = true
+                }
+                pendingIndex = pendingIndex + 1
+            } else {
+                // todas as consultas principais rodaram: complementares para
+                // subtemas sem cobertura (nunca repete a mesma consulta)
+                var gap = firstUncovered(subtopics, subtopicSources)
+                if (gap < 0) {
+                    break
+                }
+                var comp = complementaryQueries(subtopics[gap])
+                if (complementIdx >= comp.size) {
+                    break
+                }
+                var q = comp[complementIdx]
+                complementIdx = complementIdx + 1
+                var res2 = searchSafe(q, 5)
+                queriesRun = queriesRun + 1
+                var r2 = consumeResults(res2, subtopics[gap], subtopics, sources, acceptedHits, seenUrls, subtopicSources, cfg, rejected)
+                rejected = r2
+                if (res2.size > 0) {
+                    progressed = true
+                }
+            }
+            if (acceptedHits.size >= cfg.maximumSources) {
+                stopReason = "orcamento de fontes atingido"
+                break
+            }
+            if (cfg.stopWhenSufficient && sufficient(subtopics, subtopicSources, acceptedHits, cfg)) {
+                stopReason = "cobertura suficiente"
+                outcome = "complete"
+                break
+            }
+            if (progressed == false) {
+                stopReason = "sem novas fontes relevantes"
+                break
+            }
+        }
+        var cov = buildCoverage(subtopics, subtopicSources)
+        var missing: List<String> = listOf()
+        for (var c in cov) {
+            if (c.covered == false) {
+                missing.add(c.subtopic)
+            }
+        }
+        var ratio = coverageRatio(cov)
+        var independent = independentCount(sources)
+        var finalOutcome = "insufficient"
+        if (ratio >= cfg.minimumSubtopicCoverage && independent >= cfg.minimumIndependentSources) {
+            finalOutcome = "complete"
+            stopReason = "cobertura suficiente"
+        } else if (acceptedHits.size > 0 && cfg.allowPartialResults) {
+            finalOutcome = "partial"
+            if (stopReason == "cobertura suficiente") {
+                stopReason = "parcial: faltou cobertura"
+            }
+        } else if (acceptedHits.size == 0) {
+            finalOutcome = "no_sources"
+            stopReason = "nenhuma fonte relevante"
+        }
+        var reportOut = ResearchReport(subject, iterations, queriesRun, seenUrls.size, acceptedHits.size,
+            rejected, independent, cov, ratio, missing, sources, stopReason, finalOutcome)
+        return reportOut
+    }
+
+    Int consumeResults(List<ProviderHit> res, String subtopic, List<String> subtopics,
+                       List<SourceNote> sources, List<ProviderHit> acceptedHits, List<String> seenUrls,
+                       List<Int> subtopicSources, ResearchConfig cfg, Int rejectedSoFar) {
+        var rejected = rejectedSoFar
+        for (var h in res) {
+            var key = normalizeUrlKey(h.url)
+            if (seenUrls.contains(key)) {
+                continue
+            }
+            seenUrls.add(key)
+            var content = h.title + " " + h.snippet
+            var safe = (looksLikeInjection(content) == false)
+            var ok = sourceCoversSubtopic(subtopic, h, cfg.minimumRelevance) && safe
+            var rel = relevanceOf(subtopic + " " + h.title, content, cfg.minimumRelevance)
+            var why = "relevante para o subtema"
+            if (safe == false) {
+                why = "padrao de injecao"
+            } else if (ok == false) {
+                why = "nao responde ao subtema"
+            }
+            sources.add(SourceNote(h.url, h.title, rel.total, subtopic, ok, why))
+            if (ok) {
+                if (acceptedHits.size < cfg.maximumSources) {
+                    acceptedHits.add(h)
+                    var idx = subtopics.indexOf(subtopic)
+                    if (idx >= 0) {
+                        subtopicSources.set(idx, subtopicSources.get(idx) + 1)
+                    }
+                }
+            } else {
+                rejected = rejected + 1
+            }
+        }
+        return rejected
+    }
+
+    List<ProviderHit> searchSafe(String query, Int limit) {
+        var out: List<ProviderHit> = listOf()
+        var raw: List<ProviderHit> = listOf()
+        try {
+            raw = this.provider.search(query, limit)
+        } catch (String e) {
+            return out
+        }
+        for (var h in raw) {
+            out.add(h)
+        }
+        return out
+    }
+
+    Int firstUncovered(List<String> subtopics, List<Int> counts) {
+        var i = 0
+        while (i < subtopics.size) {
+            if (i < counts.size && counts.get(i) == 0) {
+                return i
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
+    Bool sufficient(List<String> subtopics, List<Int> counts, List<ProviderHit> accepted, ResearchConfig cfg) {
+        if (accepted.size < cfg.minimumIndependentSources) {
+            return false
+        }
+        var covered = 0
+        for (var c in counts) {
+            if (c > 0) {
+                covered = covered + 1
+            }
+        }
+        if (subtopics.size == 0) {
+            return false
+        }
+        return (covered * 1.0 / (subtopics.size * 1.0)) >= cfg.minimumSubtopicCoverage
+    }
+
+    List<SubtopicCoverage> buildCoverage(List<String> subtopics, List<Int> counts) {
+        var out: List<SubtopicCoverage> = listOf()
+        var i = 0
+        while (i < subtopics.size) {
+            var n = 0
+            if (i < counts.size) {
+                n = counts.get(i)
+            }
+            out.add(SubtopicCoverage(subtopics[i], n, n > 0))
+            i = i + 1
+        }
+        return out
+    }
+
+    Double coverageRatio(List<SubtopicCoverage> cov) {
+        if (cov.size == 0) {
+            return 0.0
+        }
+        var covered = 0
+        for (var c in cov) {
+            if (c.covered) {
+                covered = covered + 1
+            }
+        }
+        return covered * 1.0 / (cov.size * 1.0)
+    }
+
+    // independência: URLs distintas (normalizadas) que foram aceitas
+    Int independentCount(List<SourceNote> sources) {
+        var urls: List<String> = listOf()
+        for (var s in sources) {
+            if (s.accepted) {
+                var k = normalizeUrlKey(s.url)
+                if (urls.contains(k) == false) {
+                    urls.add(k)
+                }
+            }
+        }
+        return urls.size
+    }
+
+    ResearchReport emptyReport(String subject) {
+        return ResearchReport(subject, 0, 0, 0, 0, 0, 0, listOf(), 0.0, listOf(), listOf(), "nao iniciada", "insufficient")
+    }
+
+    ResearchReport withStop(ResearchReport r, String outcome, String reason) {
+        return ResearchReport(r.subject, r.iterations, r.queriesRun, r.sourcesSeen, r.accepted, r.rejected,
+            r.independent, r.coverage, r.subtopicCoverage, r.remainingGaps, r.sources, reason, outcome)
+    }
+}
+
+// relatório legível: o que foi pesquisado, o que se aceitou/rejeitou, as
+// lacunas restantes e por que parou (nunca "completo" sem cobertura)
+String formatResearchReport(ResearchReport r) {
+    var out = "Pesquisa de '" + r.subject + "': " + String.valueOf(r.iterations) + " iteracao(oes), "
+        + String.valueOf(r.queriesRun) + " consulta(s)."
+    out += "\nFontes: " + String.valueOf(r.sourcesSeen) + " vistas, " + String.valueOf(r.accepted)
+        + " aceitas, " + String.valueOf(r.rejected) + " rejeitadas, " + String.valueOf(r.independent) + " independentes."
+    out += "\nCobertura de subtemas: " + String.valueOf(math.roundTo(r.subtopicCoverage * 100.0, 0)) + "%."
+    if (r.remainingGaps.size > 0) {
+        out += "\nLacunas: " + joinListOf(r.remainingGaps, ", ") + "."
+    }
+    out += "\nResultado: " + r.outcome + " (" + r.stopReason + ")."
+    return out
+}
+
+String joinListOf(List<String> items, String sep) {
+    var out = ""
+    for (var s in items) {
+        if (out.length() == 0) {
+            out = s
+        } else {
+            out += sep + s
+        }
+    }
+    return out
+}

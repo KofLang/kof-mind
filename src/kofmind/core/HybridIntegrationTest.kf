@@ -1,0 +1,73 @@
+package kofmind.core
+
+import kofmind.core.DialogueEngine
+import kofmind.learning.AdaptiveResearch
+import kofmind.learning.Profile
+import kofmind.learning.AdaptiveResearchTests
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+// B8 — integração: recuperação híbrida no caminho de resposta e pesquisa
+// adaptativa acionada pelo pedido explícito ("pesquise sobre X").
+
+DialogueEngine hybEng(String d) {
+    var dir = "/tmp/" + d + "-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(s))
+    return DialogueEngine(s, reg, AuditLog(dir), "mel")
+}
+
+test "integracao: sinonimo recupera no motor (automovel -> carro)" {
+    var e = hybEng("km-ib1")
+    e.respond("aprenda que o carro do usuário é vermelho")
+    var r = e.respond("qual a cor do automóvel?")
+    println("IB1 [" + r.intent + "] " + r.text.substring(0, math.min(80, r.text.length())))
+    assert(r.text.contains("vermelho") || r.text.contains("carro"), "recuperou por sinonimo")
+}
+
+test "integracao: plural recupera no motor (bacterias -> bacteria)" {
+    var e = hybEng("km-ib2")
+    e.respond("aprenda que a bactéria é um organismo unicelular")
+    var r = e.respond("o que são bactérias?")
+    println("IB2 [" + r.intent + "] " + r.text.substring(0, math.min(80, r.text.length())))
+    assert(r.text.contains("bacter") || r.text.contains("unicelular"), "recuperou por radical")
+}
+
+test "integracao: pesquisa adaptativa responde com cobertura e lacunas" {
+    var e = hybEng("km-ib3")
+    var prov = TopicProvider(listOf("prompt injection"), true)
+    var res = AdaptiveResearcher()
+    res.useProvider(prov)
+    e.useResearcher(res)
+    var r = e.respond("pesquise sobre prompt injection")
+    println("IB3 [" + r.intent + "] " + r.text.substring(0, math.min(100, r.text.length())))
+    assert(r.text.contains("Cobertura de subtemas"), "relatorio de cobertura")
+    assert(r.text.contains("Resultado:"), "resultado declarado")
+}
+
+test "integracao: pesquisa sem fontes nao declara sucesso" {
+    var e = hybEng("km-ib4")
+    var prov = TopicProvider(listOf(), false)
+    var res = AdaptiveResearcher()
+    res.useProvider(prov)
+    e.useResearcher(res)
+    var r = e.respond("pesquise sobre assuntoinexistentexyz")
+    println("IB4 [" + r.intent + "] " + r.text.substring(0, math.min(90, r.text.length())))
+    assert(r.text.contains("no_sources") || r.text.contains("insufficient"), "honesto")
+    assert(r.text.contains("complete") == false, "nao finge completo")
+}
+
+test "integracao: sem pesquisador, caminho antigo continua" {
+    var e = hybEng("km-ib5")
+    var r = e.respond("pesquise sobre energia solar")
+    assert(r.intent == "research" || r.intent == "research-partial", "pesquisa")
+}

@@ -26,6 +26,8 @@ import kofmind.learning.Engine
 import kofmind.learning.Profile
 import kofmind.learning.Planning
 import kofmind.learning.Consolidation
+import kofmind.learning.AdaptiveResearch
+import kofmind.memory.HybridRecall
 import kofmind.tools.ToolPolicy
 import kofmind.core.TeachingEngine
 
@@ -64,6 +66,9 @@ class DialogueEngine {
     // motor de aprendizagem autônoma (opcional): pesquisa, avalia relevância,
     // consolida e persiste conhecimento; consulta o registro de ciclos
     AutonomousLearningEngine learning
+    // pesquisa adaptativa por lacuna (opcional): itera sobre subtemas e
+    // devolve cobertura; usada quando o usuário pede pesquisa de um assunto
+    AdaptiveResearcher researcher
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -474,6 +479,10 @@ class DialogueEngine {
 
     void useLearning(AutonomousLearningEngine engine) {
         this.learning = engine
+    }
+
+    void useResearcher(AdaptiveResearcher r) {
+        this.researcher = r
     }
 
     // decisao de aprovacao: "sim", "pode guardar", "aprovo" / "não", "descarta"
@@ -929,6 +938,27 @@ class DialogueEngine {
         if (query.trim().length() < 2) {
             return compose("research", "", false, "O que você quer que eu pesquise? Ex.: 'pesquise energia solar'.")
         }
+        // pesquisa ADAPTATIVA por lacuna (quando o pesquisador está ligado):
+        // itera por subtemas, mede cobertura e nunca declara completo sem ela
+        if (this.researcher != null) {
+            var rep = this.researcher.research(query, defaultResearchConfig())
+            var body = formatResearchReport(rep)
+            if (rep.accepted > 0) {
+                body += "\n\nFontes aceitas:\n"
+                var shown = 0
+                for (var sn in rep.sources) {
+                    if (sn.accepted && shown < 3) {
+                        body += "- " + sn.title + " (" + sn.url + ")\n"
+                        shown = shown + 1
+                    }
+                }
+            }
+            var kindR = "research"
+            if (rep.outcome != "complete") {
+                kindR = "research-partial"
+            }
+            return compose(kindR, "research", rep.outcome != "complete", body)
+        }
         var tool = this.tools.find("websearch")
         if (tool == null) {
             return composeR("research", "", "A ferramenta de pesquisa não está registrada nesta sessão.", true)
@@ -960,7 +990,7 @@ class DialogueEngine {
         if (bookAns.length() > 0) {
             return compose("ask", "livro", false, bookAns)
         }
-        var hits = this.episodes.recallWithPrecedence(key, 3)
+        var hits = this.episodes.recallHybridWithPrecedence(key, 3)
         // follow-up ("e a altura dele?"): não achou pelo texto literal, tenta
         // ancorar no tópico que o turno anterior abriu
         if (isFollowUp(raw) && this.ctx.topic.length() > 0) {
@@ -968,7 +998,7 @@ class DialogueEngine {
             var best = bestCovered(hits, "", key)
             if (best == null) {
                 var tkey = questionKeyFromAsk(this.ctx.topic)
-                var th = this.episodes.recallWithPrecedence(tkey, 3)
+                var th = this.episodes.recallHybridWithPrecedence(tkey, 3)
                 var td = bestCovered(th, "", tkey)
                 if (td != null && td.entry.kind == "declarative") {
                     return compose("ask", "memory", false, "Segundo o que sei: " + td.entry.text + " (fonte: " + td.entry.source + ").")
@@ -1102,9 +1132,10 @@ class DialogueEngine {
         if (key.length() == 0) {
             return out
         }
-        var hits = this.memory.search(key, 8)
+        // B7: recuperação híbrida (sinônimo + radical), não só token exato
+        var hits = hybridSearch(this.memory, key, 8, "")
         for (var h in hits) {
-            if (h.entry.kind == "knowledge" && h.score >= 0.45 && out.size < 5) {
+            if (h.entry.kind == "knowledge" && h.score >= 0.30 && out.size < 5) {
                 out.add(h.entry.text)
             }
         }
@@ -1311,7 +1342,13 @@ class DialogueEngine {
                     minRatio = 0.5
                 }
                 covers = subjectCovers(key, h.entry) || mostlyCovers(key, h.entry, minRatio) || queryCovered(key, h.entry)
-
+                // B7: o PRIMEIRO token de conteúdo da pergunta casa com o
+                // SUJEITO do fato por radical/sinônimo ("bacterias" ~
+                // "bacteria", "automovel" ~ "carro"): a pergunta é sobre o
+                // sujeito, não precisa repetir o predicado do tópico
+                if (covers == false) {
+                    covers = primarySubjectCovers(key, h.entry)
+                }
             }
             if (kindOk && rank > pickScore && covers) {
                 pick = listOf(h)
@@ -1343,6 +1380,18 @@ class DialogueEngine {
         return null
     }
 
+    // B7: o token da pergunta casa com a palavra do documento por radical ou
+    // sinônimo ("automovel" ~ "carro", "bacterias" ~ "bacteria")
+    Bool tokenMatches(String q, String docWord) {
+        if (q == docWord) {
+            return true
+        }
+        if (stemOf(q) == stemOf(docWord) && stemOf(q).length() >= 4) {
+            return true
+        }
+        return synonymsOf(q).contains(docWord) || synonymsOf(docWord).contains(q)
+    }
+
     // a pergunta contém pelo menos minRatio dos tokens de conteúdo do tópico
     Bool mostlyCovers(String key, MemoryEntry e, Double minRatio) {
         var t = tokenize(normalize(e.topic))
@@ -1354,6 +1403,14 @@ class DialogueEngine {
                 content = content + 1
                 if (q.contains(w)) {
                     hit = hit + 1
+                } else {
+                    // correspondência por sinônimo/radical
+                    for (var qw in q) {
+                        if (tokenMatches(qw, w)) {
+                            hit = hit + 1
+                            break
+                        }
+                    }
                 }
             }
         }
@@ -1361,6 +1418,29 @@ class DialogueEngine {
             return false
         }
         return (hit * 1.0 / (content * 1.0)) >= minRatio
+    }
+
+    // o sujeito da pergunta (primeiro token de conteúdo) casa com alguma
+    // palavra do tópico/fato por radical ou sinônimo
+    Bool primarySubjectCovers(String key, MemoryEntry e) {
+        var q = tokenize(normalize(key))
+        var subj = ""
+        for (var w in q) {
+            if (isStopword(w) == false && isArticle(w) == false && w.length() > 2) {
+                subj = w
+                break
+            }
+        }
+        if (subj.length() == 0) {
+            return false
+        }
+        var doc = tokenize(normalize(e.topic + " " + e.text))
+        for (var d in doc) {
+            if (tokenMatches(subj, d)) {
+                return true
+            }
+        }
+        return false
     }
 
     // primeiro token de conteúdo da pergunta (o sujeito provável)

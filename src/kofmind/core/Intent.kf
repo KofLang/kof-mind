@@ -22,7 +22,11 @@ Bool isStopword(String w) {
         "mas", "ou", "também", "já", "so", "só", "não", "nao",
         "muito", "pouco", "mais", "menos", "bem", "mal",
         "este", "esta", "este", "esse", "essa", "aquele", "aquela",
-        "meu", "minha", "seu", "sua", "nosso", "nossa"
+        "meu", "minha", "seu", "sua", "nosso", "nossa",
+        // formas comuns de auxiliares/cópulas: "o que são bactérias" não tem
+        // sujeito "sao"; sem isto a cobertura escolhia "sao" como sujeito
+        "sao", "sou", "sera", "é", "e", "são", "tem", "têm", "ha", "há",
+        "estao", "esta", "esta", "estou", "existe", "existem", "havia"
     )
     return stops.contains(w)
 }

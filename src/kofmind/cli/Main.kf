@@ -23,6 +23,7 @@ import kofmind.tools.EngineeringAgent
 import kofmind.memory.OpsMemory
 import kofmind.learning.Engine
 import kofmind.learning.Profile
+import kofmind.learning.AdaptiveResearch
 import kofmind.memory.EpisodeStore
 
 // Kof Mind — CLI REPL (entrypoint na raiz do módulo).
@@ -171,6 +172,10 @@ DialogueEngine kmEngine(String home) {
         var le = AutonomousLearningEngine(store, prof)
         le.useProvider(WikipediaPtBrProvider())
         engine.useLearning(le)
+        // pesquisa adaptativa por lacuna, com o mesmo provedor real
+        var res = AdaptiveResearcher()
+        res.useProvider(WikipediaPtBrProvider())
+        engine.useResearcher(res)
     }
     // agente de engenharia: trabalha no workspace configurado (kofmind.workspace)
     var wsRoot = config.str("kofmind.workspace", "")

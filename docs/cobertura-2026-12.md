@@ -147,3 +147,52 @@ aparece é falha de composição/roteamento, não de rede.
 - Aumento de testes nesta missão: 386 mensagens de suíte (era 333) —
   +12 ResponseDepth, +10 CoverageClassification, +7 CoverageEngine,
   +6 KnowledgeCoverage, +1 CoverageBench, +6 atos/Coverage.
+
+---
+
+## Fatias B6–B8 (18/12): pesquisa adaptativa por lacuna e recuperação híbrida
+
+| fatia | entrega | commit |
+|---|---|---|
+| B6 | `learning/AdaptiveResearch.kf` — pesquisa que itera por subtemas, mede cobertura, gera complementares e para com motivo explícito | `b5070f0` |
+| B7 | `memory/HybridRecall.kf` — sinônimos PT-BR declarados + radical simétrico + filtro por tipo, sobre o MemoryStore | `0defc74` |
+| B8 | integração no DialogueEngine (`coveredKnowledge`, `answerQuestion`, `research`) e CLI | `d0589dc` |
+
+### O que a pesquisa adaptativa faz (medido)
+
+- Config com `maximumIterations`, `maximumSources`, `maximumSubtopics`,
+  `minimumIndependentSources`, `minimumRelevance`, `minimumSubtopicCoverage`,
+  `stopWhenSufficient`, `allowPartialResults`, `contradictionAnalysis`.
+- Ciclo: consulta por subtema → cobertura → consultas complementares para o
+  que faltou (ex.: `X exemplos`, `X riscos e limitações`) → repete.
+  Nunca repete a mesma consulta (verificado: 0 duplicadas).
+- Resultado só é `complete` com cobertura ≥ piso e fontes independentes ≥
+  mínimo; senão `partial`/`insufficient`/`no_sources` com motivo e lacunas.
+- Rejeita fonte com padrão de injeção.
+
+### Recuperação híbrida (medido)
+
+- sinônimo: "automóvel" recupera "carro" (antes: não).
+- flexão: "bactérias" recupera "bacteria" (antes: não; o radical antigo
+  gerava "bacteri" != "bacteria" e "carr" != "carro").
+- filtro por tipo (`knowledge` vs `declarative`) e ordenação determinística
+  (score desc, id asc).
+- defeito achado no caminho: "sao" não era stopword e virava o sujeito da
+  pergunta "o que são bactérias?"; auxiliares adicionados a `isStopword`.
+
+### Limites honestos
+
+- A expansão de sinônimos é uma tabela PT-BR **declarada** (não embedding);
+  cobre ~35 grupos comuns. Termo fora da tabela volta à busca lexical.
+- O radical corta um sufixo plural; formas irregulares não casam.
+- A pesquisa adaptativa usa o único provedor aberto medido (Wikipédia PT);
+  assunto fora dela dá `no_sources`, não invenção.
+- `contradictionAnalysis` está no config e é aceito, mas a detecção de
+  contradição entre fontes ainda não foi implementada (fica para a próxima
+  fatia, junto com retomada de pesquisa interrompida).
+
+### Suíte ao final das fatias
+
+- testes novos: AdaptiveResearchTests 9, HybridRecall 6,
+  HybridIntegrationTest 5 — **0 failed of 406** nos módulos.
+- regressão de conversa (8 arquivos): 0 failed of 406 cada.

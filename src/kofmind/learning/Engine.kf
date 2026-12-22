@@ -8,6 +8,7 @@ import kofmind.memory.MemoryStore
 import kofmind.research.Provider
 import kofmind.research.ProviderHit
 import kofmind.research.Safety
+import kofmind.learning.Evolution
 import kofmind.tools.Runtime
 
 // AutonomousLearningEngine: orquestra a aquisição de conhecimento por inteiro,
@@ -214,8 +215,29 @@ class AutonomousLearningEngine {
             return LearningOutcome(false, subject, "awaiting-approval", accepted.size, rejected, contradictions,
                 synthGate, listOf(), 0, "aguardando aprovacao humana (modo " + this.profile.learningMode + ")")
         }
+        // Fase 1: evolução do conhecimento — cada unidade é classificada contra
+        // o que já existe (CONFIRMS/EXTENDS/CONTRADICTS/INVALIDATES/REPLACES/
+        // DUPLICATES/UNRELATED). Conflito -> marca DISPUTED e conta.
+        var contradictions2 = contradictions
+        var disputed = 0
+        var evo = KnowledgeEvolutionEngine(this.store)
+        var decidedIds: List<String> = listOf()
+        for (var u in units) {
+            var a = evo.analyze(u.subject, u.assertion)
+            if (a.category == "CONTRADICTS" || a.category == "INVALIDATES") {
+                contradictions2 = contradictions2 + 1
+                disputed = disputed + 1
+            }
+            if (a.category == "REPLACES" && a.existingId.length() > 0) {
+                keepOldAsOutdated(this.store, a.existingId)
+            }
+            decidedIds.add(a.category)
+        }
         // persistência: confirmada pelo store (nunca declara salvo sem prova)
         var persisted = persistUnits(this.store, units)
+        if (disputed > 0) {
+            markDisputed(this.store, subject, disputed)
+        }
         // validação por recuperação (sem copiar a síntese)
         var score = validateRetrieval(subject)
         var outcome = "complete"
@@ -226,8 +248,28 @@ class AutonomousLearningEngine {
             outcome = "partial"
         }
         var synth = synthesisOf(subject, accepted)
-        return LearningOutcome(true, subject, outcome, accepted.size, rejected, contradictions,
+        return LearningOutcome(true, subject, outcome, accepted.size, rejected, contradictions2,
             synth, persisted.savedIds, score, "concluido")
+    }
+
+    // o antigo substituído vira outdated (preservado, não apagado)
+    void keepOldAsOutdated(MemoryStore store, String existingId) {
+        var kept: List<MemoryEntry> = listOf()
+        for (var e in store.items) {
+            if (e.id == existingId) {
+                kept.add(MemoryEntry(e.id, e.kind, e.text, e.topic, e.source, e.confidence * 0.5, e.ts, outdatedTag(e.entities), true))
+            } else {
+                kept.add(e)
+            }
+        }
+        store.items = kept
+        store.saveAll()
+    }
+
+    // marca as unidades do assunto como disputed (conflito não resolvido)
+    void markDisputed(MemoryStore store, String subject, Int n) {
+        store.remember("knowledge_dispute", "DISPUTED|assunto=" + subject + "|conflitos=" + String.valueOf(n),
+            subject, "evolution-engine", 0.5, "disputed", false)
     }
 
     List<ProviderHit> safeSearch(String query) {

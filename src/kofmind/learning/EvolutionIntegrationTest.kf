@@ -1,0 +1,53 @@
+package kofmind.learning
+
+import kofmind.learning.Engine
+import kofmind.learning.Profile
+import kofmind.learning.LearningBenchTest
+import kofmind.memory.MemoryStore
+import kofmind.research.ProviderHit
+
+// Fase 1 integrada ao AutonomousLearningEngine: ao aprender, o motor classifica
+// a relação com o que já existe e conta contradições.
+
+MemoryStore eviStore(String d) {
+    Directory("/tmp/" + d).createDirectories()
+    deleteIfExists("/tmp/" + d + "/memory.jsonl")
+    var s = MemoryStore("/tmp/" + d)
+    s.load()
+    return s
+}
+
+FakeProvider eviProvider(String assertion) {
+    var hits: List<ProviderHit> = listOf()
+    hits.add(ProviderHit("Fotossintese", "https://pt.wikipedia.org/wiki/Fotossintese", assertion))
+    hits.add(ProviderHit("Fotossintese definicao", "https://owasp.org/fotossintese", assertion))
+    return FakeProvider(hits)
+}
+
+test "integracao: contradicao no ciclo de aprendizagem e contada e marca disputa" {
+    var s = eviStore("km-evi1")
+    var e = AutonomousLearningEngine(s, defaultProfile())
+    e.useProvider(eviProvider("fotossintese converte luz solar em energia quimica"))
+    var o1 = e.learn("aprenda fotossintese", "fotossintese", "")
+    println("EVI1 o1=" + o1.outcome + " cont=" + String.valueOf(o1.contradictions))
+    assert(o1.contradictions == 0, "primeira vez sem contradicao")
+    // agora uma fonte que CONTRADIZ a anterior
+    var e2 = AutonomousLearningEngine(s, defaultProfile())
+    e2.useProvider(eviProvider("fotossintese nao converte luz solar em energia quimica"))
+    var o2 = e2.learn("aprenda fotossintese", "fotossintese", "")
+    println("EVI2 o2=" + o2.outcome + " cont=" + String.valueOf(o2.contradictions))
+    assert(o2.contradictions >= 1, "contradicao contada")
+    assert(s.byKind("knowledge_dispute").size >= 1, "disputa registrada")
+}
+
+test "integracao: duplicata nao vira contradicao" {
+    var s = eviStore("km-evi2")
+    var e = AutonomousLearningEngine(s, defaultProfile())
+    e.useProvider(eviProvider("a mitose gera duas celulas identicas"))
+    e.learn("aprenda mitose", "mitose", "")
+    var e2 = AutonomousLearningEngine(s, defaultProfile())
+    e2.useProvider(eviProvider("a mitose gera duas celulas identicas"))
+    var o2 = e2.learn("aprenda mitose", "mitose", "")
+    println("EVI3 o2=" + o2.outcome + " cont=" + String.valueOf(o2.contradictions))
+    assert(o2.contradictions == 0, "mesma afirmacao nao e contradicao")
+}

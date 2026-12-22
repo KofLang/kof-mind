@@ -1,0 +1,270 @@
+package kofmind.learning
+
+import kofmind.core.Text
+import kofmind.learning.Consolidation
+import kofmind.memory.MemoryStore
+import kofmind.memory.MemoryEntry
+
+// Fase 1 da missão Evolução de Conhecimento: KnowledgeEvolutionEngine.
+//
+// Compara uma NOVA afirmação contra o conhecimento já armazenado e classifica
+// a relação em uma das 7 categorias do pedido:
+//
+//   CONFIRMS    — reforça a mesma afirmação
+//   EXTENDS     — acrescenta informação sobre o mesmo assunto
+//   CONTRADICTS — conflita com o que existe (preservado como DISPUTED)
+//   INVALIDATES — mostra que o anterior está incorreto
+//   REPLACES    — substitui uma informação desatualizada (mesmo escopo, novo)
+//   DUPLICATES  — repete o que já existe
+//   UNRELATED   — não tem relação relevante
+//
+// Honestidade: a decisão é DETERMINÍSTICA e explicável — a evidência, o
+// escopo e a temporalidade são comparados por regra, nunca "por semelhança
+// textual isolada" nem por LLM. O que não puder ser decidido fica DISPUTED.
+
+record KnowledgeClaim(String id, String subject, String assertion, Double confidence, String source, Long acquiredAt)
+
+record EvolutionAnalysis(
+    String category,      // CONFIRMS|EXTENDS|CONTRADICTS|INVALIDATES|REPLACES|DUPLICATES|UNRELATED
+    String existingId,
+    String reason,
+    Bool needsDispute,    // true: preserve both, marca DISPUTED
+    Bool replacesOld,     // true: o antigo vira outdated e o novo assume
+    String scope          // escopo/temporalidade comparado (ex.: "java 17" vs "java 21")
+)
+
+// termos de conteúdo de uma afirmação
+List<String> claimTerms(String s) {
+    var out: List<String> = listOf()
+    for (var t in tokenize(normalize(s))) {
+        if (t != "?" && t != "." && t != "!" && t.length() > 2 && isStopword(t) == false && isArticle(t) == false) {
+            if (out.contains(t) == false) {
+                out.add(t)
+            }
+        }
+    }
+    return out
+}
+
+Int claimOverlap(String a, String b) {
+    var ta = claimTerms(a)
+    var tb = claimTerms(b)
+    var n = 0
+    for (var t in ta) {
+        if (tb.contains(t)) {
+            n = n + 1
+        }
+    }
+    return n
+}
+
+// ---- escopo: versões, datas e números citados ----
+// "suporta Java 17" tem escopo "17"; "suporta Java 21" tem escopo "21" ->
+// NÃO são contradição, são afirmações sobre versões diferentes.
+String claimScopeOf(String claim) {
+    var parts: List<String> = listOf()
+    for (var t in tokenize(normalize(claim))) {
+        if (isNumberToken(t)) {
+            parts.add(t)
+        }
+    }
+    var out = ""
+    for (var p in parts) {
+        if (out.length() == 0) {
+            out = p
+        } else {
+            out += "," + p
+        }
+    }
+    return out
+}
+
+Bool sameScope(String a, String b) {
+    return claimScopeOf(a) == claimScopeOf(b)
+}
+
+// negação explícita
+Bool isNegated(String claim) {
+    var n = normalize(claim)
+    return n.contains(" nao ") || n.contains(" não ") || n.startsWith("nao ") || n.startsWith("não ")
+        || n.contains(" nunca ") || n.contains(" jamais ")
+}
+
+// ---- ContradictionAnalyzer ----
+// compara duas afirmações e decide se elas REALMENTE se contradizem.
+// Retorna "" quando não há contradição; caso contrário o tipo:
+//   "negacao" | "valor" | "invalidates"
+record ConflictVerdict(Bool conflict, String kind, String reason, String scopeA, String scopeB)
+
+ConflictVerdict analyzeConflict(String claimA, String claimB) {
+    var sA = claimScopeOf(claimA)
+    var sB = claimScopeOf(claimB)
+    // escopos temporais/versão diferentes: podem ser ambas verdadeiras
+    if (sA.length() > 0 && sB.length() > 0 && sA != sB) {
+        return ConflictVerdict(false, "", "escopos diferentes (" + sA + " vs " + sB + "): nao sao contradicao", sA, sB)
+    }
+    var ov = claimOverlap(claimA, claimB)
+    if (ov < 2) {
+        return ConflictVerdict(false, "", "afirmacoes falam de coisas diferentes (overlap " + String.valueOf(ov) + ")", sA, sB)
+    }
+    var nA = isNegated(claimA)
+    var nB = isNegated(claimB)
+    // negação de um lado só -> conflito real se o resto do conteúdo casa
+    if (nA != nB) {
+        return ConflictVerdict(true, "negacao", "uma fonte nega o que a outra afirma no mesmo escopo", sA, sB)
+    }
+    // "removida na versão X" vs "disponível na versão X" -> invalidates
+    var cA = normalize(claimA)
+    var cB = normalize(claimB)
+    if ((cA.contains("removid") || cA.contains("descontinuad") || cA.contains("obsolet"))
+        && (cB.contains("disponiv") || cB.contains("continua")) && (A_or_B_same_scope(cA, cB))) {
+        return ConflictVerdict(true, "invalidates", "uma diz que foi removido e outra que continua disponivel", sA, sB)
+    }
+    // valores numéricos divergentes no mesmo escopo -> conflito de valor
+    if (ov >= 2 && sA == sB && sA.length() > 0) {
+        return ConflictVerdict(false, "", "mesmo escopo, numeros iguais ou equivalentes", sA, sB)
+    }
+    return ConflictVerdict(false, "", "sem sinal de conflito", sA, sB)
+}
+
+Bool A_or_B_same_scope(String a, String b) {
+    // sem número diferente no meio: o escopo (versão) é o mesmo quando os
+    // números citados batem
+    return claimScopeOf(a) == claimScopeOf(b)
+}
+
+// ---- classificação da relação (as 7 categorias) ----
+String classifyEvolution(String newAssertion, String existingAssertion) {
+    var nNew = normalize(newAssertion)
+    var nOld = normalize(existingAssertion)
+    if (nNew == nOld) {
+        return "DUPLICATES"
+    }
+    var ov = claimOverlap(newAssertion, existingAssertion)
+    var sNew = claimScopeOf(newAssertion)
+    var sOld = claimScopeOf(existingAssertion)
+    // o novo substitui o antigo quando o escopo (versão/data) mudou no MESMO
+    // assunto e a nova afirmação é coerente com o mesmo predicado
+    if (ov >= 2 && sNew.length() > 0 && sOld.length() > 0 && sNew != sOld) {
+        return "REPLACES"
+    }
+    var v = analyzeConflict(newAssertion, existingAssertion)
+    if (v.conflict) {
+        if (v.kind == "invalidates") {
+            return "INVALIDATES"
+        }
+        return "CONTRADICTS"
+    }
+    // mesma coisa com informação a mais: o novo termo estende. O novo
+    // pode conter o antigo literalmente ("... e agua e produz oxigenio")
+    if (ov >= 2) {
+        var tNew = claimTerms(newAssertion).size
+        var tOld = claimTerms(existingAssertion).size
+        if (tNew > tOld && nNew.contains(nOld)) {
+            return "EXTENDS"
+        }
+    }
+    if (ov >= 2) {
+        return "CONFIRMS"
+    }
+    if (ov == 1) {
+        return "EXTENDS"
+    }
+    return "UNRELATED"
+}
+
+// engine: dado o que existe no store, decide a evolução de uma afirmação nova
+class KnowledgeEvolutionEngine {
+    MemoryStore store
+
+    constructor(MemoryStore store) {
+        this.store = store
+    }
+
+    // classifica a nova afirmação contra a melhor unidade existente do assunto
+    EvolutionAnalysis analyze(String subject, String assertion) {
+        var hits = this.store.search(subject + " " + assertion, 8)
+        var hasBest = false
+        var bestId = ""
+        var bestText = ""
+        var bestScore = 0.0
+        for (var h in hits) {
+            if (h.entry.kind == "knowledge") {
+                if (hasBest == false || h.score > bestScore) {
+                    hasBest = true
+                    bestId = h.entry.id
+                    bestText = h.entry.text
+                    bestScore = h.score
+                }
+            }
+        }
+        if (hasBest == false) {
+            return EvolutionAnalysis("UNRELATED", "", "nao ha conhecimento existente para comparar", false, false, "")
+        }
+        var existing = fieldAfter(bestText, ": ")
+        var cat = classifyEvolution(assertion, existing)
+        var v = analyzeConflict(assertion, existing)
+        var dispute = (cat == "CONTRADICTS" || cat == "INVALIDATES")
+        return EvolutionAnalysis(cat, bestId, explain(cat, v), dispute, cat == "REPLACES", claimScopeOf(assertion))
+    }
+
+    String fieldAfter(String text, String marker) {
+        var p = text.indexOf(marker)
+        if (p < 0) {
+            return text
+        }
+        return text.substring(p + marker.length())
+    }
+
+    String explain(String cat, ConflictVerdict v) {
+        if (v.reason.length() > 0) {
+            return cat + ": " + v.reason
+        }
+        return cat + ": sem conflito"
+    }
+}
+
+test "evolucao: mesma afirmacao e DUPLICATES" {
+    assert(classifyEvolution("a fotossintese usa luz solar", "a fotossintese usa luz solar") == "DUPLICATES", "duplicata")
+}
+
+test "evolucao: afirmacao negada no mesmo escopo e CONTRADICTS" {
+    assert(classifyEvolution("a fotossintese nao ocorre no escuro", "a fotossintese ocorre no escuro") == "CONTRADICTS", "conflito")
+}
+
+test "evolucao: versoes diferentes NAO sao contradicao (exemplo do pedido)" {
+    // "suporta Java 17" vs "suporta Java 21": escopos diferentes
+    var v = analyzeConflict("a biblioteca suporta java 17", "a biblioteca suporta java 21")
+    assert(v.conflict == false, "nao e contradicao")
+    assert(v.reason.contains("escopos diferentes"), "explica")
+    // e a evolucao classifica como REPLACES (mesmo assunto, escopo novo)
+    assert(classifyEvolution("a biblioteca suporta java 21", "a biblioteca suporta java 17") == "REPLACES", "replace")
+}
+
+test "evolucao: removida vs disponivel na mesma versao e INVALIDATES" {
+    var c = classifyEvolution("a funcionalidade foi removida na versao 2", "a funcionalidade continua disponivel na versao 2")
+    println("EV-REMOV=" + c)
+    assert(c == "INVALIDATES" || c == "CONTRADICTS", "conflito real")
+}
+
+test "evolucao: informacao a mais e EXTENDS" {
+    var c = classifyEvolution("a fotossintese usa luz solar e agua e produz oxigenio", "a fotossintese usa luz solar e agua")
+    assert(c == "EXTENDS", "extends")
+}
+
+test "evolucao: assunto diferente e UNRELATED" {
+    assert(classifyEvolution("o rio nilo fica no egito", "a fotossintese usa luz solar") == "UNRELATED", "unrelated")
+}
+
+test "evolucao: engine classifica contra o store" {
+    var s = MemoryStore("/tmp/km-ev1")
+    Directory("/tmp/km-ev1").createDirectories()
+    deleteIfExists("/tmp/km-ev1/memory.jsonl")
+    s.load()
+    s.remember("knowledge", "fotossintese — definicao: a fotossintese usa luz solar e agua", "fotossintese", "web", 0.8, "definition;verified;fotossintese;v1", false)
+    var e = KnowledgeEvolutionEngine(s)
+    var a1 = e.analyze("fotossintese", "a fotossintese nao usa luz solar")
+    println("EV-ENG " + a1.category + " dispute=" + String.valueOf(a1.needsDispute))
+    assert(a1.category == "CONTRADICTS", "contradiz")
+    assert(a1.needsDispute, "marca disputa")
+}

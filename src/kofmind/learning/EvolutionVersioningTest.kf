@@ -1,0 +1,54 @@
+package kofmind.learning
+
+import kofmind.learning.Consolidation
+import kofmind.learning.Profile
+import kofmind.memory.MemoryStore
+import kofmind.memory.MemoryEntry
+
+// Fase 1.2 — versionamento com histórico de alterações e estado DISPUTED.
+
+MemoryStore evStore(String d) {
+    Directory("/tmp/" + d).createDirectories()
+    deleteIfExists("/tmp/" + d + "/memory.jsonl")
+    var s = MemoryStore("/tmp/" + d)
+    s.load()
+    return s
+}
+
+test "versionamento: atualizacao grava historico e marca a antiga outdated" {
+    var s = evStore("km-ver1")
+    var ev = Evidence("e1", "a fotossintese usa luz solar", "fotossintese", "definicao",
+        "https://a.org/1", "A", time.now(), "factual", 1.0, 0.9, "verified")
+    var u1 = unitFromEvidence("fotossintese", "definicao", "definition", ev.assertion, ev, 1)
+    persistUnits(s, listOf(u1))
+    var ev2 = Evidence("e2", "a fotossintese usa luz solar e agua", "fotossintese", "definicao",
+        "https://b.org/2", "B", time.now(), "factual", 1.0, 0.9, "verified")
+    var u2 = unitFromEvidence("fotossintese", "definicao", "definition", ev2.assertion, ev2, 1)
+    var upd = updateUnit(s, u2)
+    println("VERS saved=" + String.valueOf(upd.savedIds.size) + " hist=" + String.valueOf(s.byKind("knowledge_history").size))
+    assert(s.byKind("knowledge_history").size == 1, "1 registro de historico")
+    var h = s.byKind("knowledge_history")[0]
+    assert(h.text.contains("de=v1"), "versao antiga")
+    assert(h.text.contains("para=v2"), "versao nova")
+    assert(h.text.contains("a fotossintese usa luz solar"), "conteudo antigo preservado")
+}
+
+test "versionamento: a antiga continua na memoria como outdated (nao apagada)" {
+    var s = evStore("km-ver2")
+    var ev = Evidence("e1", "a fotossintese usa luz solar", "fotossintese", "definicao",
+        "https://a.org/1", "A", time.now(), "factual", 1.0, 0.9, "verified")
+    persistUnits(s, listOf(unitFromEvidence("fotossintese", "definicao", "definition", ev.assertion, ev, 1)))
+    var ev2 = Evidence("e2", "a fotossintese usa luz solar e agua", "fotossintese", "definicao",
+        "https://b.org/2", "B", time.now(), "factual", 1.0, 0.9, "verified")
+    updateUnit(s, unitFromEvidence("fotossintese", "definicao", "definition", ev2.assertion, ev2, 1))
+    var units = s.byKind("knowledge")
+    println("VERS2 units=" + String.valueOf(units.size()))
+    assert(units.size == 2, "antiga + nova")
+    var outdated = 0
+    for (var u in units) {
+        if (u.entities.contains("outdated")) {
+            outdated = outdated + 1
+        }
+    }
+    assert(outdated == 1, "uma outdated")
+}

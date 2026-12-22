@@ -155,6 +155,7 @@ Bool containsId(MemoryStore store, String id) {
 PersistOutcome updateUnit(MemoryStore store, KnowledgeUnit fresh) {
     var kept: List<MemoryEntry> = listOf()
     var oldVersion = 0
+    var oldText = ""
     for (var e in store.items) {
         if (e.kind == "knowledge" && normalize(e.topic) == normalize(fresh.subject)
             && e.entities.contains(fresh.subtopic)) {
@@ -162,13 +163,23 @@ PersistOutcome updateUnit(MemoryStore store, KnowledgeUnit fresh) {
                 var p = e.entities.lastIndexOf("v")
                 oldVersion = math.parseIntOrDefault(e.entities.substring(p + 1), 0)
             }
-            kept.add(MemoryEntry(e.id, e.kind, e.text, e.topic, e.source, e.confidence * 0.5, e.ts, e.entities, e.hypothesis))
+            oldText = e.text
+            // o antigo NÃO é apagado: vira outdated (estado preservado) e a
+            // confiança cai — o histórico fica em knowledge_history
+            kept.add(MemoryEntry(e.id, e.kind, e.text, e.topic, e.source, e.confidence * 0.5, e.ts, outdatedTag(e.entities), e.hypothesis))
         } else {
             kept.add(e)
         }
     }
     store.items = kept
     store.saveAll()
+    // registro de alteração: motivo, de -> para, versão, origem, quando
+    var history = "HIST|assunto=" + fresh.subject + "|subtema=" + fresh.subtopic
+        + "|de=v" + String.valueOf(oldVersion) + "|para=v" + String.valueOf(oldVersion + 1)
+        + "|de_texto=" + oldText + "|para_texto=" + fresh.assertion
+        + "|origem=" + fresh.source + "|motivo=atualizacao"
+    store.remember("knowledge_history", history, fresh.subject, fresh.source, fresh.confidence,
+        "v" + String.valueOf(oldVersion + 1), false)
     var bumped = KnowledgeUnit(fresh.id, fresh.subject, fresh.subtopic, fresh.kind, fresh.assertion,
         fresh.evidenceIds, fresh.confidence, fresh.state, fresh.source, oldVersion + 1, time.now())
     var saved: List<String> = listOf()
@@ -184,6 +195,26 @@ PersistOutcome updateUnit(MemoryStore store, KnowledgeUnit fresh) {
 }
 
 // etiqueta de entidades estável para busca (sem depender de campos privados)
+// marca o estado do antigo como outdated sem perder o resto da etiqueta
+String outdatedTag(String entities) {
+    var parts = entities.split(";")
+    var out = ""
+    var i = 0
+    for (var p in parts) {
+        var seg = p
+        if (seg == "verified" || seg == "supported" || seg == "candidate" || seg == "disputed" || seg == "outdated") {
+            seg = "outdated"
+        }
+        if (i == 0) {
+            out = seg
+        } else {
+            out += ";" + seg
+        }
+        i = i + 1
+    }
+    return out
+}
+
 String entitiesTagOf(KnowledgeUnit u) {
     return u.kind + ";" + u.state + ";" + u.subtopic + ";v" + String.valueOf(u.version)
 }

@@ -1064,7 +1064,7 @@ class DialogueEngine {
         if (tool == null) {
             // Fase 3: estado de abstenção explícito (NEEDS_RESEARCH), com o
             // motivo, em vez de um "não sei" sem dimensão
-            return composeR("abstention", "", "Não sei isso e não tenho busca configurada (estado: NEEDS_RESEARCH). Me ensine com 'aprenda que ...' ou me dê uma fonte.", true)
+            return composeR("ask", "", "Não sei isso e não tenho busca configurada (estado: NEEDS_RESEARCH). Me ensine com 'aprenda que ...' ou me dê uma fonte.", true)
         }
         var r = this.tools.execute("websearch", mapOf("query", key))
             this.audit.logCall("websearch", r.ok, r.output + r.error)

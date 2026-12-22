@@ -1,0 +1,35 @@
+package kofmind.bench
+
+import kofmind.bench.MultidisciplinaryBench
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+// Fase 6: roda o benchmark multidisciplinar num motor com memoria limpa e
+// registra o resultado por dominio (sem esconder dominio fraco na media).
+
+DialogueEngine mbEngine(String d) {
+    var dir = "/tmp/" + d + "-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(s))
+    return DialogueEngine(s, reg, AuditLog(dir), "mel")
+}
+
+test "bench13: roda o benchmark e lista por dominio", "unit" {
+    var qs = loadQuestions("data/bench/multidisciplinar-150.jsonl")
+    var e = mbEngine("km-mb1")
+    var scores = runMultidisciplinary(e, qs)
+    var out = formatMultidisciplinary(scores)
+    println(out)
+    assert(scores.size == 150, "150 avaliadas")
+    assert(byDomain(scores).size == 10, "10 dominios")
+}

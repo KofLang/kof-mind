@@ -1,0 +1,177 @@
+package kofmind.bench
+
+import kofmind.core.DialogueEngine
+import kofmind.core.Text
+import kofmind.runtime.Json
+
+// Fase 6 da missão Evolução de Conhecimento: benchmark multidisciplinar de
+// 150 perguntas (data/bench/multidisciplinar-150.jsonl), com distribuição por
+// domínio, dificuldade, tipo de raciocínio e métricas separadas.
+//
+// REGRA DO PEDIDO: as respostas de referência NAO sao carregadas como
+// conhecimento de producao — o avaliador compara a resposta do agente com a
+// referencia so na hora de MEDIR. O agente roda com memoria limpa.
+
+record BenchQuestion(String id, String question, String domain, String difficulty, String reference, String reasoning)
+
+record BenchScore(String id, String domain, String difficulty, String outcome, Double overlap, Bool isPartial, Bool isAbstention)
+
+record DomainScore(String domain, Int n, Int answered, Int abstained, Int partial, Double meanOverlap)
+
+List<BenchQuestion> loadQuestions(String path) {
+    var out: List<BenchQuestion> = listOf()
+    var f = File(path)
+    if (f.exists() == false) {
+        return out
+    }
+    var raw = f.readText()
+    if (raw == null) {
+        return out
+    }
+    for (var line in raw.split("
+")) {
+        var t = line.trim()
+        if (t.length() == 0) {
+            continue
+        }
+        out.add(BenchQuestion(
+            fieldOf(t, "id"),
+            fieldOf(t, "questao"),
+            fieldOf(t, "dominio"),
+            fieldOf(t, "dificuldade"),
+            fieldOf(t, "resposta_referencia"),
+            fieldOf(t, "tipo_raciocinio")
+        ))
+    }
+    return out
+}
+
+Double keywordOverlap(String answer, String reference) {
+    var a = contentSet(answer)
+    var r = contentSet(reference)
+    if (r.size() == 0) {
+        return 0.0
+    }
+    var hit = 0
+    for (var t in r) {
+        if (a.contains(t)) {
+            hit = hit + 1
+        }
+    }
+    return hit * 1.0 / (r.size() * 1.0)
+}
+
+List<String> contentSet(String s) {
+    var out: List<String> = listOf()
+    for (var t in tokenize(normalize(s))) {
+        if (t != "?" && t != "." && t != "!" && t.length() > 2 && isStopword(t) == false && isArticle(t) == false) {
+            if (out.contains(t) == false) {
+                out.add(t)
+            }
+        }
+    }
+    return out
+}
+
+BenchScore scoreAnswer(BenchQuestion q, String answer) {
+    var overlap = keywordOverlap(answer, q.reference)
+    var partial = answer.contains("parcialmente") || answer.contains("parcial")
+    var abstention = answer.contains("não sei") || answer.contains("nao sei") || answer.contains("NEEDS_RESEARCH") || answer.contains("insuficiente")
+    var outcome = "answered"
+    if (abstention) {
+        outcome = "abstained"
+    } else if (partial) {
+        outcome = "partial"
+    }
+    return BenchScore(q.id, q.domain, q.difficulty, outcome, overlap, partial, abstention)
+}
+
+List<BenchScore> runMultidisciplinary(DialogueEngine engine, List<BenchQuestion> questions) {
+    var scores: List<BenchScore> = listOf()
+    for (var q in questions) {
+        var r = engine.respond(q.question)
+        scores.add(scoreAnswer(q, r.text))
+    }
+    return scores
+}
+
+List<DomainScore> byDomain(List<BenchScore> scores) {
+    var out: List<DomainScore> = listOf()
+    var doms: List<String> = listOf()
+    for (var s in scores) {
+        if (doms.contains(s.domain) == false) {
+            doms.add(s.domain)
+        }
+    }
+    for (var d in doms) {
+        var n = 0
+        var answered = 0
+        var abstained = 0
+        var partial = 0
+        var sum = 0.0
+        for (var s in scores) {
+            if (s.domain == d) {
+                n = n + 1
+                sum = sum + s.overlap
+                if (s.outcome == "answered") {
+                    answered = answered + 1
+                }
+                if (s.outcome == "abstained") {
+                    abstained = abstained + 1
+                }
+                if (s.outcome == "partial") {
+                    partial = partial + 1
+                }
+            }
+        }
+        var mean = 0.0
+        if (n > 0) {
+            mean = sum / n
+        }
+        out.add(DomainScore(d, n, answered, abstained, partial, mean))
+    }
+    return out
+}
+
+String formatMultidisciplinary(List<BenchScore> scores) {
+    var total = scores.size()
+    var answered = 0
+    var abstained = 0
+    var sum = 0.0
+    for (var s in scores) {
+        if (s.outcome == "answered") {
+            answered = answered + 1
+        }
+        if (s.outcome == "abstained") {
+            abstained = abstained + 1
+        }
+        sum = sum + s.overlap
+    }
+    var out = "Benchmark multidisciplinar: " + String.valueOf(total) + " perguntas\n"
+    out += "respondidas=" + String.valueOf(answered) + " abstidas=" + String.valueOf(abstained)
+        + " sobreposicao_media=" + String.valueOf(math.roundTo(sum / (total * 1.0), 3)) + "\n"
+    for (var ds in byDomain(scores)) {
+        out += "- " + ds.domain + ": n=" + String.valueOf(ds.n) + " resp=" + String.valueOf(ds.answered)
+            + " abst=" + String.valueOf(ds.abstained) + " parcial=" + String.valueOf(ds.partial)
+            + " overlap=" + String.valueOf(math.roundTo(ds.meanOverlap, 2)) + "\n"
+    }
+    return out
+}
+
+test "bench13: carrega as 150 perguntas e distribui por dominio", "unit" {
+    var qs = loadQuestions("data/bench/multidisciplinar-150.jsonl")
+    println("BENCH-150 n=" + String.valueOf(qs.size))
+    assert(qs.size == 150, "150 perguntas")
+    assert(qs[0].domain.length > 0, "dominio")
+    assert(qs[0].reference.length > 0, "referencia")
+}
+
+test "bench13: mede acerto por sobreposicao e abstencao", "unit" {
+    var q = BenchQuestion("x", "o que e dna", "biologia", "facil", "DNA e a molecula que carrega a informacao genetica.", "factual")
+    var good = scoreAnswer(q, "DNA e a molecula que carrega a informacao genetica das celulas.")
+    var bad = scoreAnswer(q, "nao sei isso.")
+    println("BENCH13 good=" + String.valueOf(math.roundTo(good.overlap, 2)) + " badOutcome=" + bad.outcome)
+    assert(good.overlap > 0.5, "resposta boa tem sobreposicao alta")
+    assert(good.outcome == "answered", "respondida")
+    assert(bad.outcome == "abstained", "abstencao detectada")
+}

@@ -27,6 +27,7 @@ import kofmind.learning.Profile
 import kofmind.learning.Planning
 import kofmind.learning.Consolidation
 import kofmind.learning.AdaptiveResearch
+import kofmind.learning.Calibration
 import kofmind.memory.HybridRecall
 import kofmind.tools.ToolPolicy
 import kofmind.core.TeachingEngine
@@ -764,6 +765,13 @@ class DialogueEngine {
         if (cover.state != "inexistente" || cover.covered.size > 0) {
             return compose("statement", "memory", false, coverageNote(cover))
         }
+        // Fase 3: quando não há cobertura local, o estado de abstenção é dito
+        // com a dimensão que falta (evidência/cobertura/pesquisa), não um "não sei" mudo
+        var abd = decideAnswerability(ConfidenceBreakdown(0.8, 0.0, 0.0, 0.0, 0.0, 0.0),
+            cover.state == "contraditorio", this.tools.find("websearch") != null || this.learning != null)
+        if (abd.state == "NEEDS_RESEARCH" && substantiveTerms(coverageTerms(raw)).size > 0 && this.learning == null) {
+            return compose("abstention", "", false, "Ainda não tenho isso (`" + abd.state + "`: " + abd.reason + "). Posso pesquisar se você pedir — diga 'pesquise sobre ...'.")
+        }
         var terms = substantiveTerms(coverageTerms(raw))
         if (terms.size > 0 && this.learning != null) {
             return learnSubjectReply(joinTerms(terms), raw)
@@ -1052,7 +1060,9 @@ class DialogueEngine {
                 + "Me ensine ('aprenda que ...'), cole uma URL para eu ler, ou ligue a busca (KOFMIND_ONLINE=1).")
         }
         if (tool == null) {
-            return composeR("ask", "", "Não sei isso e não tenho busca configurada. Me ensine com 'aprenda que ...' ou me dê uma fonte.", true)
+            // Fase 3: estado de abstenção explícito (NEEDS_RESEARCH), com o
+            // motivo, em vez de um "não sei" sem dimensão
+            return composeR("abstention", "", "Não sei isso e não tenho busca configurada (estado: NEEDS_RESEARCH). Me ensine com 'aprenda que ...' ou me dê uma fonte.", true)
         }
         var r = this.tools.execute("websearch", mapOf("query", key))
             this.audit.logCall("websearch", r.ok, r.output + r.error)

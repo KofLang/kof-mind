@@ -1,0 +1,264 @@
+package kofmind.learning
+
+import kofmind.core.Text
+
+// Fase 3 da missão Evolução de Conhecimento: CALIBRAÇÃO DE CONFIANÇA.
+//
+// O defeito medido na auditoria: `confidenceOf(url)` é uma TABELA FIXA por
+// domínio (wikipedia 0.8, .gov 0.9, .org 0.75, senão 0.6) — um único número
+// inventado por tabela, e nada diz se ele corresponde à confiabilidade real.
+//
+// Aqui:
+//   1. confiança por DIMENSÃO separada (intenção, recuperação, evidência,
+//      síntese, cobertura, resposta final) — não um número só;
+//   2. CALIBRAÇÃO sobre pares (confiança estimada, acerto real): Brier,
+//      Expected Calibration Error, precisão/recall/F1, cobertura, abstenção;
+//   3. ABSTENÇÃO: estado explícito (ANSWERABLE, PARTIALLY_ANSWERABLE,
+//      NEEDS_RESEARCH, INSUFFICIENT_EVIDENCE, CONFLICTING_EVIDENCE,
+//      OUT_OF_SCOPE) — "não apresente confiança elevada sem dados que a
+//      justifiquem".
+//
+// Tudo determinístico e sem rede.
+
+// dimensões de confiança (cada uma honesta sobre o que mede)
+record ConfidenceBreakdown(
+    Double intent,        // classificação de intenção
+    Double retrieval,     // recuperação (cobre a pergunta?)
+    Double evidence,      // evidências (fontes independentes, relevância)
+    Double synthesis,     // síntese (quantas afirmações têm fonte)
+    Double coverage,      // cobertura dos subtemas
+    Double finalScore     // resposta final = mínimo ponderado (mais conservador)
+)
+
+Double confidenceFinal(ConfidenceBreakdown c) {
+    // o final é o MENOR das dimensões críticas (uma resposta só é tão boa
+    // quanto sua parte mais fraca), não a média — a média esconde lacuna
+    var m = c.retrieval
+    if (c.evidence < m) {
+        m = c.evidence
+    }
+    if (c.coverage < m) {
+        m = c.coverage
+    }
+    if (c.synthesis < m) {
+        m = c.synthesis
+    }
+    // intenção não decide a confiança factual (só a rota)
+    return m
+}
+
+// ---- métricas de calibração ----
+record CalibrationPoint(Double confidence, Bool correct)
+
+record CalibrationMetrics(
+    Int n,
+    Double brier,       // média de (conf - acerto)^2 — menor é melhor
+    Double ece,         // erro de calibração esperado (bins de 0.1)
+    Double precision,   // entre os que responderam, quantos certos
+    Double recall,      // entre os que exigiam resposta, quantos responderam
+    Double f1,
+    Double coverage,    // fração dos casos respondidos
+    Double abstentionRate,
+    Double meanConfidence,
+    Double accuracy
+)
+
+// Brier score: (p - o)^2
+Double brierScore(List<CalibrationPoint> pts) {
+    if (pts.size() == 0) {
+        return 0.0
+    }
+    var sum = 0.0
+    for (var p in pts) {
+        var o = 0.0
+        if (p.correct) {
+            o = 1.0
+        }
+        var d = p.confidence - o
+        sum = sum + d * d
+    }
+    return sum / (pts.size() * 1.0)
+}
+
+// ECE por bins de 0.1: soma |acc_bin - conf_bin| * n_bin / N
+Double expectedCalibrationError(List<CalibrationPoint> pts) {
+    if (pts.size() == 0) {
+        return 0.0
+    }
+    var bins = 10
+    var totalN = pts.size()
+    var ece = 0.0
+    var b = 0
+    while (b < bins) {
+        var lo = b * 1.0 / bins
+        var hi = (b + 1) * 1.0 / bins
+        var cnt = 0
+        var sumConf = 0.0
+        var sumCorrect = 0.0
+        for (var p in pts) {
+            var c = p.confidence
+            if (c >= lo && (c < hi || (b == bins - 1 && c <= 1.0))) {
+                cnt = cnt + 1
+                sumConf = sumConf + c
+                if (p.correct) {
+                    sumCorrect = sumCorrect + 1.0
+                }
+            }
+        }
+        if (cnt > 0) {
+            var accBin = sumCorrect / cnt
+            var confBin = sumConf / cnt
+            var diff = accBin - confBin
+            if (diff < 0) {
+                diff = -diff
+            }
+            ece = ece + diff * (cnt * 1.0 / totalN)
+        }
+        b = b + 1
+    }
+    return ece
+}
+
+// precisão/recall/F1 sobre o que foi RESPONDIDO (confiança >= limiar)
+record DecisionPoint(Double confidence, Bool correct, Bool answerable)
+
+CalibrationMetrics evaluateCalibration(List<DecisionPoint> pts, Double threshold) {
+    if (pts.size() == 0) {
+        return CalibrationMetrics(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    var answered = 0
+    var correctAnswered = 0
+    var shouldAnswer = 0
+    var shouldAndDid = 0
+    var abstained = 0
+    var sumConf = 0.0
+    var sumAcc = 0.0
+    var cps: List<CalibrationPoint> = listOf()
+    for (var p in pts) {
+        sumConf = sumConf + p.confidence
+        if (p.correct) {
+            sumAcc = sumAcc + 1.0
+        }
+        if (p.answerable) {
+            shouldAnswer = shouldAnswer + 1
+        }
+        // decisão: responder se a confiança passa o limiar
+        var didAnswer = p.confidence >= threshold
+        if (didAnswer) {
+            answered = answered + 1
+            if (p.correct) {
+                correctAnswered = correctAnswered + 1
+            }
+            if (p.answerable) {
+                shouldAndDid = shouldAndDid + 1
+            }
+        } else {
+            abstained = abstained + 1
+        }
+        cps.add(CalibrationPoint(p.confidence, p.correct))
+    }
+    var precision = 0.0
+    if (answered > 0) {
+        precision = correctAnswered * 1.0 / answered
+    }
+    var recall = 0.0
+    if (shouldAnswer > 0) {
+        recall = shouldAndDid * 1.0 / shouldAnswer
+    }
+    var f1 = 0.0
+    if (precision + recall > 0) {
+        f1 = 2 * precision * recall / (precision + recall)
+    }
+    return CalibrationMetrics(pts.size(), brierScore(cps), expectedCalibrationError(cps),
+        precision, recall, f1, answered * 1.0 / pts.size(),
+        abstained * 1.0 / pts.size(), sumConf / pts.size(), sumAcc / pts.size())
+}
+
+// ---- estados de abstenção ----
+record Answerability(
+    String state,
+    Double confidence,
+    String reason
+)
+
+// estados do pedido: ANSWERABLE | PARTIALLY_ANSWERABLE | NEEDS_RESEARCH |
+// INSUFFICIENT_EVIDENCE | CONFLICTING_EVIDENCE | OUT_OF_SCOPE
+Answerability decideAnswerability(ConfidenceBreakdown c, Bool hasConflict, Bool researchAvailable) {
+    if (c.retrieval <= 0.0 && c.coverage <= 0.0) {
+        if (researchAvailable == false) {
+            return Answerability("OUT_OF_SCOPE", 0.0, "nada na memoria e sem pesquisa disponivel")
+        }
+        return Answerability("NEEDS_RESEARCH", 0.0, "nada local: precisa de pesquisa")
+    }
+    if (hasConflict) {
+        return Answerability("CONFLICTING_EVIDENCE", confidenceFinal(c), "fontes conflitantes: nao escolher sozinho")
+    }
+    var conf = confidenceFinal(c)
+    if (c.evidence < 0.5) {
+        return Answerability("INSUFFICIENT_EVIDENCE", conf, "evidencias fracas ou insuficientes")
+    }
+    if (conf >= 0.75) {
+        return Answerability("ANSWERABLE", conf, "cobertura e evidencias suficientes")
+    }
+    return Answerability("PARTIALLY_ANSWERABLE", conf, "resposta parcial honesta")
+}
+
+test "calibracao: Brier perfeito e zero", "unit" {
+    var pts: List<CalibrationPoint> = listOf()
+    pts.add(CalibrationPoint(0.9, true))
+    pts.add(CalibrationPoint(0.1, false))
+    var b = brierScore(pts)
+    println("CAL1 brier=" + String.valueOf(math.roundTo(b, 4)))
+    assert(b < 0.02, "brier pequeno para previsoes boas")
+}
+
+test "calibracao: Brier penaliza confianca errada", "unit" {
+    var pts: List<CalibrationPoint> = listOf()
+    pts.add(CalibrationPoint(0.95, false))
+    var b = brierScore(pts)
+    assert(b > 0.8, "confianca alta errada penaliza")
+}
+
+test "calibracao: ECE alto quando confianca nao bate com acerto", "unit" {
+    var pts: List<CalibrationPoint> = listOf()
+    var i = 0
+    while (i < 10) {
+        pts.add(CalibrationPoint(0.9, false))
+        i = i + 1
+    }
+    var ece = expectedCalibrationError(pts)
+    println("CAL2 ece=" + String.valueOf(math.roundTo(ece, 2)))
+    assert(ece > 0.5, "ECE alto: conf 0.9 mas acerto 0")
+}
+
+test "calibracao: metricas de decisao (precisao/recall/f1)", "unit" {
+    var pts: List<DecisionPoint> = listOf()
+    pts.add(DecisionPoint(0.9, true, true))
+    pts.add(DecisionPoint(0.8, true, true))
+    pts.add(DecisionPoint(0.4, false, true))
+    pts.add(DecisionPoint(0.2, false, false))
+    var m = evaluateCalibration(pts, 0.7)
+    println("CAL3 n=" + String.valueOf(m.n) + " prec=" + String.valueOf(math.roundTo(m.precision, 2)) + " rec=" + String.valueOf(math.roundTo(m.recall, 2)))
+    assert(m.n == 4, "4 casos")
+    assert(m.precision == 1.0, "os respondidos estavam certos")
+    assert(m.recall < 1.0, "deixou um answerable sem responder")
+    assert(m.abstentionRate == 0.5, "2 de 4 abstiveram")
+}
+
+test "abstencao: estados do pedido", "unit" {
+    var none = ConfidenceBreakdown(0.9, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert(decideAnswerability(none, false, true).state == "NEEDS_RESEARCH", "precisa pesquisa")
+    assert(decideAnswerability(none, false, false).state == "OUT_OF_SCOPE", "fora do escopo")
+    var good = ConfidenceBreakdown(0.9, 0.9, 0.85, 0.85, 0.85, 0.85)
+    assert(decideAnswerability(good, false, true).state == "ANSWERABLE", "respondivel")
+    var mid = ConfidenceBreakdown(0.9, 0.6, 0.7, 0.6, 0.6, 0.6)
+    assert(decideAnswerability(mid, false, true).state == "PARTIALLY_ANSWERABLE", "parcial")
+    var weak = ConfidenceBreakdown(0.9, 0.6, 0.3, 0.6, 0.6, 0.6)
+    assert(decideAnswerability(weak, false, true).state == "INSUFFICIENT_EVIDENCE", "evidencia fraca")
+    assert(decideAnswerability(good, true, true).state == "CONFLICTING_EVIDENCE", "conflito")
+}
+
+test "confianca final: usa a dimensao mais fraca, nao a media", "unit" {
+    var c = ConfidenceBreakdown(0.9, 0.95, 0.30, 0.95, 0.95, 0.0)
+    assert(confidenceFinal(c) == 0.30, "a evidencia fraca limita")
+}

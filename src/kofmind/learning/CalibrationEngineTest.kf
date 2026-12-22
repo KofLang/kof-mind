@@ -1,0 +1,40 @@
+package kofmind.learning
+
+import kofmind.core.DialogueEngine
+import kofmind.core.KnowledgeCoverage
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+// Fase 3 integrada: o motor responde com estado de abstenção honesto quando
+// não tem evidência, em vez de "Não entendi" mudo.
+
+DialogueEngine calEng(String d) {
+    var dir = "/tmp/" + d + "-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(s))
+    return DialogueEngine(s, reg, AuditLog(dir), "mel")
+}
+
+test "abstencao no motor: assunto sem memoria devolve estado explícito", "unit" {
+    var e = calEng("km-cal1")
+    var r = e.respond("qual a massa do planeta krxpt")
+    println("CAL-E1 [" + r.intent + "] " + r.text.substring(0, math.min(100, r.text.length())))
+    assert(r.text.contains("NEEDS_RESEARCH") || r.text.contains("Ainda não tenho"), "estado de abstencao")
+    assert(r.text.contains("Não entendi") == false, "nao cai no fallback mudo")
+}
+
+test "abstencao no motor: com conhecimento responde normalmente", "unit" {
+    var e = calEng("km-cal2")
+    e.respond("aprenda que a capital do Uruguai é Montevidéu")
+    var r = e.respond("qual é a capital do Uruguai?")
+    assert(r.text.contains("Montevid") || r.text.contains("montevid"), "responde do que sabe")
+}

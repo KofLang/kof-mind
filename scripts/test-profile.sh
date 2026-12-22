@@ -18,8 +18,12 @@ cd "$ROOT"
 
 case "$PROFILE" in
   offline)
-    echo "[profile] offline: rodando só a tag unit (sem rede)"
+    echo "[profile] offline: rodando só a tag unit (sem rede, rápido)"
     exec "$KOF" test src --tests-only --module-root src --tag unit
+    ;;
+  slow)
+    echo "[profile] slow: benchmarks pesados (150 perguntas, learning) — opt-in"
+    exec "$KOF" test src --tests-only --module-root src --tag slow
     ;;
   network|live)
     echo "[profile] live: rodando só a tag network (rede real, pode flutuar)"
@@ -30,7 +34,7 @@ case "$PROFILE" in
     exec "$KOF" test src --tests-only --module-root src
     ;;
   *)
-    echo "uso: scripts/test-profile.sh [offline|live|all]" >&2
+    echo "uso: scripts/test-profile.sh [offline|slow|live|all]" >&2
     exit 2
     ;;
 esac

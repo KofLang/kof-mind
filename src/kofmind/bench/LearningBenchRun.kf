@@ -143,7 +143,7 @@ String formatCalibration(List<CalibratedScore> scores) {
     return out
 }
 
-test "bench13b: benchmark com learning engine e oraculo produz calibracao", "unit" {
+test "bench13b: benchmark com learning engine e oraculo produz calibracao", "slow" {
     var qs = loadQuestions("data/bench/multidisciplinar-150.jsonl")
     assert(qs.size == 150, "150 perguntas")
     // usa um subconjunto (4 por dominio) para o teste ser rápido

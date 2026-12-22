@@ -26,6 +26,7 @@ Perfis:
 | perfil | comando | o que roda |
 |---|---|---|
 | **offline** (padrão, gate de CI) | `scripts/test-profile.sh offline` | `--tag unit` → 412 testes, sem rede |
+| **slow** | `scripts/test-profile.sh slow` | `--tag slow` → os benchmarks pesados (150 perguntas, learning com oráculo), opt-in |
 | **live** | `scripts/test-profile.sh live` | `--tag network` → os 5 de rede |
 | **all** | `scripts/test-profile.sh all` | tudo |
 
@@ -50,3 +51,12 @@ que o perfil live roda em ~10 s.
 offline (usa HTML literal), continua em `unit`. Os provedores falsos usados
 pelos testes de aprendizagem (`FakeProvider`, `TopicProvider`) também são
 `unit`: a arquitetura de provedor injetável já permite testar sem rede.
+
+## Por que a tag `slow` (23/12)
+
+Medido: o benchmark multidisciplinar de 150 perguntas (`bench13`) e o
+benchmark com learning (`bench13b`) levam ~305 s cada. Eles saíram do
+perfil `unit` (gate de CI rápido) para a tag `slow` — opt-in:
+`scripts/test-profile.sh slow`. O perfil offline continua cobrindo o resto
+(438 testes em vez de 440) e os dois `slow` continuam passando quando
+pedidos (`0 failed of 2`).

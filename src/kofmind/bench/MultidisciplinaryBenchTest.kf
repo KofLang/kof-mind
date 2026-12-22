@@ -24,7 +24,7 @@ DialogueEngine mbEngine(String d) {
     return DialogueEngine(s, reg, AuditLog(dir), "mel")
 }
 
-test "bench13: roda o benchmark e lista por dominio", "unit" {
+test "bench13: roda o benchmark e lista por dominio", "slow" {
     var qs = loadQuestions("data/bench/multidisciplinar-150.jsonl")
     var e = mbEngine("km-mb1")
     var scores = runMultidisciplinary(e, qs)

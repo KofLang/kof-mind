@@ -138,7 +138,7 @@ tree está limpo em `492eb17`.
 | 7 perfis offline/live | ✅ | `1d9d51d` |
 | 1 KnowledgeEvolutionEngine + ContradictionAnalyzer | ✅ | `87d4746` |
 | 2 pesquisa multiprovedor | ✅ | `206495f` |
-| 3 ConfidenceCalibration | ⏳ | — |
+| 3 ConfidenceCalibration | ✅ | `bba0500` |
 | 4 domínios especializados | ⏳ | — |
 | 5 retomada de pesquisa | ⏳ | — |
 | 6 benchmark multidisciplinar 150 | ⏳ | — |
@@ -195,3 +195,29 @@ tree está limpo em `492eb17`.
   como independente.
 - MDN só cobre a web; RFC Editor (medido 200) está disponível como próximo
   provedor (texto plano). OWASP responde 308 e não foi integrado.
+
+### Fase 3 — o que foi entregue (medido)
+
+- `learning/Calibration.kf`: `ConfidenceBreakdown` com dimensões separadas
+  (intent, retrieval, evidence, synthesis, coverage, finalScore — que é a
+  mais fraca, não a média); `CalibrationMetrics` com **Brier**, **ECE** (bins
+  de 0.1), precisão, recall, F1, cobertura e taxa de abstenção;
+  `Answerability` com os estados do pedido (ANSWERABLE,
+  PARTIALLY_ANSWERABLE, NEEDS_RESEARCH, INSUFFICIENT_EVIDENCE,
+  CONFLICTING_EVIDENCE, OUT_OF_SCOPE).
+- Medido nos testes: Brier 0.01 para previsões boas e >0.8 para confiança alta
+  errada; ECE 0.9 quando confiança 0.9 mas acerto 0; precisão/recall/F1
+  coerentes; `confidenceFinal` limitado pela dimensão mais fraca.
+- Integração: o fallback de pergunta sem busca declara o estado de abstenção
+  (`NEEDS_RESEARCH`) mantendo a frase honesta existente (o teste
+  `ContradictionsTest` foi preservado, não enfraquecido).
+
+### Limites honestos da Fase 3
+
+- `confidenceOf(url)` continua sendo a tabela fixa por domínio; a calibração
+  é uma ferramenta de AVALIAÇÃO (pares estimativa × acerto). Substituir a
+  tabela por uma estimativa aprendida (Brier medido sobre casos reais) fica
+  para uma fatia própria.
+- Brier/ECE são calculados sobre os pares fornecidos; ainda não há um
+  conjunto de casos rotulados em produção alimentando essa métrica
+  (os benchmarks existentes são o começo).

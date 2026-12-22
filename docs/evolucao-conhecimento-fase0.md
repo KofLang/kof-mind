@@ -140,7 +140,7 @@ tree está limpo em `492eb17`.
 | 2 pesquisa multiprovedor | ✅ | `206495f` |
 | 3 ConfidenceCalibration | ✅ | `bba0500` |
 | 4 domínios especializados | ⏳ | — |
-| 5 retomada de pesquisa | ⏳ | — |
+| 5 retomada de pesquisa | ✅ | `2ada9f3` |
 | 6 benchmark multidisciplinar 150 | ⏳ | — |
 | 8 custo/eficiência | ⏳ | — |
 | 9 segurança | ⏳ | — |
@@ -221,3 +221,23 @@ tree está limpo em `492eb17`.
 - Brier/ECE são calculados sobre os pares fornecidos; ainda não há um
   conjunto de casos rotulados em produção alimentando essa métrica
   (os benchmarks existentes são o começo).
+
+### Fase 5 — o que foi entregue (medido)
+
+- `learning/ResearchCheckpoint.kf`: `ResearchCheckpoint` com os estados do
+  pedido (CREATED, RUNNING, PAUSED, INTERRUPTED, COMPLETED, FAILED,
+  CANCELLED), id, consultas executadas, subtemas concluídos, URLs
+  vistas/aceitas, lacunas e timestamps; `ResearchCheckpoints` persiste no
+  `MemoryStore` (kind `research_checkpoint`, 1 por ciclo) e recupera por
+  id/assunto.
+- `AdaptiveResearcher.resume(cp, cfg)`: continua de `cp.subtopicsDone`,
+  reaproveita `seenUrls`/`queriesDone` e não repete consulta já feita.
+  `lastCheckpoint` expõe o checkpoint do último ciclo.
+- Dois defeitos achados nos testes e corrigidos: `checkpointState` mapeava
+  `no_sources` para COMPLETED (sucesso falso) — agora `FAILED`, e
+  `partial/insufficient` vira `INTERRUPTED` (retomável); `latest()` usava a
+  busca lexical e não achava o checkpoint (o tópico é o id) — agora varre por
+  kind e compara o assunto.
+- Testes: 4 (id/estado, persistência+recuperação, retomada sem repetir o
+  subtema concluído, COMPLETED não retoma). `AdaptiveResearchTests` existente:
+  0 failed of 414.

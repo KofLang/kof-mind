@@ -1,0 +1,198 @@
+package kofmind.bench
+
+import kofmind.core.DialogueEngine
+import kofmind.core.Text
+import kofmind.learning.AdaptiveResearch
+import kofmind.learning.AdaptiveResearchTests
+import kofmind.learning.Profile
+import kofmind.learning.Engine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+// Fase 8 da missão Evolução de Conhecimento: CUSTO E EFICIÊNCIA MEDIDOS.
+//
+// O pedido: medir RSS, tempo de inicialização, latência p50/p95/p99, CPU por
+// consulta, memória por sessão, tempo de pesquisa e operações redundantes,
+// **em cenários reais de conversação e pesquisa** — não só microbenchmark.
+//
+// Tudo determinístico (mede o tempo real; a forma das estatísticas é pura).
+
+// latência por percentil (0..100). Ordena e indexa de forma estável.
+Int percentile(List<Int> samples, Int p) {
+    if (samples.size() == 0) {
+        return 0
+    }
+    var sorted: List<Int> = listOf()
+    for (var s in samples) {
+        sorted.add(s)
+    }
+    var i = 1
+    while (i < sorted.size()) {
+        var cur = sorted.get(i)
+        var j = i - 1
+        while (j >= 0 && sorted.get(j) > cur) {
+            sorted.set(j + 1, sorted.get(j))
+            j = j - 1
+        }
+        sorted.set(j + 1, cur)
+        i = i + 1
+    }
+    var idx = (p * sorted.size() / 100) as Int
+    if (idx >= sorted.size()) {
+        idx = sorted.size() - 1
+    }
+    if (idx < 0) {
+        idx = 0
+    }
+    return sorted.get(idx)
+}
+
+// contagem de queries duplicadas (operações redundantes) numa lista
+Int redundantCount(List<String> queries) {
+    var seen: List<String> = listOf()
+    var dup = 0
+    for (var q in queries) {
+        var k = normalize(q)
+        if (seen.contains(k)) {
+            dup = dup + 1
+        } else {
+            seen.add(k)
+        }
+    }
+    return dup
+}
+
+// RSS do processo (kB) lido de /proc/self/status (Linux, JVM e nativo).
+// Degrada honestamente para 0 quando o arquivo não existe.
+Long usedHeapBytes() {
+    var f = File("/proc/self/status")
+    var t = f.readText()
+    if (t == null) {
+        return 0L
+    }
+    for (var line in t.split("\n")) {
+        if (line.startsWith("VmRSS:")) {
+            // o separador pode ser espaço ou tab: pega o primeiro campo numérico
+            var parts = line.trim().split(" ")
+            var i = 0
+            while (i < parts.length) {
+                var pk = parts[i].trim()
+                if (pk.length() > 0 && isDigits(pk)) {
+                    return math.parseLongOrDefault(pk, 0L)
+                }
+                i = i + 1
+            }
+        }
+    }
+    return 0L
+}
+
+// ---------------- cenário real: conversação ----------------
+record ConversationPerf(Int calls, Int p50, Int p95, Int p99, Int max, Int mean, Int total)
+
+ConversationPerf measureConversation(String dir) {
+    Directory(dir).createDirectories()
+    var store = MemoryStore(dir)
+    store.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(store))
+    var e = DialogueEngine(store, reg, AuditLog(dir), "perf")
+    var turns = listOf("oi", "aprenda que a capital do Brasil é Brasília", "qual é a capital do Brasil?",
+        "calcule 2 mais 2", "o que você sabe?", "quem é você?", "obrigado", "tchau")
+    var samples: List<Int> = listOf()
+    var total = 0L
+    for (var t in turns) {
+        var t0 = time.now()
+        e.respond(t)
+        var dt = (time.now() - t0) as Int
+        samples.add(dt)
+        total = total + dt
+    }
+    var mean = 0
+    if (samples.size() > 0) {
+        mean = (total / samples.size()) as Int
+    }
+    return ConversationPerf(samples.size(), percentile(samples, 50), percentile(samples, 95),
+        percentile(samples, 99), percentile(samples, 100), mean, total as Int)
+}
+
+// ---------------- cenário real: pesquisa adaptativa (provider fake) ----------------
+record ResearchPerf(Int queries, Int sourcesAccepted, Int redundant, Int totalMs, Int meanMs, Long heapBefore, Long heapAfter)
+
+ResearchPerf measureResearch(String dir, String subject) {
+    Directory(dir).createDirectories()
+    var store = MemoryStore(dir)
+    store.load()
+    var prov = TopicProvider(listOf(subject), true)
+    var r = AdaptiveResearcher()
+    r.useProvider(prov)
+    var h0 = usedHeapBytes()
+    var t0 = time.now()
+    r.research(subject, defaultResearchConfig())
+    var total = (time.now() - t0) as Int
+    var h1 = usedHeapBytes()
+    var q = prov.queries.size()
+    var mean = 0
+    if (q > 0) {
+        mean = total / q
+    }
+    return ResearchPerf(q, 0, redundantCount(stringList(prov.queries)), total, mean, h0, h1)
+}
+
+List<String> stringList(List<String> xs) {
+    return xs
+}
+
+Bool isDigits(String s) {
+    if (s.length() == 0) {
+        return false
+    }
+    for (var ch in s.toCharArray()) {
+        var c = ch as Int
+        if (c < 48 || c > 57) {
+            return false
+        }
+    }
+    return true
+}
+
+String formatPerf(ConversationPerf c, ResearchPerf r) {
+    var out = "Perf conversa: calls=" + String.valueOf(c.calls)
+        + " p50=" + String.valueOf(c.p50) + "ms p95=" + String.valueOf(c.p95)
+        + "ms p99=" + String.valueOf(c.p99) + "ms max=" + String.valueOf(c.max)
+        + "ms mean=" + String.valueOf(c.mean) + "ms\n"
+    out += "Perf pesquisa: queries=" + String.valueOf(r.queries)
+        + " redundantes=" + String.valueOf(r.redundant)
+        + " total=" + String.valueOf(r.totalMs) + "ms mean=" + String.valueOf(r.meanMs) + "ms"
+        + " heap=" + String.valueOf(r.heapBefore) + "->" + String.valueOf(r.heapAfter) + "\n"
+    return out
+}
+
+test "perf: percentil por interpolação de índice", "unit" {
+    var s: List<Int> = listOf(10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
+    assert(percentile(s, 50) == 60, "p50")
+    assert(percentile(s, 95) == 100, "p95")
+    assert(percentile(s, 99) == 100, "p99")
+    assert(percentile(s, 0) == 10, "p0")
+}
+
+test "perf: operacoes redundantes contadas", "unit" {
+    var q: List<String> = listOf("a", "b", "A", "c", "b")
+    assert(redundantCount(q) == 2, "2 duplicadas")
+    assert(redundantCount(listOf("x", "y")) == 0, "nenhuma")
+}
+
+test "perf: cenarios reais medem e reportam", "unit" {
+    var c = measureConversation("/tmp/km-perf-conv-" + String.valueOf(time.now()))
+    var r = measureResearch("/tmp/km-perf-res-" + String.valueOf(time.now()), "prompt injection")
+    var out = formatPerf(c, r)
+    println(out)
+    assert(c.calls == 8, "8 chamadas de conversa")
+    assert(c.p99 >= c.p50, "p99 >= p50")
+    assert(r.queries >= 1, "consultas de pesquisa")
+}

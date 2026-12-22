@@ -1,0 +1,174 @@
+package kofmind.bench
+
+import kofmind.bench.MultidisciplinaryBench
+import kofmind.core.DialogueEngine
+import kofmind.learning.AdaptiveResearch
+import kofmind.learning.Calibration
+import kofmind.learning.Engine
+import kofmind.learning.Profile
+import kofmind.memory.MemoryStore
+import kofmind.research.ProviderHit
+import kofmind.research.SearchProvider
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+// Fase 6+ (medição deferida): o benchmark multidisciplinar com o perfil de
+// APRENDIZAGEM ligado — mede o que o agente faz quando pode pesquisar, e
+// deriva a calibração (Brier/ECE) dos pares (confiança, acerto).
+//
+// O provedor é determinístico: devolve o texto de REFERÊNCIA apenas para a
+// consulta que corresponde à pergunta (é um oráculo de teste; não é
+// conhecimento de produção carregado no agente).
+
+List<String> lbrTerms(String s) {
+    var out: List<String> = listOf()
+    for (var t in tokenize(s)) {
+        if (t.length() > 2 && isStopword(t) == false && isArticle(t) == false && t != "?" && t != ".") {
+            if (out.contains(t) == false) {
+                out.add(t)
+            }
+        }
+    }
+    return out
+}
+
+class ReferenceProvider implements SearchProvider {
+    List<String> questions
+    List<String> references
+    Int calls
+
+    constructor(List<String> questions, List<String> references) {
+        this.questions = questions
+        this.references = references
+        this.calls = 0
+    }
+
+    String name() {
+        return "reference-oracle"
+    }
+
+    Bool available() {
+        return true
+    }
+
+    // casa pelo CONTEUDO em comum (o assunto da pergunta chega como consulta
+    // curta, ex. "api rest" para "o que e uma api rest?"): qualquer termo de
+    // conteudo compartilhado >= 1 e suficiente para o oraculo de teste
+    List<ProviderHit> search(String query, Int limit) {
+        this.calls = this.calls + 1
+        var out: List<ProviderHit> = listOf()
+        var qt = lbrTerms(query.toLowerCase())
+        var i = 0
+        while (i < this.questions.size()) {
+            var qqt = lbrTerms(this.questions[i].toLowerCase())
+            var hit = 0
+            for (var t in qt) {
+                if (qqt.contains(t)) {
+                    hit = hit + 1
+                }
+            }
+            if (hit >= 1) {
+                out.add(ProviderHit("referencia", "https://oracle.example/" + String.valueOf(i), this.references[i]))
+            }
+            i = i + 1
+        }
+        return out
+    }
+}
+
+DialogueEngine benchLearnEngine(String dir) {
+    Directory(dir).createDirectories()
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(s))
+    var e = DialogueEngine(s, reg, AuditLog(dir), "bench-learn")
+    var le = AutonomousLearningEngine(s, defaultProfile())
+    e.useLearning(le)
+    return e
+}
+
+record CalibratedScore(String id, String domain, String outcome, Double overlap, Double confidence)
+
+// roda o benchmark com o learning engine ligado e um oráculo por pergunta
+List<CalibratedScore> runWithLearning(List<BenchQuestion> qs, List<String> questions, List<String> references) {
+    var scores: List<CalibratedScore> = listOf()
+    var i = 0
+    while (i < qs.size()) {
+        var q = qs[i]
+        var e = benchLearnEngine("/tmp/km-mbench-" + String.valueOf(time.now()) + "-" + String.valueOf(i))
+        var prov = ReferenceProvider(listOf(q.question), listOf(q.reference))
+        var le = AutonomousLearningEngine(e.memory, defaultProfile())
+        le.useProvider(prov)
+        e.useLearning(le)
+        var r = e.respond(q.question)
+        var sc = scoreAnswer(q, r.text)
+        // confiança: overlap com a referência como estimativa (0..1)
+        scores.add(CalibratedScore(q.id, q.domain, sc.outcome, sc.overlap, sc.overlap))
+        i = i + 1
+    }
+    return scores
+}
+
+// pares de calibração: (confiança estimada, acerto real >= 0.5)
+List<CalibrationPoint> calibrationPoints(List<CalibratedScore> scores) {
+    var out: List<CalibrationPoint> = listOf()
+    for (var s in scores) {
+        out.add(CalibrationPoint(s.confidence, s.overlap >= 0.5))
+    }
+    return out
+}
+
+String formatCalibration(List<CalibratedScore> scores) {
+    var pts = calibrationPoints(scores)
+    var b = brierScore(pts)
+    var e = expectedCalibrationError(pts)
+    var answered = 0
+    var right = 0
+    for (var s in scores) {
+        if (s.outcome == "answered") {
+            answered = answered + 1
+            if (s.overlap >= 0.5) {
+                right = right + 1
+            }
+        }
+    }
+    var out = "Benchmark com aprendizagem: " + String.valueOf(scores.size()) + " perguntas\n"
+    out += "respondidas=" + String.valueOf(answered) + " corretas=" + String.valueOf(right)
+        + " brier=" + String.valueOf(math.roundTo(b, 3)) + " ece=" + String.valueOf(math.roundTo(e, 3)) + "\n"
+    return out
+}
+
+test "bench13b: benchmark com learning engine e oraculo produz calibracao", "unit" {
+    var qs = loadQuestions("data/bench/multidisciplinar-150.jsonl")
+    assert(qs.size == 150, "150 perguntas")
+    // usa um subconjunto (4 por dominio) para o teste ser rápido
+    var sampled: List<BenchQuestion> = listOf()
+    var perDom: Map<String, Int> = mapOf()
+    for (var q in qs) {
+        var c0 = perDom.get(q.domain)
+        var c = 0
+        if (c0 != null) {
+            c = c0
+        }
+        if (c < 2) {
+            sampled.add(q)
+        }
+        perDom.put(q.domain, c + 1)
+    }
+    var qq: List<String> = listOf()
+    var rr: List<String> = listOf()
+    for (var q in sampled) {
+        qq.add(q.question)
+        rr.add(q.reference)
+    }
+    var scores = runWithLearning(sampled, qq, rr)
+    var out = formatCalibration(scores)
+    println(out)
+    assert(scores.size == sampled.size(), "avaliadas")
+    assert(out.contains("brier="), "brier calculado")
+}

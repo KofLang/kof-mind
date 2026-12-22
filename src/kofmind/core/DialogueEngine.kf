@@ -1055,6 +1055,11 @@ class DialogueEngine {
         key = subjectQuery(key)
         // tenta a ferramenta de pesquisa e responde com o primeiro trecho
         var tool = this.tools.find("websearch")
+        if (tool == null && this.learning != null) {
+            // sem ferramenta de busca mas com motor de aprendizagem: o
+            // learning tem o seu próprio provedor e pode adquirir o assunto
+            return learnSubjectReply(subjectQuery(key), raw)
+        }
         if (tool == null && this.tools.find("http") != null) {
             // sem provedor de busca, a ferramenta http ainda pode ler uma URL
             // direta que o usuário informar

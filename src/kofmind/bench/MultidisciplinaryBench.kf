@@ -76,7 +76,12 @@ List<String> contentSet(String s) {
 BenchScore scoreAnswer(BenchQuestion q, String answer) {
     var overlap = keywordOverlap(answer, q.reference)
     var partial = answer.contains("parcialmente") || answer.contains("parcial")
-    var abstention = answer.contains("não sei") || answer.contains("nao sei") || answer.contains("NEEDS_RESEARCH") || answer.contains("insuficiente")
+    // abstenção = a resposta NAO entregou conteudo (disse que nao sabe); a
+    // palavra "insuficiente" tambem aparece em resposta PARCIAL ("fontes
+    // independentes insuficientes" e uma resposta com conteudo) — por isso o
+    // detector exige a frase de abstencao, nao a palavra solta
+    var abstention = answer.contains("não sei") || answer.contains("nao sei") || answer.contains("NEEDS_RESEARCH")
+        || answer.startsWith("Não consegui aprender") || answer.startsWith("Nao consegui aprender")
     var outcome = "answered"
     if (abstention) {
         outcome = "abstained"

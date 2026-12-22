@@ -346,8 +346,8 @@ Critérios de conclusão (fase 10) — o que está comprovado e o que não:
 2. ≥2 provedores reais — ✅ (Wikipédia + MDN);
 3. independência de fontes — ✅ (domínio + conteúdo);
 4. retomada após interrupção — ✅;
-5. calibração reproduzível (Brier/ECE) — ✅ (métricas calculadas; ainda
-   sem conjunto rotulado de produção alimentando);
+5. calibração reproduzível (Brier/ECE) — ✅ `b55e230` (14 casos rotulados
+   offline: brier=0.079 ece=0.186 precisao=1.0 recall=1.0 f1=1.0);
 6. três domínios — ✅;
 7. benchmark de 150 — ✅ (medido: 1 respondida, 149 abstidas sem pesquisa);
 8. suíte offline estável — ✅ (perfil `unit`, 0 falhas nos módulos tocados);
@@ -368,3 +368,14 @@ Critérios de conclusão (fase 10) — o que está comprovado e o que não:
   usa o `learning` (antes devolvia só "não sei"); isso ampliou as respostas
   para 12/20 no probe; o oráculo múltiplo misturava fontes, por isso o
   `ReferenceProvider` casa pelo assunto.
+
+### Calibração com casos rotulados (critério 5) — 23/12
+
+- `bench/CalibrationRun.kf`: 14 casos rotulados (answerable: intenção esperada
+  + deve responder; fora do escopo: deve abster). Confiança estimada por
+  dimensão (intent + defeito + escopo) e acerto real por rubrica.
+- Medido: `brier=0.079 ece=0.186 precisao=1.0 recall=1.0 f1=1.0 cobertura=0.86
+  abstencao=0.14 conf_media=0.81 acerto=1.0` — determinístico (2 execuções
+  iguais) e sem rede.
+- Fecha o limite "calibração sem conjunto rotulado": o conjunto é pequeno e
+  autoral (14 casos), não de produção; é o começo medido, não o fim.

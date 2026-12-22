@@ -127,3 +127,47 @@ Autorização para iniciar as alterações (a missão pede começar pela Fase 0 
 aguardar). O módulo `Contradiction.kf` em que eu estava trabalhando foi
 estacionado fora do repo (`/tmp/kof-mind-wip/Contradiction.kf`) e o working
 tree está limpo em `492eb17`.
+
+---
+
+## Progresso da missão
+
+| fase | estado | commit |
+|---|---|---|
+| 0 auditoria | ✅ | `982de0d` |
+| 7 perfis offline/live | ✅ | `1d9d51d` |
+| 1 KnowledgeEvolutionEngine + ContradictionAnalyzer | ✅ | `87d4746` |
+| 2 pesquisa multiprovedor | ⏳ | — |
+| 3 ConfidenceCalibration | ⏳ | — |
+| 4 domínios especializados | ⏳ | — |
+| 5 retomada de pesquisa | ⏳ | — |
+| 6 benchmark multidisciplinar 150 | ⏳ | — |
+| 8 custo/eficiência | ⏳ | — |
+| 9 segurança | ⏳ | — |
+
+### Fase 1 — o que foi entregue (medido)
+
+- `learning/Evolution.kf`: `classifyEvolution` + `analyzeConflict`
+  + `KnowledgeEvolutionEngine.analyze`. 7 categorias: CONFIRMS, EXTENDS,
+  CONTRADICTS, INVALIDATES, REPLACES, DUPLICATES, UNRELATED.
+- **Escopo temporal no example do pedido**: `analyzeConflict("suporta Java
+  17", "suporta Java 21")` → `conflict=false`, motivo "escopos diferentes";
+  a evolução classifica como `REPLACES` (mesmo assunto, escopo novo).
+- "removida na versão 2" vs "continua disponível na versão 2" →
+  `INVALIDATES`; negação no mesmo escopo → `CONTRADICTS`.
+- `Consolidation.updateUnit`: grava `knowledge_history` (de/para versão,
+  textos, origem, motivo) e marca a anterior `outdated` **sem apagar**.
+- `Engine.learn`: integração — contradições agora são **contadas de verdade**
+  (antes a variável era morta) e registradas em `knowledge_dispute`; REPLACES
+  rebaixa a antiga para `outdated`.
+- Testes: 7 categorias + escopo (6), versionamento (2), integração (2).
+  Suíte offline: `0 failed of 400`.
+
+### Limites honestos da Fase 1
+
+- A detecção de conflito é lexical/estrutural (negação, valores de versão,
+  "removida" × "disponível"), não semântica. Falso positivo é possível em
+  texto irônico; o estado fica DISPUTED em vez de forçar conclusão.
+- `REPLACES` dispara quando versões diferem no mesmo assunto, mesmo que as
+  duas afirmações possam coexistir (ex.: "suporta 17" e "suporta 21" viram
+  replace — a mensagem preserva que a anterior está outdated, não apagada).

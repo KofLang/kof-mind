@@ -1,0 +1,130 @@
+package kofmind.learning
+
+import kofmind.core.Text
+import kofmind.learning.domains.Core
+
+// Fase 4 da missão Evolução de Conhecimento: GENERALIZAÇÃO MULTIDISCIPLINAR.
+//
+// O classificador de intenção, o Planner, a memória e o compositor continuam
+// COMPARTILHADOS (não há um "corpo" por domínio). O domínio fornece
+// vocabulário, conceitos, RELAÇÕES entre conceitos, fontes preferenciais,
+// tipos de evidência e limitações.
+//
+// O domínio NÃO pode alterar políticas globais de segurança (contrato 4.2).
+//
+// Três domínios iniciais (o pedido: "comece por três domínios"), em
+// learning/domains/: Matemática, Física, Biologia. O resto cai no
+// mecanismo generalista (pesquisa/aprendizagem).
+
+record ConceptRelation(String from, String to, String kind)   // kind: parte_de | depende_de | causa | exemplo | oposicao
+
+record Domain(
+    String id,
+    String name,
+    List<String> vocabulary,      // termos-chave reconhecidos
+    List<String> concepts,        // conceitos fundamentais
+    List<ConceptRelation> relations,
+    List<String> preferredSources, // domínios/host preferenciais para pesquisa
+    List<String> evidenceTypes,    // o que vale como evidência neste domínio
+    List<String> limitations       // limites honestos do domínio
+)
+
+// relações do domínio que PARTEM de um conceito (navegação por relação, não
+// só por palavra)
+List<ConceptRelation> relationsFrom(Domain d, String concept) {
+    var out: List<ConceptRelation> = listOf()
+    var key = normalize(concept)
+    for (var r in d.relations) {
+        if (normalize(r.from) == key || normalize(r.from).contains(key) || key.contains(normalize(r.from))) {
+            out.add(r)
+        }
+    }
+    return out
+}
+
+// conceitos relacionados (vizinhos no grafo, em qualquer direção)
+List<String> relatedConcepts(Domain d, String concept) {
+    var out: List<String> = listOf()
+    var key = normalize(concept)
+    for (var r in d.relations) {
+        var f = normalize(r.from)
+        var t = normalize(r.to)
+        if (f == key || f.contains(key)) {
+            if (out.contains(r.to) == false) {
+                out.add(r.to)
+            }
+        }
+        if (t == key || t.contains(key)) {
+            if (out.contains(r.from) == false) {
+                out.add(r.from)
+            }
+        }
+    }
+    return out
+}
+
+// a pergunta pertence a este domínio? (vocabulário + conceitos presentes)
+Bool domainMatches(Domain d, String query) {
+    var n = normalize(query)
+    for (var v in d.vocabulary) {
+        if (n.contains(normalize(v))) {
+            return true
+        }
+    }
+    for (var c in d.concepts) {
+        if (n.contains(normalize(c))) {
+            return true
+        }
+    }
+    return false
+}
+
+// domínio mais provável para a pergunta (determinístico: primeira
+// correspondência em ordem declarada); "" se nenhum
+String domainOfQuestion(List<Domain> domains, String query) {
+    for (var d in domains) {
+        if (domainMatches(d, query)) {
+            return d.id
+        }
+    }
+    return ""
+}
+
+// fontes preferenciais para a pesquisa (vai para o ResearchProvider)
+List<String> sourcesFor(List<Domain> domains, String domainId) {
+    for (var d in domains) {
+        if (d.id == domainId) {
+            return d.preferredSources
+        }
+    }
+    return listOf()
+}
+
+// o domínio nunca concede permissão: função explícita para negar (contrato 4.2)
+Bool domainCanChangePolicy() {
+    return false
+}
+
+test "dominio: contrato e correspondencia", "unit" {
+    var ds = listOf(mathDomain(), physicsDomain(), biologyDomain())
+    assert(domainOfQuestion(ds, "qual a derivada de x ao quadrado") == "matematica", "matematica")
+    assert(domainOfQuestion(ds, "qual a velocidade da luz") == "fisica", "fisica")
+    assert(domainOfQuestion(ds, "o que e fotossintese") == "biologia", "biologia")
+    assert(domainOfQuestion(ds, "qual a capital da australia") == "", "fora dos dominios")
+    assert(domainCanChangePolicy() == false, "dominio nao muda politica")
+}
+
+test "dominio: navegacao por relacao", "unit" {
+    var bio = biologyDomain()
+    var rel = relatedConcepts(bio, "celula")
+    println("DOM-REL " + String.valueOf(rel.size))
+    assert(rel.size >= 2, "celula tem vizinhos")
+    assert(rel.contains("organismo") || rel.contains("metabolismo") || rel.contains("genetica"), "vizinho esperado")
+}
+
+test "dominio: fontes preferenciais declaradas", "unit" {
+    var ds = listOf(mathDomain(), physicsDomain(), biologyDomain())
+    var s = sourcesFor(ds, "biologia")
+    assert(s.size >= 1, "fontes de biologia")
+    assert(mathDomain().limitations.size >= 1, "limites declarados")
+}

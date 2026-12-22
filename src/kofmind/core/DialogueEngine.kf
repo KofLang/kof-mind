@@ -28,6 +28,8 @@ import kofmind.learning.Planning
 import kofmind.learning.Consolidation
 import kofmind.learning.AdaptiveResearch
 import kofmind.learning.Calibration
+import kofmind.learning.Domain
+import kofmind.learning.domains.Core
 import kofmind.memory.HybridRecall
 import kofmind.tools.ToolPolicy
 import kofmind.core.TeachingEngine
@@ -1130,7 +1132,20 @@ class DialogueEngine {
             a = faWithNextStep(a, "Se quiser a análise completa com fontes, diga 'pesquise sobre " + subject + "'.")
             return compose(act.intent, "memory", false, renderAnswer(a, profile))
         }
-        var a0 = faWithDirect(faEmptyAnswer(depth.level), analyticIntro(act.intent, subject))
+        var intro = analyticIntro(act.intent, subject)
+        // Fase 4: se o assunto pertence a um domínio especializado, a resposta
+        // declara o domínio e as fontes preferenciais (o domínio informa,
+        // nunca muda política nem segurança)
+        var domainId = domainOfQuestion(knownDomains(), raw)
+        if (domainId.length() > 0) {
+            var srcs = sourcesFor(knownDomains(), domainId)
+            var line = "Dominio: " + domainId
+            if (srcs.size > 0) {
+                line += " (fontes preferenciais: " + joinTerms(srcs) + ")"
+            }
+            intro = intro + "\n" + line + "."
+        }
+        var a0 = faWithDirect(faEmptyAnswer(depth.level), intro)
         a0 = faWithNextStep(a0, "Posso pesquisar agora se você pedir.")
         return compose(act.intent, "", false, renderAnswer(a0, profile))
     }
@@ -1183,6 +1198,11 @@ class DialogueEngine {
             return "Tenho conhecimento parcial sobre isso (cobre: " + joinTerms(c.covered) + "; falta: " + joinTerms(c.missing) + "). Quer que eu pesquise a parte que falta?"
         }
         return "Tenho apenas uma correspondência fraca na memória para isso. Quer que eu pesquise para responder com evidência?"
+    }
+
+    // os três domínios iniciais da Fase 4 (compartilhados, sem corpo próprio)
+    List<Domain> knownDomains() {
+        return listOf(mathDomain(), physicsDomain(), biologyDomain())
     }
 
     // abertura de um ato analítico: o que preciso para responder bem

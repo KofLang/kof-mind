@@ -1,0 +1,43 @@
+package kofmind.learning
+
+import kofmind.core.DialogueEngine
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+// Fase 4 integrada: o motor cita o domínio especializado na resposta analítica.
+
+DialogueEngine domEng(String d) {
+    var dir = "/tmp/" + d + "-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    deleteIfExists(dir + "/memory.jsonl")
+    var s = MemoryStore(dir)
+    s.load()
+    var reg = ToolRegistry()
+    reg.register(CalculatorTool())
+    reg.register(MemoryTool(s))
+    return DialogueEngine(s, reg, AuditLog(dir), "mel")
+}
+
+test "dominio no motor: pergunta de biologia cita o dominio e fontes", "unit" {
+    var e = domEng("km-dom1")
+    var r = e.respond("como funciona a fotossíntese?")
+    println("DE1 [" + r.intent + "] " + r.text)
+    assert(r.text.contains("biologia"), "cita biologia")
+}
+
+test "dominio no motor: pergunta de fisica cita fisica", "unit" {
+    var e = domEng("km-dom2")
+    var r = e.respond("por que a gravidade atrai massa?")
+    println("DE2 [" + r.intent + "] " + r.text)
+    assert(r.text.contains("fisica"), "cita fisica")
+}
+
+test "dominio no motor: pergunta fora dos dominios nao inventa dominio", "unit" {
+    var e = domEng("km-dom3")
+    var r = e.respond("qual a capital da Austrália?")
+    assert(r.text.contains("Dominio:") == false, "sem dominio falso")
+}

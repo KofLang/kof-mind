@@ -1,0 +1,62 @@
+package kofmind.learning.domains
+
+import kofmind.learning.Domain
+import kofmind.learning.ConceptRelation
+// Domínios iniciais da Fase 4 (o pedido: "comece por três domínios").
+// Vocabulário, conceitos, RELAÇÕES navegáveis, fontes e limites — nada de
+// banco de respostas prontas: o conteúdo vem da pesquisa/aprendizagem.
+
+Domain mathDomain() {
+    var vocab = listOf("derivada", "integral", "equação", "equacao", "função", "funcao", "matriz",
+        "vetor", "probabilidade", "estatística", "estatistica", "álgebra", "algebra", "geometria",
+        "limite", "polinômio", "polinomio", "triângulo", "pitágoras", "pitagoras")
+    var concepts = listOf("derivada", "integral", "função", "equação", "matriz", "probabilidade", "limite")
+    var rel: List<ConceptRelation> = listOf()
+    rel.add(ConceptRelation("derivada", "limite", "depende_de"))
+    rel.add(ConceptRelation("integral", "derivada", "oposicao"))
+    rel.add(ConceptRelation("derivada", "função", "parte_de"))
+    rel.add(ConceptRelation("equação", "álgebra", "parte_de"))
+    rel.add(ConceptRelation("matriz", "álgebra linear", "parte_de"))
+    rel.add(ConceptRelation("probabilidade", "estatística", "depende_de"))
+    return Domain("matematica", "Matemática", vocab, concepts, rel,
+        listOf("pt.wikipedia.org", "developer.mozilla.org"),
+        listOf("definicao", "teorema", "exemplo resolvido"),
+        listOf("formalizacao textual nao substitui verificacao numerica; calculo exato vai pela CalculatorTool"))
+}
+
+Domain physicsDomain() {
+    var vocab = listOf("velocidade", "força", "forca", "energia", "massa", "gravidade", "elétron",
+        "eletron", "onda", "luz", "relatividade", "termodinâmica", "termodinamica", "momento",
+        "atrito", "aceleração", "aceleracao", "newton", "entropia")
+    var concepts = listOf("velocidade", "força", "energia", "massa", "gravidade", "onda", "entropia")
+    var rel: List<ConceptRelation> = listOf()
+    rel.add(ConceptRelation("força", "massa", "depende_de"))
+    rel.add(ConceptRelation("energia", "trabalho", "depende_de"))
+    rel.add(ConceptRelation("velocidade", "aceleração", "depende_de"))
+    rel.add(ConceptRelation("gravidade", "massa", "depende_de"))
+    rel.add(ConceptRelation("onda", "energia", "parte_de"))
+    rel.add(ConceptRelation("entropia", "termodinâmica", "parte_de"))
+    return Domain("fisica", "Física", vocab, concepts, rel,
+        listOf("pt.wikipedia.org"),
+        listOf("definicao", "lei", "medida"),
+        listOf("grandeza precisa de unidade; calculo de valores vai pela CalculatorTool"))
+}
+
+Domain biologyDomain() {
+    var vocab = listOf("celula", "célula", "organismo", "metabolismo", "genetica", "genética",
+        "ecossistema", "evolucao", "evolução", "fotossintese", "fotossíntese", "dna", "bacter",
+        "proteina", "proteína", "vírus", "virus", "especie", "espécie", "tecido", "órgão", "orgao")
+    var concepts = listOf("celula", "organismo", "metabolismo", "genetica", "ecossistema", "evolucao", "fotossintese")
+    var rel: List<ConceptRelation> = listOf()
+    rel.add(ConceptRelation("celula", "organismo", "parte_de"))
+    rel.add(ConceptRelation("organismo", "ecossistema", "parte_de"))
+    rel.add(ConceptRelation("metabolismo", "celula", "parte_de"))
+    rel.add(ConceptRelation("genetica", "celula", "depende_de"))
+    rel.add(ConceptRelation("evolucao", "genetica", "depende_de"))
+    rel.add(ConceptRelation("fotossintese", "celula", "parte_de"))
+    rel.add(ConceptRelation("metabolismo", "fotossintese", "exemplo"))
+    return Domain("biologia", "Biologia", vocab, concepts, rel,
+        listOf("pt.wikipedia.org"),
+        listOf("definicao", "mecanismo", "observacao"),
+        listOf("conteudo de saude/medicina exige apoio profissional; este dominio cobre biologia geral"))
+}

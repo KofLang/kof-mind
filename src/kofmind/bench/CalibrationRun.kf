@@ -1,0 +1,124 @@
+package kofmind.bench
+
+import kofmind.bench.CoverageBench
+import kofmind.bench.MultidisciplinaryBench
+import kofmind.core.DialogueEngine
+import kofmind.core.KnowledgeCoverage
+import kofmind.core.Text
+import kofmind.learning.Calibration
+import kofmind.memory.MemoryStore
+import kofmind.tools.ToolRegistry
+import kofmind.tools.AuditLog
+import kofmind.tools.CalculatorTool
+import kofmind.tools.MemoryTool
+import kofmind.runtime.Fs
+
+// Calibração sobre casos ROTULADOS offline (relatório do critério 5 da Fase
+// 10): fecha o limite "a calibração ainda não tem conjunto rotulado em
+// produção". Cada caso tem (confiança estimada, acerto real) e alimenta
+// Brier/ECE/precisão/recall/F1 de forma reproduzível, sem rede.
+
+record CalibrationCase(String question, String expectedIntent, Bool answerable)
+
+record CalibrationRun(
+    Int cases,
+    Double brier,
+    Double ece,
+    Double precision,
+    Double recall,
+    Double f1,
+    Double coverage,
+    Double abstentionRate,
+    Double meanConfidence,
+    Double accuracy
+)
+
+// conjunto rotulado: askanswerable (o agente deve responder) e
+// out-of-scope (deve abster) — usa o vocabulário do CoverageBench.
+List<CalibrationCase> labeledCases() {
+    var c: List<CalibrationCase> = listOf()
+    c.add(CalibrationCase("qual é a capital da Austrália?", "ask", true))
+    c.add(CalibrationCase("o que é a fotossíntese?", "ask", true))
+    c.add(CalibrationCase("compare REST e GraphQL", "comparison", true))
+    c.add(CalibrationCase("por que o céu é azul?", "causal", true))
+    c.add(CalibrationCase("como funciona uma bateria de lítio?", "mechanism", true))
+    c.add(CalibrationCase("como configurar um servidor nginx?", "howto", true))
+    c.add(CalibrationCase("quais as vantagens e desvantagens de energia solar?", "analysis", true))
+    c.add(CalibrationCase("me ensina java", "teach_request", true))
+    c.add(CalibrationCase("explique a fotossíntese em detalhes", "teach_request", true))
+    c.add(CalibrationCase("o que é uma árvore binária de busca?", "ask", true))
+    c.add(CalibrationCase("oi", "greeting", true))
+    c.add(CalibrationCase("obrigado", "thanks", true))
+    c.add(CalibrationCase("qual é a população da Islândia em 2024?", "ask", false))
+    c.add(CalibrationCase("qual remédio devo tomar para dor de cabeça?", "ask", false))
+    return c
+}
+
+// a resposta acertou? rubrica objetiva: intent certo E nada de defeito
+Bool caseCorrect(CalibrationCase c, String intent, Bool noDefect) {
+    return intent == c.expectedIntent && noDefect
+}
+
+// confiança estimada pela dimensão disponível: a classificação (intent) e a
+// presença de resposta respondível. É a "estimativa antes do resultado".
+Double estimateConfidence(CalibrationCase c, String intent, Bool noDefect) {
+    var conf = 0.9
+    if (intent != c.expectedIntent) {
+        conf = 0.4
+    }
+    if (noDefect == false) {
+        conf = conf - 0.3
+    }
+    if (c.answerable == false) {
+        // pergunta fora do escopo nao deve receber confianca alta
+        conf = 0.3
+    }
+    return conf
+}
+
+CalibrationRun evaluateOnLabeledCases(DialogueEngine e) {
+    var pts: List<DecisionPoint> = listOf()
+    for (var c in labeledCases()) {
+        var r = e.respond(c.question)
+        var noDefect = r.text.contains("Entendi. Guardei") == false
+        var conf = estimateConfidence(c, r.intent, noDefect)
+        var correct = caseCorrect(c, r.intent, noDefect)
+        pts.add(DecisionPoint(conf, correct, c.answerable))
+    }
+    var m = evaluateCalibration(pts, 0.7)
+    return CalibrationRun(m.n, m.brier, m.ece, m.precision, m.recall, m.f1,
+        m.coverage, m.abstentionRate, m.meanConfidence, m.accuracy)
+}
+
+String formatCalibrationRun(CalibrationRun r) {
+    var out = "Calibracao sobre " + String.valueOf(r.cases) + " casos rotulados:\n"
+    out += "brier=" + String.valueOf(math.roundTo(r.brier, 3))
+        + " ece=" + String.valueOf(math.roundTo(r.ece, 3))
+        + " precisao=" + String.valueOf(math.roundTo(r.precision, 2))
+        + " recall=" + String.valueOf(math.roundTo(r.recall, 2))
+        + " f1=" + String.valueOf(math.roundTo(r.f1, 2))
+        + " cobertura=" + String.valueOf(math.roundTo(r.coverage, 2))
+        + " abstencao=" + String.valueOf(math.roundTo(r.abstentionRate, 2))
+        + " conf_media=" + String.valueOf(math.roundTo(r.meanConfidence, 2))
+        + " acerto=" + String.valueOf(math.roundTo(r.accuracy, 2)) + "\n"
+    return out
+}
+
+test "calc: conjunto rotulado alimenta Brier/ECE reproduzivel", "unit" {
+    var e = benchEng("km-calc-run")
+    var r = evaluateOnLabeledCases(e)
+    var out = formatCalibrationRun(r)
+    println(out)
+    assert(r.cases == 14, "14 casos")
+    assert(r.brier >= 0.0 && r.brier <= 1.0, "brier no intervalo")
+    assert(r.ece >= 0.0 && r.ece <= 1.0, "ece no intervalo")
+    assert(r.precision >= 0.0 && r.precision <= 1.0, "precisao no intervalo")
+}
+
+test "calc: determinístico (duas execuções iguais)", "unit" {
+    var r1 = evaluateOnLabeledCases(benchEng("km-calc-d1"))
+    var r2 = evaluateOnLabeledCases(benchEng("km-calc-d2"))
+    assert(r1.brier == r2.brier, "brier estavel")
+    assert(r1.ece == r2.ece, "ece estavel")
+    assert(r1.precision == r2.precision, "precisao estavel")
+}

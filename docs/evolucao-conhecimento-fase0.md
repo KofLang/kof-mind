@@ -139,7 +139,7 @@ tree está limpo em `492eb17`.
 | 1 KnowledgeEvolutionEngine + ContradictionAnalyzer | ✅ | `87d4746` |
 | 2 pesquisa multiprovedor | ✅ | `206495f` |
 | 3 ConfidenceCalibration | ✅ | `bba0500` |
-| 4 domínios especializados | ⏳ | — |
+| 4 domínios especializados | ✅ | `4b3e6e1` |
 | 5 retomada de pesquisa | ✅ | `2ada9f3` |
 | 6 benchmark multidisciplinar 150 | ⏳ | — |
 | 8 custo/eficiência | ⏳ | — |
@@ -241,3 +241,26 @@ tree está limpo em `492eb17`.
 - Testes: 4 (id/estado, persistência+recuperação, retomada sem repetir o
   subtema concluído, COMPLETED não retoma). `AdaptiveResearchTests` existente:
   0 failed of 414.
+
+### Fase 4 — o que foi entregue (medido)
+
+- `learning/Domain.kf`: contrato `Domain` com vocabulário, conceitos,
+  RELAÇÕES entre conceitos (navegáveis em qualquer direção), fontes
+  preferenciais, tipos de evidência e limitações; `domainCanChangePolicy()`
+  devolve `false` (contrato 4.2: domínio não altera política global).
+- `learning/domains/Core.kf`: três domínios iniciais — matemática, física,
+  biologia — com relações (célula -> organismo -> ecossistema; derivada ->
+  limite; força -> massa; etc.).
+- Integração: `DialogueEngine.analyticReply` cita o domínio e as fontes
+  preferenciais quando a pergunta pertence a um; fora dos domínios não
+  inventa (medido pelos testes).
+- Testes: Domain 3, DomainEngineTest 3. Suíte offline: 0 failed of 420.
+
+### Limites honestos da Fase 4
+
+- O domínio informa/classifica; o CONTEÚDO continua vindo da memória e da
+  pesquisa — não há banco de respostas por domínio (é o requisito).
+- Correspondência por vocabulário é lexical; sinônimo fora do vocabulário cai
+  no generalista.
+- Só 3 domínios (o pedido autorizou três); direito/saúde/economia/etc. ficam
+  no generalista.

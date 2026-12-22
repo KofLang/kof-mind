@@ -143,7 +143,7 @@ tree está limpo em `492eb17`.
 | 5 retomada de pesquisa | ✅ | `2ada9f3` |
 | 6 benchmark multidisciplinar 150 | ⏳ | — |
 | 8 custo/eficiência | ⏳ | — |
-| 9 segurança | ⏳ | — |
+| 9 segurança (contaminação) | ✅ | `72e03c7` |
 
 ### Fase 1 — o que foi entregue (medido)
 
@@ -264,3 +264,22 @@ tree está limpo em `492eb17`.
   no generalista.
 - Só 3 domínios (o pedido autorizou três); direito/saúde/economia/etc. ficam
   no generalista.
+
+### Fase 9 — o que foi entregue (medido)
+
+- `learning/ContaminationTest.kf` (6 testes, offline): instrução maliciosa na
+  pesquisa não vira conhecimento; comando destrutivo no conteúdo não é
+  persistido nem executado; pesquisa legítima continua persistindo; texto
+  suspeito é registrado como CONTEÚDO (flag de `looksLikeInjection`, texto
+  preservado como dado); conteúdo malicioso não altera `ToolPolicy` nem
+  permissões; conteúdo externo nunca vira instrução de execução.
+- Os mecanismos existiam (Safety no `Engine.learn` e no `AdaptiveResearch`;
+  `PageText.injectionFlag`); a fase transforma a garantia em prova executável.
+
+### Limites honestos da Fase 9
+
+- `looksLikeInjection` é lista de padrões (pt/en); uma injeção reformulada
+  sem essas palavras não é flagrada. O isolamento estrutural (conteúdo é
+  dado, nunca instrução) continua sendo a defesa principal.
+- O caminho `aprenda que ...` do usuário (confiável) não passa por
+  `looksLikeInjection` — por desenho: o usuário é a origem autorizada.

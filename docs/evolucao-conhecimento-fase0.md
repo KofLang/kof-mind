@@ -137,7 +137,7 @@ tree está limpo em `492eb17`.
 | 0 auditoria | ✅ | `982de0d` |
 | 7 perfis offline/live | ✅ | `1d9d51d` |
 | 1 KnowledgeEvolutionEngine + ContradictionAnalyzer | ✅ | `87d4746` |
-| 2 pesquisa multiprovedor | ⏳ | — |
+| 2 pesquisa multiprovedor | ✅ | `206495f` |
 | 3 ConfidenceCalibration | ⏳ | — |
 | 4 domínios especializados | ⏳ | — |
 | 5 retomada de pesquisa | ⏳ | — |
@@ -171,3 +171,27 @@ tree está limpo em `492eb17`.
 - `REPLACES` dispara quando versões diferem no mesmo assunto, mesmo que as
   duas afirmações possam coexistir (ex.: "suporta 17" e "suporta 21" viram
   replace — a mensagem preserva que a anterior está outdated, não apagada).
+
+### Fase 2 — o que foi entregue (medido)
+
+- `research/ResearchProvider.kf`: contrato `ResearchProvider` com os
+  metadados do pedido — id, nome, tipo de fonte, capacidades, limite,
+  idiomas, timeout, procedência, disponibilidade. `WrappedResearchProvider`
+  embrulha o `SearchProvider` existente (Wikipedia) sem duplicá-lo.
+- **2º provedor real**: MDN Web Docs (API pública v1; medido 200 OK em
+  22/12) — busca + leitura + procedência; `searchAllProviders` funde
+  provedores e anota a origem (`ProvenanceHit`).
+- **Independência por origem** (`learning/Independence.kf`): uma fonte por
+  domínio (subdomínios contam uma), e conteúdo copiado entre domínios conta
+  uma (Jaccard ≥ 0,70). Usada no `AdaptiveResearch.independentCount`.
+- Testes: ResearchProvider 4 (2 unit: parse MDN + metadados; 2 network:
+  busca real MDN + multi-provedor), Independence 4 (unit).
+
+### Limites honestos da Fase 2
+
+- Independência por domínio é aproximada: `domainOf` usa os dois últimos
+  rótulos (|pt.wikipedia.org| -> `wikipedia.org`), não o PSL completo; e a
+  cópia é detectada por Jaccard de termos, então reescrita (paráfrase) passa
+  como independente.
+- MDN só cobre a web; RFC Editor (medido 200) está disponível como próximo
+  provedor (texto plano). OWASP responde 308 e não foi integrado.

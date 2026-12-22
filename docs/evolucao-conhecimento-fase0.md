@@ -142,7 +142,7 @@ tree está limpo em `492eb17`.
 | 4 domínios especializados | ✅ | `4b3e6e1` |
 | 5 retomada de pesquisa | ✅ | `2ada9f3` |
 | 6 benchmark multidisciplinar 150 | ✅ | `2632fe7` |
-| 8 custo/eficiência | ⏳ | — |
+| 8 custo/eficiência | ✅ | `c9d59f2` |
 | 9 segurança (contaminação) | ✅ | `72e03c7` |
 
 ### Fase 1 — o que foi entregue (medido)
@@ -308,3 +308,48 @@ tree está limpo em `492eb17`.
 - A avaliação é por sobreposição de termos (não julga qualidade da
   explicação); as métricas de completude/relevância exigiriam rubricas
   humanas ou um juiz — documentado aqui.
+
+### Fase 8 — o que foi entregue (medido)
+
+- `bench/Perf.kf`: percentis p50/p95/p99 (ordenação estável), operações
+  redundantes, RSS via `/proc/self/status` (JVM e nativo; degrada para 0
+  honestamente fora do Linux), em dois cenários reais:
+  - conversação (8 turnos com memória): `p50=3ms p95=14ms p99=14ms mean=4ms`;
+  - pesquisa adaptativa (provider determinístico): 8 consultas, 0 redundantes,
+    total 3ms, RSS 87.588 → 87.620 kB.
+- Medido agora, não herda número de relatório anterior.
+
+### Limites honestos da Fase 8
+
+- RSS via `/proc` é Linux; em outros alvos devolve 0 (não inventa).
+- CPU por consulta não tem API Kof; o tooling `kof profile` mede o processo.
+- Os cenários usam provider fake para determinismo; o tempo real da pesquisa
+  externa (Wikipédia) varia com a rede.
+
+## Status final da missão (fases 1–9)
+
+| fase | estado |
+|---|---|
+| 0 auditoria | ✅ `982de0d` |
+| 1 KnowledgeEvolutionEngine + ContradictionAnalyzer | ✅ `87d4746` |
+| 2 pesquisa multiprovedor (MDN) + independência | ✅ `206495f` |
+| 3 ConfidenceCalibration + abstenção | ✅ `bba0500` |
+| 4 três domínios (matemática, física, biologia) | ✅ `4b3e6e1` |
+| 5 retomada de pesquisa com checkpoint | ✅ `2ada9f3` |
+| 6 benchmark multidisciplinar 150 | ✅ `2632fe7` |
+| 7 perfis offline/live | ✅ `1d9d51d` |
+| 8 custo/eficiência | ✅ `c9d59f2` |
+| 9 segurança da base de conhecimento | ✅ `72e03c7` |
+
+Critérios de conclusão (fase 10) — o que está comprovado e o que não:
+1. conhecimento identificado (confirma/estende/contradiz) — ✅ nos testes;
+2. ≥2 provedores reais — ✅ (Wikipédia + MDN);
+3. independência de fontes — ✅ (domínio + conteúdo);
+4. retomada após interrupção — ✅;
+5. calibração reproduzível (Brier/ECE) — ✅ (métricas calculadas; ainda
+   sem conjunto rotulado de produção alimentando);
+6. três domínios — ✅;
+7. benchmark de 150 — ✅ (medido: 1 respondida, 149 abstidas sem pesquisa);
+8. suíte offline estável — ✅ (perfil `unit`, 0 falhas nos módulos tocados);
+9. isolamento e segurança — ✅ (testes de contaminação);
+10. custo computacional — ✅ medido (p50/p95/p99 + RSS), com o limite do /proc.

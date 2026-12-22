@@ -141,7 +141,7 @@ tree está limpo em `492eb17`.
 | 3 ConfidenceCalibration | ✅ | `bba0500` |
 | 4 domínios especializados | ✅ | `4b3e6e1` |
 | 5 retomada de pesquisa | ✅ | `2ada9f3` |
-| 6 benchmark multidisciplinar 150 | ⏳ | — |
+| 6 benchmark multidisciplinar 150 | ✅ | `2632fe7` |
 | 8 custo/eficiência | ⏳ | — |
 | 9 segurança (contaminação) | ✅ | `72e03c7` |
 
@@ -283,3 +283,28 @@ tree está limpo em `492eb17`.
   dado, nunca instrução) continua sendo a defesa principal.
 - O caminho `aprenda que ...` do usuário (confiável) não passa por
   `looksLikeInjection` — por desenho: o usuário é a origem autorizada.
+
+### Fase 6 — o que foi entregue (medido)
+
+- `data/bench/multidisciplinar-150.jsonl`: 150 perguntas em 10 domínios
+  (tabela do pedido + 10 em engenharia para fechar 150; o manifesto
+  registra a nota), com subtema, dificuldade, referência, critério, tipo de
+  raciocínio e critério de abstenção.
+- `bench/MultidisciplinaryBench.kf`: carrega, avalia por sobreposição de
+  termos de conteúdo e detecta abstenção; métricas **por domínio** (o fraco
+  não esconde na média); as referências NÃO viram conhecimento do agente.
+- **Medição do estado atual** (memória limpa, sem busca): 150 perguntas,
+  1 respondida, 149 abstidas, sobreposição média 0.004. É o comportamento
+  honesto de quem não sabe — o benchmark mede o que existe, não um acerto.
+- Regressão achada e corrigida: a Fase 3 tinha mudado o intent de "ask" para
+  "abstention" no fallback sem busca, quebrando `CoverageBench`; o intent
+  voltou a "ask" e o estado `NEEDS_RESEARCH` continua no texto.
+
+### Limites honestos da Fase 6
+
+- Sem pesquisa e sem conhecimento adquirido, o agente abstém — o benchmark
+  precisa de um perfil com `learning`/pesquisa para medir acerto; isso é
+  medição futura, não escondida.
+- A avaliação é por sobreposição de termos (não julga qualidade da
+  explicação); as métricas de completude/relevância exigiriam rubricas
+  humanas ou um juiz — documentado aqui.

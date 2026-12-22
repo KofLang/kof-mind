@@ -1,0 +1,78 @@
+package kofmind.learning
+
+import kofmind.learning.AdaptiveResearch
+import kofmind.learning.AdaptiveResearchTests
+import kofmind.learning.ResearchCheckpoint
+import kofmind.memory.MemoryStore
+import kofmind.research.ProviderHit
+
+// Fase 5: retomada de pesquisa sem repetir etapas concluídas.
+
+ResearchConfig smallCfg() {
+    return ResearchConfig(2, 20, 12, 2, 0.75, 0.80, true, true, true)
+}
+
+test "retomada: checkpoint tem id, estado e progresso", "unit" {
+    var prov = TopicProvider(listOf("prompt injection"), true)
+    var r = AdaptiveResearcher()
+    r.useProvider(prov)
+    var rep = r.research("prompt injection", smallCfg())
+    var cp = r.lastCheckpoint
+    println("RR1 state=" + cp.state + " q=" + String.valueOf(cp.queriesRun) + " done=" + String.valueOf(cp.subtopicsDone) + " outcome=" + rep.outcome)
+    assert(cp.id.length() > 4, "id")
+    assert(cp.state == "COMPLETED" || cp.state == "INTERRUPTED", "estado valido")
+    assert(cp.queriesRun >= 1, "consultas registradas")
+}
+
+test "retomada: persistir e recuperar checkpoint do store", "unit" {
+    var s = MemoryStore("/tmp/km-rc1")
+    Directory("/tmp/km-rc1").createDirectories()
+    deleteIfExists("/tmp/km-rc1/memory.jsonl")
+    s.load()
+    var prov = TopicProvider(listOf(), false)
+    var r = AdaptiveResearcher()
+    r.useProvider(prov)
+    r.research("assuntox", smallCfg())
+    var cps = ResearchCheckpoints(s)
+    cps.save(r.lastCheckpoint)
+    var back = cps.latest("assuntox")
+    println("RR2 found=" + String.valueOf(back != null))
+    assert(back != null, "persistiu")
+    if (back != null) {
+        assert(back.subject == "assuntox", "assunto")
+        assert(back.queriesRun >= 0, "consultas")
+    }
+}
+
+test "retomada: ciclo interrompido continua do ponto em que parou", "unit" {
+    // primeiro ciclo: provider cobre SO o primeiro subtema ("definição"),
+    // limite de 1 iteracao -> termina INTERRUPTED com 1 subtema feito
+    var prov = TopicProvider(listOf("definição de prompt injection"), true)
+    var r = AdaptiveResearcher()
+    r.useProvider(prov)
+    var cfg1 = ResearchConfig(1, 20, 12, 2, 0.75, 0.80, true, true, true)
+    var rep1 = r.research("prompt injection", cfg1)
+    var cp = r.lastCheckpoint
+    println("RR3a state=" + cp.state + " done=" + String.valueOf(cp.subtopicsDone) + " q=" + String.valueOf(cp.queriesRun))
+    // retoma com outro provider: a primeira consulta NAO deve ser o subtema 0
+    var prov2 = TopicProvider(listOf("como funciona prompt injection"), true)
+    r.useProvider(prov2)
+    var rep2 = r.resume(cp, cfg1)
+    println("RR3b q2=" + String.valueOf(prov2.queries.size) + " first=[" + (if (prov2.queries.size > 0) prov2.queries[0] else "(none)") + "]")
+    assert(prov2.queries.size >= 1, "retomada executou consulta")
+    if (prov2.queries.size > 0) {
+        assert(prov2.queries[0].contains("definição") == false, "nao repete o subtema concluido")
+    }
+}
+
+test "retomada: ciclo COMPLETED nao e retomado", "unit" {
+    var prov = TopicProvider(listOf("definicao de prompt injection"), true)
+    var r = AdaptiveResearcher()
+    r.useProvider(prov)
+    var rep = r.research("prompt injection", smallCfg())
+    var cp = r.lastCheckpoint
+    if (cp.state == "COMPLETED") {
+        var rep2 = r.resume(cp, smallCfg())
+        assert(rep2.outcome == "insufficient" || rep2.stopReason.contains("nao pode"), "nao retoma concluido")
+    }
+}

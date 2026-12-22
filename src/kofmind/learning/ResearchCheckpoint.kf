@@ -1,0 +1,166 @@
+package kofmind.learning
+
+import kofmind.core.Text
+import kofmind.memory.MemoryStore
+import kofmind.runtime.Json
+
+// Fase 5 da missão Evolução de Conhecimento: RETOMADA DE PESQUISA.
+//
+// Um ciclo de pesquisa pode ser interrompido (limite de tempo/iterações, erro
+// do provedor, paragem do usuário). Antes, `AdaptiveResearch.research()`
+// recomeçava do zero. Aqui o ciclo tem ID, estado, o que já foi feito e um
+// checkpoint persistido — e retomar NÃO repete as etapas concluídas.
+//
+// Estados do pedido: CREATED, RUNNING, PAUSED, INTERRUPTED, COMPLETED,
+// FAILED, CANCELLED.
+//
+// Persistência: kind "research_checkpoint" no MemoryStore (fonte de verdade);
+// o JSON é escaped à mão (o Json.kf é field-of simples) e uma linha por ciclo.
+// Regra do pedido: "evite gravar estados intermediários como concluídos" —
+// `COMPLETED` só é gravado quando a cobertura foi atingida ou o limite foi
+// respeitado com o resultado declarado.
+
+record ResearchCheckpoint(
+    String id,
+    String subject,
+    String state,          // CREATED|RUNNING|PAUSED|INTERRUPTED|COMPLETED|FAILED|CANCELLED
+    Int queriesRun,
+    Int subtopicsDone,     // quantos subtemas da passada principal já rodaram
+    List<String> queriesDone,
+    List<String> seenUrls,
+    List<String> acceptedUrls,
+    List<String> acceptedTitles,
+    List<String> gaps,     // subtemas sem cobertura
+    Long createdAt,
+    Long updatedAt
+)
+
+String newCheckpointId(String subject) {
+    return "rc-" + String.valueOf(time.now()) + "-" + normalize(subject).substring(0, math.min(8, normalize(subject).length()))
+}
+
+ResearchCheckpoint createCheckpoint(String subject) {
+    return ResearchCheckpoint(newCheckpointId(subject), subject, "CREATED", 0, 0,
+        listOf(), listOf(), listOf(), listOf(), listOf(), time.now(), time.now())
+}
+
+// serializa para uma linha JSON (campos simples; listas como CSV escapado)
+String csVal(List<String> items) {
+    var out = ""
+    for (var s in items) {
+        var esc = s.replace("\"", "'")
+        if (out.length() == 0) {
+            out = esc
+        } else {
+            out += "," + esc
+        }
+    }
+    return out
+}
+
+String checkpointJson(ResearchCheckpoint c) {
+    return "{\"id\":\"" + c.id + "\",\"subject\":\"" + c.subject.replace("\"", "'") + "\""
+        + ",\"state\":\"" + c.state + "\""
+        + ",\"queriesRun\":" + String.valueOf(c.queriesRun)
+        + ",\"subtopicsDone\":" + String.valueOf(c.subtopicsDone)
+        + ",\"queriesDone\":\"" + csVal(c.queriesDone) + "\""
+        + ",\"seenUrls\":\"" + csVal(c.seenUrls) + "\""
+        + ",\"acceptedUrls\":\"" + csVal(c.acceptedUrls) + "\""
+        + ",\"acceptedTitles\":\"" + csVal(c.acceptedTitles) + "\""
+        + ",\"gaps\":\"" + csVal(c.gaps) + "\""
+        + ",\"createdAt\":" + String.valueOf(c.createdAt)
+        + ",\"updatedAt\":" + String.valueOf(c.updatedAt) + "}"
+}
+
+List<String> csvToList(String s) {
+    var out: List<String> = listOf()
+    if (s.length() == 0) {
+        return out
+    }
+    var cur = ""
+    for (var ch in s.toCharArray()) {
+        if (ch == ',') {
+            out.add(cur)
+            cur = ""
+        } else {
+            cur += String.valueOf(ch)
+        }
+    }
+    out.add(cur)
+    return out
+}
+
+ResearchCheckpoint checkpointFromText(String t) {
+    return ResearchCheckpoint(
+        fieldOf(t, "id"),
+        fieldOf(t, "subject"),
+        fieldOf(t, "state"),
+        math.parseIntOrDefault(fieldOf(t, "queriesRun"), 0),
+        math.parseIntOrDefault(fieldOf(t, "subtopicsDone"), 0),
+        csvToList(fieldOf(t, "queriesDone")),
+        csvToList(fieldOf(t, "seenUrls")),
+        csvToList(fieldOf(t, "acceptedUrls")),
+        csvToList(fieldOf(t, "acceptedTitles")),
+        csvToList(fieldOf(t, "gaps")),
+        math.parseLongOrDefault(fieldOf(t, "createdAt"), 0L),
+        math.parseLongOrDefault(fieldOf(t, "updatedAt"), 0L)
+    )
+}
+
+// persistência: grava a linha do checkpoint (kind research_checkpoint).
+// Nunca grava COMPLETED como intermediário: quem decide o estado final é o
+// fluxo de pesquisa.
+class ResearchCheckpoints {
+    MemoryStore store
+
+    constructor(MemoryStore store) {
+        this.store = store
+    }
+
+    void save(ResearchCheckpoint c) {
+        var t = checkpointJson(c)
+        // substitui o registro anterior do mesmo id (mantém 1 por ciclo)
+        var kept: List<kofmind.memory.MemoryEntry> = listOf()
+        for (var e in this.store.items) {
+            if (e.kind == "research_checkpoint" && e.topic == c.id) {
+                continue
+            }
+            kept.add(e)
+        }
+        this.store.items = kept
+        this.store.saveAll()
+        this.store.remember("research_checkpoint", t, c.id, "research", 1.0, c.state, false)
+    }
+
+    ResearchCheckpoint? latest(String subject) {
+        // varre os checkpoints por kind (o índice lexical não casa com o id do
+        // checkpoint e o assunto está dentro do JSON) e compara o assunto
+        var key = subject.toLowerCase().trim()
+        var hasBest = false
+        var bestText = ""
+        var bestTs = 0L
+        for (var e in this.store.byKind("research_checkpoint")) {
+            var cp = checkpointFromText(e.text)
+            if (cp.subject.toLowerCase().trim() == key) {
+                if (hasBest == false || e.ts > bestTs) {
+                    hasBest = true
+                    bestText = e.text
+                    bestTs = e.ts
+                }
+            }
+        }
+        if (hasBest == false) {
+            return null
+        }
+        return checkpointFromText(bestText)
+    }
+
+    ResearchCheckpoint? byId(String id) {
+        for (var e in this.store.items) {
+            if (e.kind == "research_checkpoint" && e.topic == id) {
+                return checkpointFromText(e.text)
+            }
+        }
+        return null
+    }
+}

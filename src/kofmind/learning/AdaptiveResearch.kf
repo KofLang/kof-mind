@@ -124,9 +124,12 @@ List<String> complementaryQueries(String subtopic) {
 class AdaptiveResearcher {
     kofmind.research.SearchProvider provider
     Bool hasProvider
+    // Fase 5: checkpoint do último ciclo (para persistir/retomar)
+    ResearchCheckpoint lastCheckpoint
 
     constructor() {
         this.hasProvider = false
+        this.lastCheckpoint = createCheckpoint("")
     }
 
     void useProvider(kofmind.research.SearchProvider sp) {
@@ -135,6 +138,22 @@ class AdaptiveResearcher {
     }
 
     ResearchReport research(String subject, ResearchConfig cfg) {
+        return researchFrom(subject, cfg, createCheckpoint(subject))
+    }
+
+    // Fase 5: retoma um ciclo a partir de um checkpoint persistido, sem
+    // repetir consultas já feitas (queriesDone/seenUrls/subtopicsDone).
+    ResearchReport resume(ResearchCheckpoint cp, ResearchConfig cfg) {
+        if (cp.state == "COMPLETED" || cp.state == "CANCELLED" || cp.state == "FAILED") {
+            return withStop(emptyReport(cp.subject), "insufficient",
+                "ciclo '" + cp.state + "' nao pode ser retomado")
+        }
+        return researchFrom(cp.subject, cfg, cp)
+    }
+
+    // nucleo: aceita um checkpoint (novo ou retomado). O checkpoint 'novo' tem
+    // pendingIndex=0, seenUrls vazio, queriesDone vazio.
+    ResearchReport researchFrom(String subject, ResearchConfig cfg, ResearchCheckpoint cp) {
         var plan = planResearch(subject, "deep")
         // limita subtemas pela configuração (determinístico: primeiros N)
         var subtopics: List<String> = listOf()
@@ -159,10 +178,24 @@ class AdaptiveResearcher {
         var queriesRun = 0
         var rejected = 0
         var iterations = 0
+        var queriesDone: List<String> = listOf()
         // fila de consultas: o subtema em si; complementares entram quando o
         // subtema ficou sem cobertura na passada anterior
-        var pendingIndex = 0
+        var pendingIndex = cp.subtopicsDone
         var complementIdx = 0
+        // retomada: aplica o que já foi feito sem repetir
+        var qi = 0
+        while (qi < cp.seenUrls.size) {
+            if (seenUrls.contains(cp.seenUrls.get(qi)) == false) {
+                seenUrls.add(cp.seenUrls.get(qi))
+            }
+            qi = qi + 1
+        }
+        var qi2 = 0
+        while (qi2 < cp.queriesDone.size) {
+            queriesRun = queriesRun + 1
+            qi2 = qi2 + 1
+        }
         var stopReason = "limite de iteracoes"
         var outcome = "insufficient"
         while (iterations < cfg.maximumIterations) {
@@ -173,6 +206,7 @@ class AdaptiveResearcher {
                 var st = subtopics[pendingIndex]
                 var res = searchSafe(st, 5)
                 queriesRun = queriesRun + 1
+                queriesDone.add(st)
                 var r = consumeResults(res, st, subtopics, sources, acceptedHits, seenUrls, subtopicSources, cfg, rejected)
                 rejected = r
                 if (r > 0 || acceptedHits.size > 0) {
@@ -194,6 +228,7 @@ class AdaptiveResearcher {
                 complementIdx = complementIdx + 1
                 var res2 = searchSafe(q, 5)
                 queriesRun = queriesRun + 1
+                queriesDone.add(q)
                 var r2 = consumeResults(res2, subtopics[gap], subtopics, sources, acceptedHits, seenUrls, subtopicSources, cfg, rejected)
                 rejected = r2
                 if (res2.size > 0) {
@@ -238,7 +273,40 @@ class AdaptiveResearcher {
         }
         var reportOut = ResearchReport(subject, iterations, queriesRun, seenUrls.size, acceptedHits.size,
             rejected, independent, cov, ratio, missing, sources, stopReason, finalOutcome)
+        this.lastCheckpoint = ResearchCheckpoint(cp.id, subject,
+            checkpointState(finalOutcome), queriesRun, pendingIndex, queriesDone, seenUrls,
+            acceptedUrlsOf(acceptedHits), acceptedTitlesOf(acceptedHits), missing, cp.createdAt, time.now())
         return reportOut
+    }
+
+    // estado do checkpoint derivado do resultado (nunca COMPLETED sem cobertura)
+    String checkpointState(String outcome) {
+        if (outcome == "complete") {
+            return "COMPLETED"
+        }
+        if (outcome == "no_sources") {
+            // nada foi encontrado: ciclo falhou (nao e sucesso e nao e para
+            // retomar sem mudar nada)
+            return "FAILED"
+        }
+        // partial/insufficient: interrompido, pode ser retomado
+        return "INTERRUPTED"
+    }
+
+    List<String> acceptedUrlsOf(List<ProviderHit> hits) {
+        var out: List<String> = listOf()
+        for (var h in hits) {
+            out.add(h.url)
+        }
+        return out
+    }
+
+    List<String> acceptedTitlesOf(List<ProviderHit> hits) {
+        var out: List<String> = listOf()
+        for (var h in hits) {
+            out.add(h.title)
+        }
+        return out
     }
 
     Int consumeResults(List<ProviderHit> res, String subtopic, List<String> subtopics,

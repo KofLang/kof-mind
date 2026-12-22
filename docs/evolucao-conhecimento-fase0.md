@@ -1,0 +1,129 @@
+# Missão Evolução de Conhecimento — FASE 0: auditoria e linha de base
+
+> branch `lab` · HEAD real **`492eb17`** (o prompt informava `322ec24` — há 1
+> commit de documentação depois: `STATUS.md`, `492eb17`).
+> Medido em 22/12/2026 direto no repositório; nenhum número aqui é herdado.
+
+## 1. Estado real do código (inventário)
+
+| pacote | arquivos (linhas) | papel |
+|---|---|---|
+| `core/` | 19 arq., 6171 linhas | `DialogueEngine` 1655, `Intent` 429, `ResponseDepth` 359, `ConversationalIntelligence` 314, `Coverage` (atos analíticos), `KnowledgeCoverage`, `TeachingEngine`, `ResponseComposer` |
+| `learning/` | 8 arq., 1829 linhas | `Engine` 471, `AdaptiveResearch` 396, `Consolidation` 231, `Planning` 176, `Profile` 122 |
+| `memory/` | 5 arq., 1144 linhas | `MemoryStore` 435, `HybridRecall` 286, `Episodes` 161, `OpsMemory` 133 |
+| `research/` | 6 arq., 963 linhas | `LlmProvider` 214, `DeepResearch` 201, `Provider` 199, `Safety` 165, `SearchTools` 103, `WebReader` 81 |
+| `tools/` | 26 arq. | Runtime, Registry, Shell, Git, RepoFs, Editor, CodeIndex, AgentLoop, EngineeringAgent, Planner |
+| `neural/` | 22 arq. | GRU, Word2Vec, Classifier, Seq2Seq, Attention, Vocab |
+| `bench/`, `http/`, `runtime/`, `cli/` | — | benchmarks, API HTTP, IO, CLI |
+
+### Dependências (quem importa quem)
+
+- `learning/Engine.kf` → `Profile`, `Planning`, `Consolidation`, `MemoryStore`, `Provider`, `Safety`, `Runtime` (ToolPolicy para aprovação).
+- `learning/AdaptiveResearch.kf` → `Planning`, `Provider`, `Safety`.
+- `core/DialogueEngine.kf` → `learning/Engine`, `learning/AdaptiveResearch`, `memory/HybridRecall`, `research/DeepResearch` (import existente), `tools/*`.
+- `cli/Main.kf` → injeta `AutonomousLearningEngine` e `AdaptiveResearcher` com `WikipediaPtBrProvider`.
+- `memory/HybridRecall.kf` → `MemoryStore`, `Text` (camada sobre o store; não altera a busca).
+
+Nenhum módulo de `learning/` importa `neural/` — a aprendizagem é simbólica,
+como pedido.
+
+## 2. Linha de base (benchmarks medidos AGORA, antes de alterar)
+
+| benchmark | resultado | arquivo |
+|---|---|---|
+| métricas conversacionais | **19/19** (intenção 9/9, continuidade 3/3, recusa indevida 6/6, determinismo 1/1) | `bench/ConversationalMetrics` |
+| rubricas de cobertura (sem rede) | **15/15 PASS** (intenção 0 falhas, conteúdo 0, defeito 0) | `bench/CoverageBench` |
+| agentic (repo real) | **9/9 PASS** | `bench/AgenticBench` |
+| aprendizagem | **0 failed of 406** | `learning/LearningBenchTest` |
+| suíte completa | em execução; último veredito registrado: 115 arquivos verdes, 2 falhas = 1 teste de rede | `/tmp/baseline_suite.log` |
+
+### Custo medido (gargalo importante)
+
+- **Um arquivo de teste roda ~406 testes (~4 min)**: `kof test <arquivo>
+  --module-root src` re-executa o catálogo inteiro do módulo; a suíte completa
+  com ~115 arquivos leva **~7 h** (medido: `Provider.kf` sozinho = 241 s).
+- Suíte depende de rede: 3 arquivos (`research/WebReader.kf`,
+  `research/SearchTools.kf`, `core/CitationTest.kf`) têm testes **ao vivo**
+  com a Wikipédia, e como o catálogo é re-executado por arquivo, a falha de
+  rede aparece em qualquer arquivo da suíte (2 falhas na última execução,
+  provadas verdes com rede).
+
+## 3. Limitações arquiteturais e defeitos encontrados
+
+1. **Provedor único.** `research/Provider.kf` tem **1** implementação de
+   `SearchProvider` (`WikipediaPtBrProvider`). Não existe `ResearchProvider`
+   com identidade/tipo/capacidades/idiomas/timeout como a Fase 2 pede.
+2. **Independência de fonte é só URL normalizada.** `AdaptiveResearch.independentCount`
+   conta URLs distintas; **não** detecta domínio compartilhado, referência
+   comum nem conteúdo copiado.
+3. **`contradictionAnalysis` declarado, não implementado.** Está no
+   `ResearchConfig` (linha 35), e o `LearningOutcome.contradictions` é sempre
+   `0` (var morta em `Engine.kf:179`). Não há `ContradictionAnalyzer`.
+4. **Não há versionamento completo de unidade.** `Consolidation` tem
+   `KnowledgeUnit.version` e `updateUnit` (bump de versão, antiga preservada),
+   mas **não há histórico de alterações** (motivo/data de cada mudança) nem
+   tri-estado `DISPUTED`.
+5. **Confiança não calibrada.** `confidenceOf(url)` é uma tabela fixa por
+   domínio (wikipedia 0.8, .gov 0.9, .org 0.75, senão 0.6). Não há Brier,
+   ECE, precisão/recall/F1 nem estados de abstenção
+   (`ANSWERABLE`, `PARTIALLY_ANSWERABLE`, `NEEDS_RESEARCH`,
+   `INSUFFICIENT_EVIDENCE`, `CONFLICTING_EVIDENCE`, `OUT_OF_SCOPE`).
+6. **Sem domínios especializados.** Não há módulo de domínio (vocabulário,
+   conceitos, relações, fontes preferenciais); a única especialização é o
+   `LivroIndex` de engenharia e o TeachingEngine (java/kof/POO).
+7. **Sem retomada de pesquisa.** `AdaptiveResearch.research()` é uma chamada
+   completa; não há `checkpoint`, ID de ciclo, estado nem persistência de
+   progresso — um ciclo interrompido recomeça do zero.
+8. **Benchmark multidisciplinar inexistente.** Há 15 rubricas
+   (`CoverageBench`) e 12 casos conversacionais; não há 150 perguntas por
+   domínio com resposta de referência e critérios.
+9. **Testes sem perfil offline.** Não há tag `network`/`live` nos testes de
+   rede; `--tag` existe no runner (medido em `docs/testing-platform.md`).
+
+## 4. Riscos
+
+- **Ganho de confiança sem base**: qualquer número de confiança novo precisa
+  ser derivado de dados (“não invente confiança”) — a tabela fixa atual é
+  frágil.
+- **Contaminação da memória**: o caminho `observeFact` já foi corrigido para
+  não gravar imperativos; a pesquisa rejeita padrão de injeção; qualquer
+  evolução (domínios, evolução de conhecimento) pode reintroduzir esse
+  caminho — precisa de teste de contaminação.
+- **Custo da suíte** (4 min/arquivo) dificulta “executar testes após cada
+  fase” — a Fase 7 (perfis offline) deve ser feita cedo.
+- **Regressão em `DialogueEngine` 1655 linhas**: qualquer integração a mais
+  nesse arquivo arrisca o caminho de resposta existente; filtros por
+  dependências (os testes de conversa são 8 arquivos × 406 testes).
+
+## 5. Plano técnico por fase (com estimativa)
+
+| fase | entrega | arquivos novos/alterados | estimativa |
+|---|---|---|---|
+| 1 | `KnowledgeEvolutionEngine` + `ContradictionAnalyzer` (CONFIRMS/EXTENDS/CONTRADICTS/INVALIDATES/REPLACES/DUPLICATES/UNRELATED; escopo temporal: "suporta Java 17" ≠ contradição de "suporta Java 21"; estado DISPUTED; histórico de alterações) | `learning/Evolution.kf`, `learning/Contradiction.kf`, alterar `Consolidation` (histórico), `Engine` (usar o classificador) | médio (maior) |
+| 2 | `ResearchProvider` (contrato) + 2º provedor real (ex.: MDN/OWASP/RFC ou domínio de documentação) + independência por domínio/origem | `research/Providers.kf`, alterar `Provider.kf`/`AdaptiveResearch` | médio |
+| 3 | `ConfidenceCalibration` (Brier, ECE, precisão/recall/F1, estados de abstenção) | `learning/Calibration.kf` | pequeno-médio |
+| 4 | 3 domínios (ex.: Matemática, Física, Biologia) com vocabulário/conceitos/relações/fontes | `learning/domains/*.kf` | médio |
+| 5 | retomada de pesquisa: ID/estado/checkpoint persistido, pause/resume | `learning/AdaptiveResearch.kf`, persistência | pequeno |
+| 6 | benchmark multidisciplinar 150 perguntas (10 domínios, referência, critérios) | `bench/MultidisciplinaryBench.kf` + JSON de dados | médio (volume de dados) |
+| 7 | perfis `offline`/`integration`/`live` com tags `network`; mover os 3 arquivos ao vivo | `research/WebReader.kf`, `SearchTools.kf`, `CitationTest.kf`, config de tags | pequeno |
+| 8 | medir RSS/boot/latência p50/p95/p99 antes/depois; cache; dedup | `bench/` + `cli/Main.kf` | pequeno |
+| 9 | testes de contaminação da base de conhecimento | `learning/*Test.kf` | pequeno |
+
+### Ordem recomendada de execução
+
+**Fase 7 primeiro** (pequena, destrava o loop de teste de 4 min/arquivo),
+depois **Fase 1** (maior valor: evolução do conhecimento), depois 2→5→6→3→4.
+
+## 6. O que não vou fazer
+
+- Não duplicar `AdaptiveResearch`, `AutonomousLearningEngine`, `DeepResearch`
+  nem `HybridRecall`.
+- Não criar regras específicas para perguntas de benchmark.
+- Não declarar fase concluída por contagem de arquivos/testes.
+
+## 7. Aguardando
+
+Autorização para iniciar as alterações (a missão pede começar pela Fase 0 e
+aguardar). O módulo `Contradiction.kf` em que eu estava trabalhando foi
+estacionado fora do repo (`/tmp/kof-mind-wip/Contradiction.kf`) e o working
+tree está limpo em `492eb17`.

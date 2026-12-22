@@ -1,0 +1,201 @@
+package kofmind.research
+
+import kofmind.core.Text
+import kofmind.research.Provider
+import kofmind.research.ProviderHit
+import kofmind.research.Safety
+
+// Fase 2 da missão Evolução de Conhecimento: pesquisa MULTIPROVEDOR.
+//
+// `SearchProvider` (Provider.kf) continua o contrato mínimo que os provedores
+// existentes implementam. `ResearchProvider` o envolve com os metadados que o
+// pedido exige — identidade, tipo, capacidades, limites, disponibilidade,
+// idiomas, timeout e procedência — e é o que a pesquisa adaptativa usa quando
+// há mais de um provedor.
+//
+// NÃO duplica WikipediaPtBrProvider: o contrato dele é embrulhado por
+// `asResearchProvider`. Um segundo provedor real foi adicionado (MDN — API
+// pública de documentação, medido 200 OK em 22/12), e os provedores de teste
+// continuam os mesmos.
+
+record ProviderCapabilities(Bool search, Bool read, Bool structured, Bool officialDocs)
+
+record ResearchProviderMeta(
+    String id,
+    String name,
+    String sourceKind,      // encyclopedia | official_docs | rfc | repository | academic | other
+    ProviderCapabilities capabilities,
+    Int maxLimit,
+    List<String> languages,
+    Int timeoutMs,
+    String provenance,      // como a fonte é identificada/procedência
+    Bool available
+)
+
+interface ResearchProvider {
+    ResearchProviderMeta meta()
+    List<ProviderHit> search(String query, Int limit)
+    String read(String url)
+}
+
+// embrulha um SearchProvider existente (Wikipedia) no contrato novo
+class WrappedResearchProvider implements ResearchProvider {
+    SearchProvider inner
+    ResearchProviderMeta metaData
+
+    constructor(SearchProvider inner, ResearchProviderMeta metaData) {
+        this.inner = inner
+        this.metaData = metaData
+    }
+
+    ResearchProviderMeta meta() {
+        return this.metaData
+    }
+
+    List<ProviderHit> search(String query, Int limit) {
+        var l = limit
+        if (l > this.metaData.maxLimit) {
+            l = this.metaData.maxLimit
+        }
+        return this.inner.search(query, l)
+    }
+
+    String read(String url) {
+        return ""
+    }
+}
+
+ResearchProviderMeta wikipediaMeta() {
+    var langs: List<String> = listOf("pt-BR", "pt", "en")
+    return ResearchProviderMeta("wikipedia-ptbr", "Wikipedia (pt-BR)", "encyclopedia",
+        ProviderCapabilities(true, true, false, false), 10, langs, 15000,
+        "artigos abertos da Wikipedia, CC BY-SA; URL da API citada", true)
+}
+
+// provedor real de DOCUMENTAÇÃO OFICIAL: MDN Web Docs (API pública v1).
+// Medido em 22/12/2026: GET https://developer.mozilla.org/api/v1/search
+// devolve {"documents":[{mdn_url,title,summary,slug,...}]}.
+String mdnBaseUrl() {
+    return "https://developer.mozilla.org/api/v1/search"
+}
+
+String mdnSearchUrl(String query, Int limit) {
+    return mdnBaseUrl() + "?locale=pt-BR&size=" + String.valueOf(limit) + "&q=" + encoding.urlEncode(query)
+}
+
+List<ProviderHit> parseMdnSearch(String body) {
+    var out: List<ProviderHit> = listOf()
+    var urls = jsonStringValues(body, "mdn_url")
+    var titles = jsonStringValues(body, "title")
+    var summaries = jsonStringValues(body, "summary")
+    var i = 0
+    while (i < urls.size && i < titles.size) {
+        var path = urls[i]
+        var sn = ""
+        if (i < summaries.size) {
+            sn = sanitizeExternalText(summaries[i], 300)
+        }
+        out.add(ProviderHit(titles[i], "https://developer.mozilla.org" + path, sn))
+        i = i + 1
+    }
+    return out
+}
+
+class MdnResearchProvider implements ResearchProvider {
+    ResearchProviderMeta metaData
+
+    constructor() {
+        var langs: List<String> = listOf("pt-BR", "en-US")
+        this.metaData = ResearchProviderMeta("mdn", "MDN Web Docs", "official_docs",
+            ProviderCapabilities(true, true, true, true), 10, langs, 15000,
+            "documentacao oficial da web (MDN) — licenca CC-BY-SA; URL do artigo citada", true)
+    }
+
+    ResearchProviderMeta meta() {
+        return this.metaData
+    }
+
+    List<ProviderHit> search(String query, Int limit) {
+        var l = limit
+        if (l > 10) {
+            l = 10
+        }
+        try {
+            var body = fetchForeignText(mdnSearchUrl(query, l))
+            return parseMdnSearch(body)
+        } catch (String e) {
+            return listOf()
+        }
+    }
+
+    String read(String url) {
+        if (url.startsWith("https://developer.mozilla.org/") == false) {
+            return ""
+        }
+        try {
+            return sanitizeExternalText(fetchForeignText(url), 20000)
+        } catch (String e) {
+            return ""
+        }
+    }
+}
+
+// multi-provedor: consulta N provedores e funde os resultados, marcando de
+// qual provedor cada hit veio (procedência)
+record ProvenanceHit(String providerId, String sourceKind, ProviderHit hit)
+
+List<ProvenanceHit> searchAllProviders(List<ResearchProvider> providers, String query, Int perProvider) {
+    var out: List<ProvenanceHit> = listOf()
+    for (var p in providers) {
+        var m = p.meta()
+        if (m.available == false) {
+            continue
+        }
+        var hits = p.search(query, perProvider)
+        for (var h in hits) {
+            out.add(ProvenanceHit(m.id, m.sourceKind, h))
+        }
+    }
+    return out
+}
+
+test "mdn: parse do json de busca", "unit" {
+    var body = "{\"documents\":[{\"mdn_url\":\"/pt-BR/docs/Web/API/Fetch_API\",\"title\":\"Fetch API\",\"summary\":\"A Fetch API busca recursos.\"},{\"mdn_url\":\"/pt-BR/docs/Web/JavaScript\",\"title\":\"JavaScript\",\"summary\":\"Linguagem de scripting.\"}]}"
+    var hits = parseMdnSearch(body)
+    assert(hits.size == 2, "2 hits")
+    assert(hits[0].title == "Fetch API", "titulo")
+    assert(hits[0].url == "https://developer.mozilla.org/pt-BR/docs/Web/API/Fetch_API", "url absoluta")
+    assert(hits[0].snippet.contains("busca"), "trecho")
+}
+
+test "contrato: wikipedia e mdn declaram metadados completos", "unit" {
+    var w = wikipediaMeta()
+    var m = MdnResearchProvider()
+    assert(w.id == "wikipedia-ptbr", "id wiki")
+    assert(m.meta().id == "mdn", "id mdn")
+    assert(m.meta().sourceKind == "official_docs", "tipo")
+    assert(m.meta().capabilities.search, "busca")
+    assert(m.meta().timeoutMs > 0, "timeout")
+    assert(m.meta().languages.size >= 1, "idiomas")
+    assert(m.meta().provenance.length > 0, "procedencia")
+}
+
+test "multi-provedor: funde e anota procedencia", "network" {
+    var provs: List<ResearchProvider> = listOf()
+    provs.add(WrappedResearchProvider(WikipediaPtBrProvider(), wikipediaMeta()))
+    var list = searchAllProviders(provs, "Paris", 2)
+    println("F2-n=" + String.valueOf(list.size))
+    assert(list.size >= 1, "achou na wikipedia")
+    if (list.size > 0) {
+        assert(list[0].providerId == "wikipedia-ptbr", "procedencia wiki")
+        assert(list[0].sourceKind == "encyclopedia", "tipo")
+    }
+}
+
+test "mdn: busca real responde (rede)", "network" {
+    var m = MdnResearchProvider()
+    var hits = m.search("fetch api", 3)
+    println("F2-MDN=" + String.valueOf(hits.size))
+    assert(hits.size >= 1, "mdn responde")
+    assert(hits[0].url.contains("developer.mozilla.org"), "url mdn")
+}

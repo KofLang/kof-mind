@@ -76,7 +76,7 @@ record ResearchReport(
     String outcome        // complete | partial | insufficient | no_sources
 )
 
-record SourceNote(String url, String title, Double relevance, String subtopic, Bool accepted, String why)
+record SourceNote(String url, String title, Double relevance, String subtopic, Bool accepted, String why, String text)
 
 // a fonte responde ao SUBTEMA pesquisado (não só à consulta literal).
 // Subltemas descritivos ("mitigação de prompt injection") têm palavras de
@@ -261,7 +261,7 @@ class AdaptiveResearcher {
             } else if (ok == false) {
                 why = "nao responde ao subtema"
             }
-            sources.add(SourceNote(h.url, h.title, rel.total, subtopic, ok, why))
+            sources.add(SourceNote(h.url, h.title, rel.total, subtopic, ok, why, h.title + " " + h.snippet))
             if (ok) {
                 if (acceptedHits.size < cfg.maximumSources) {
                     acceptedHits.add(h)
@@ -345,18 +345,24 @@ class AdaptiveResearcher {
         return covered * 1.0 / (cov.size * 1.0)
     }
 
-    // independência: URLs distintas (normalizadas) que foram aceitas
+    // independência: Fase 2.3 — não é só URL distinta. Uma fonte por
+    // domínio (subdomínios contam uma); conteúdo copiado entre domínios conta
+    // uma. Usa o módulo Independence (determinístico).
     Int independentCount(List<SourceNote> sources) {
         var urls: List<String> = listOf()
+        var texts: List<String> = listOf()
+        var seenKeys: List<String> = listOf()
         for (var s in sources) {
             if (s.accepted) {
                 var k = normalizeUrlKey(s.url)
-                if (urls.contains(k) == false) {
-                    urls.add(k)
+                if (seenKeys.contains(k) == false) {
+                    seenKeys.add(k)
+                    urls.add(s.url)
+                    texts.add(s.text)
                 }
             }
         }
-        return urls.size
+        return countIndependentSources(urls, texts)
     }
 
     ResearchReport emptyReport(String subject) {

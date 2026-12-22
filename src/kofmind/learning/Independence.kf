@@ -1,0 +1,157 @@
+package kofmind.learning
+
+import kofmind.core.Text
+
+// Fase 2.3 da missão: INDEPENDÊNCIA DAS FONTES.
+//
+// O pedido: "Duas URLs não representam necessariamente duas fontes
+// independentes." A contagem ingênua (URLs normalizadas) dá 2 independência
+// para duas páginas do mesmo site — e dá 1 para duas publicações em domínios
+// diferentes que copiam a mesma matéria.
+//
+// Aqui a independência é medida por ORIGEM:
+//   - domínio registrável (editora/organização): 2 URLs do mesmo domínio
+//     contam como UMA fonte;
+//   - domínios diferentes sim, mas o CONTEÚDO é quase idêntico (taxa de
+//     sobreposição de termos alta) -> mesma evidência, conta UMA;
+//   - URL distinta + domínio distinto + conteúdo distinto -> independente.
+//
+// Tudo determinístico, sem rede.
+
+record SourceIdentity(String url, String domain, String org)
+
+// domínio registrável aproximado: últimos 2 rótulos do host ("pt.wikipedia.org"
+// -> "wikipedia.org", "developer.mozilla.org" -> "mozilla.org").
+// Subdomínios de uma mesma organização contam como o MESMO domínio.
+String domainOf(String url) {
+    var u = url.trim().toLowerCase()
+    // remove esquema
+    if (u.startsWith("https://")) {
+        u = u.substring(8)
+    } else if (u.startsWith("http://")) {
+        u = u.substring(7)
+    }
+    var slash = u.indexOf("/")
+    if (slash >= 0) {
+        u = u.substring(0, slash)
+    }
+    var colon = u.indexOf(":")
+    if (colon >= 0) {
+        u = u.substring(0, colon)
+    }
+    var parts = u.split(".")
+    var n = parts.length
+    if (n >= 2) {
+        return parts[n - 2] + "." + parts[n - 1]
+    }
+    return u
+}
+
+// origem (organização) para agrupamento de independência
+String originOf(String url) {
+    var d = domainOf(url)
+    var parts = d.split(".")
+    if (parts.length >= 1) {
+        return parts[0]
+    }
+    return d
+}
+
+// taxa de conteúdo quase idêntico: Jaccard dos termos de conteúdo.
+// >= 0.70 -> mesma evidência (copy/derivada), não independente.
+Double contentSimilarity(String textA, String textB) {
+    var a = contentTermSet(textA)
+    var b = contentTermSet(textB)
+    if (a.size == 0 || b.size == 0) {
+        return 0.0
+    }
+    var hit = 0
+    for (var t in a) {
+        if (b.contains(t)) {
+            hit = hit + 1
+        }
+    }
+    var union = a.size + b.size - hit
+    if (union == 0) {
+        return 0.0
+    }
+    return hit * 1.0 / (union * 1.0)
+}
+
+List<String> contentTermSet(String text) {
+    var out: List<String> = listOf()
+    for (var t in tokenize(normalize(text))) {
+        if (t != "?" && t != "." && t != "!" && t.length() > 2 && isStopword(t) == false && isArticle(t) == false) {
+            if (out.contains(t) == false) {
+                out.add(t)
+            }
+        }
+    }
+    return out
+}
+
+// conta fontes INDEPENDENTES: uma por domínio; dentro do mesmo domínio duas
+// URLs distantes de conteúdo também contam uma. Conteúdo copiado entre
+// domínios diferentes conta uma (o mais antigo/first fica).
+Int countIndependentSources(List<String> urls, List<String> texts) {
+    var chosenDomains: List<String> = listOf()
+    var chosenTexts: List<String> = listOf()
+    var n = 0
+    var i = 0
+    while (i < urls.size) {
+        var dom = domainOf(urls[i])
+        var txt = ""
+        if (i < texts.size) {
+            txt = texts[i]
+        }
+        var isNew = true
+        if (chosenDomains.contains(dom)) {
+            isNew = false
+        }
+        if (isNew) {
+            for (var prev in chosenTexts) {
+                if (contentSimilarity(txt, prev) >= 0.70) {
+                    isNew = false
+                    break
+                }
+            }
+        }
+        if (isNew) {
+            chosenDomains.add(dom)
+            chosenTexts.add(txt)
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+test "independencia: subdominios do mesmo dominio contam uma" {
+    var urls: List<String> = listOf("https://pt.wikipedia.org/a", "https://en.wikipedia.org/b")
+    var texts: List<String> = listOf("texto a", "texto b")
+    var n = countIndependentSources(urls, texts)
+    println("IND1=" + String.valueOf(n))
+    assert(n == 1, "mesmo dominio wikipedia conta uma")
+}
+
+test "independencia: dominios diferentes com textos diferentes sao independentes" {
+    var urls: List<String> = listOf("https://pt.wikipedia.org/a", "https://developer.mozilla.org/b")
+    var texts: List<String> = listOf("a fotossintese usa luz solar", "javascript e uma linguagem")
+    var n = countIndependentSources(urls, texts)
+    assert(n == 2, "2 independentes")
+}
+
+test "independencia: conteudo copiado entre dominios diferentes conta uma" {
+    var urls: List<String> = listOf("https://sitea.org/x", "https://siteb.org/y")
+    var texts: List<String> = listOf("o gato preto e muito agil e dorme demais",
+        "o gato preto e muito agil e dorme demais")
+    var n = countIndependentSources(urls, texts)
+    println("IND3=" + String.valueOf(n))
+    assert(n == 1, "copia conta uma")
+}
+
+test "independencia: domainOf e originOf" {
+    assert(domainOf("https://www.rfc-editor.org/rfc/rfc9110") == "rfc-editor.org", "rfc")
+    assert(domainOf("https://developer.mozilla.org/pt-BR/docs") == "mozilla.org", "mdn")
+    assert(originOf("https://pt.wikipedia.org/a") == "wikipedia", "origem")
+}

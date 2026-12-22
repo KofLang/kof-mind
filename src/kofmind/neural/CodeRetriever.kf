@@ -129,14 +129,14 @@ Double overlap(List<String> q, List<String> d) {
     return hit * 1.0 / math.sqrt(uniqQ.size * 1.0 * (uniqD.size * 1.0))
 }
 
-test "recuperador carrega o corpus Kof" {
+test "recuperador carrega o corpus Kof", "unit" {
     var r = CodeRetriever()
     var n = r.load("data/kof-corpus/kof-examples.jsonl")
     println("CODE blocos=" + String.valueOf(n))
     assert(n > 100, "corpus carregado")
 }
 
-test "recuperador encontra um bloco real com origem" {
+test "recuperador encontra um bloco real com origem", "unit" {
     var r = CodeRetriever()
     r.load("data/kof-corpus/kof-examples.jsonl")
     // pedido que existe no corpus (exemplo de lista)
@@ -147,7 +147,7 @@ test "recuperador encontra um bloco real com origem" {
     }
 }
 
-test "recuperador acha bloco de record quando os tokens existem" {
+test "recuperador acha bloco de record quando os tokens existem", "unit" {
     var r = CodeRetriever()
     r.load("data/kof-corpus/kof-examples.jsonl")
     var a = r.ask("product id name price cart items", 0.2)
@@ -156,7 +156,7 @@ test "recuperador acha bloco de record quando os tokens existem" {
     assert(a.code.contains("record Product"), "é o bloco de record")
 }
 
-test "recuperador NÃO finge saber gerar código novo" {
+test "recuperador NÃO finge saber gerar código novo", "unit" {
     var r = CodeRetriever()
     r.load("data/kof-corpus/kof-examples.jsonl")
     var txt = r.answerWithAttribution("record Pessoa nome idade")
@@ -165,7 +165,7 @@ test "recuperador NÃO finge saber gerar código novo" {
     assert(txt.contains("Não vou inventar") || txt.contains("record"), "comportamento honesto")
 }
 
-test "pedido sem NENHUM token em comum: recusa sem inventar" {
+test "pedido sem NENHUM token em comum: recusa sem inventar", "unit" {
     var r = CodeRetriever()
     r.load("data/kof-corpus/kof-examples.jsonl")
     var txt = r.answerWithAttribution("zebra quântica xyzzy")
@@ -173,7 +173,7 @@ test "pedido sem NENHUM token em comum: recusa sem inventar" {
     assert(txt.contains("Não tenho exemplo"), "recusa honesta quando nada compartilha")
 }
 
-test "pedido parcialmente parecido: oferece bloco próximo com ressalva" {
+test "pedido parcialmente parecido: oferece bloco próximo com ressalva", "unit" {
     var r = CodeRetriever()
     r.load("data/kof-corpus/kof-examples.jsonl")
     // "lista" existe no corpus, mas o pedido não é o exemplo exato

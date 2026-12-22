@@ -26,7 +26,7 @@ AgentLoop loopFor(String root, Bool grantWrite, Bool grantExec) {
     return AgentLoop(rt, LoopLimits(20, 20, 2))
 }
 
-test "loop: explora projeto temporário e conclui" {
+test "loop: explora projeto temporário e conclui", "unit" {
     Directory("/tmp/km-loop1/src").createDirectories()
     File("/tmp/km-loop1/src/Main.kf").writeText("String f() { return \"x\" }\n")
     // repo git real para o passo s2 (git status) concluir
@@ -41,7 +41,7 @@ test "loop: explora projeto temporário e conclui" {
     assert(r.summary.contains("CONCLUIDA"), "relatorio concluido")
 }
 
-test "loop: intenção não reconhecida abstém honestamente" {
+test "loop: intenção não reconhecida abstém honestamente", "unit" {
     var lp = loopFor("/tmp/km-loop1", true, false)
     var r = lp.run("bom dia")
     assert(r.done == false, "nao fez")
@@ -49,7 +49,7 @@ test "loop: intenção não reconhecida abstém honestamente" {
     assert(r.iterations == 0, "nao iterou")
 }
 
-test "loop: limite de iterações para" {
+test "loop: limite de iterações para", "unit" {
     Directory("/tmp/km-loop-lim/src").createDirectories()
     File("/tmp/km-loop-lim/src/A.kf").writeText("x\n")
     var reg = ToolRegistry()
@@ -62,7 +62,7 @@ test "loop: limite de iterações para" {
     assert(r.haltedByLimit || r.iterations <= 1, "parou no limite")
 }
 
-test "loop: ciclo com mesmos parâmetros é detectado" {
+test "loop: ciclo com mesmos parâmetros é detectado", "unit" {
     var reg = ToolRegistry()
     reg.register(RepoFsTool("/tmp/km-loop-lim"))
     var pol = ToolPolicy()
@@ -79,7 +79,7 @@ test "loop: ciclo com mesmos parâmetros é detectado" {
     assert(r.done == false, "nao concluiu")
 }
 
-test "loop: passo bloqueado por permissão com política abort -> skips restantes" {
+test "loop: passo bloqueado por permissão com política abort -> skips restantes", "unit" {
     // plano manual: repofs leitura (permitida) + shell (exec sem grant)
     var reg = ToolRegistry()
     reg.register(RepoFsTool("/tmp/km-loop-lim"))
@@ -103,7 +103,7 @@ test "loop: passo bloqueado por permissão com política abort -> skips restante
     assert(r.lastReport.outcomes[2].status == "skipped", "s3 nao executada")
 }
 
-test "loop: estado observável (fase/iteração/chamadas)" {
+test "loop: estado observável (fase/iteração/chamadas)", "unit" {
     var lp = loopFor("/tmp/km-loop1", true, false)
     var st0 = lp.state()
     assert(st0.iteration == 0, "inicial")

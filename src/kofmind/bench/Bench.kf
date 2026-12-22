@@ -80,7 +80,7 @@ String runBench(String dataRoot) {
     return out
 }
 
-test "bench executa e reporta" {
+test "bench executa e reporta", "unit" {
     var report = runBench(".")
     println(report)
     assert(report.contains("motor_ms_medio="), "relatório do motor")

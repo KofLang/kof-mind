@@ -146,7 +146,7 @@ Bool qualifies(List<SourceEvidence> ranked, Double minScore, Int minQuorum) {
     return countAgreeing(ranked, minScore) >= minQuorum
 }
 
-test "pesquisa: fonte fraca não passa o piso" {
+test "pesquisa: fonte fraca não passa o piso", "unit" {
     var h = ProviderHit("t", "http://blog.example.com/x", "nada")
     var e = evidenceFor(h, "", listOf("idempotencia", "mensageria"))
     println("RES coverage=" + String.valueOf(e.coverage) + " auth=" + String.valueOf(e.authority))
@@ -154,7 +154,7 @@ test "pesquisa: fonte fraca não passa o piso" {
     assert(e.authority < 0.5, "blog tem autoridade baixa")
 }
 
-test "pesquisa: fonte oficial pesa mais que blog" {
+test "pesquisa: fonte oficial pesa mais que blog", "unit" {
     var terms = listOf("idempotencia")
     var oficial = evidenceFor(ProviderHit("t", "https://ibge.gov.br/x", "idempotencia"), "", terms)
     var blog = evidenceFor(ProviderHit("t", "https://blog.example.com/x", "idempotencia"), "", terms)
@@ -162,7 +162,7 @@ test "pesquisa: fonte oficial pesa mais que blog" {
     assert(oficial.score > blog.score, "governo/conhecida pontua mais")
 }
 
-test "pesquisa: quórum decide com confiança e cita fontes" {
+test "pesquisa: quórum decide com confiança e cita fontes", "unit" {
     var terms = listOf("idempotencia")
     var ev: List<SourceEvidence> = listOf()
     ev.add(evidenceFor(ProviderHit("A", "https://pt.wikipedia.org/wiki/Idempotencia", "idempotencia significa"), "", terms))
@@ -174,7 +174,7 @@ test "pesquisa: quórum decide com confiança e cita fontes" {
     assert(r.answer.contains("confiança"), "declara confiança")
 }
 
-test "pesquisa: sem quórum NÃO responde (não chuta)" {
+test "pesquisa: sem quórum NÃO responde (não chuta)", "unit" {
     var terms = listOf("idempotencia")
     var ev: List<SourceEvidence> = listOf()
     ev.add(evidenceFor(ProviderHit("A", "https://pt.wikipedia.org/wiki/X", "idempotencia"), "", terms))
@@ -184,7 +184,7 @@ test "pesquisa: sem quórum NÃO responde (não chuta)" {
     assert(r.reason.contains("não encontrei"), "explica o motivo")
 }
 
-test "pesquisa: determinístico (ordem e desempate estáveis)" {
+test "pesquisa: determinístico (ordem e desempate estáveis)", "unit" {
     var terms = listOf("banco")
     var a = evidenceFor(ProviderHit("Z", "https://z.org/x", "banco"), "", terms)
     var b = evidenceFor(ProviderHit("A", "https://a.org/x", "banco"), "", terms)

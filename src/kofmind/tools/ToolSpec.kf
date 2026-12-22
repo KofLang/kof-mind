@@ -215,7 +215,7 @@ List<String> schemaKeys(Map<String, String> schema) {
     return out
 }
 
-test "registry registra e executa" {
+test "registry registra e executa", "unit" {
     var reg = ToolRegistry()
     reg.register(EchoTestTool())
     var r = reg.execute("echo_test", mapOf("text", "ola"))
@@ -223,7 +223,7 @@ test "registry registra e executa" {
     assert(r.output == "ola", "saída")
 }
 
-test "registry valida parâmetro obrigatório" {
+test "registry valida parâmetro obrigatório", "unit" {
     var reg = ToolRegistry()
     reg.register(EchoTestTool())
     var r = reg.execute("echo_test", mapOf())
@@ -231,14 +231,14 @@ test "registry valida parâmetro obrigatório" {
     assert(r.error.contains("obrigatorio ausente"), "mensagem")
 }
 
-test "registry falha ferramenta desconhecida" {
+test "registry falha ferramenta desconhecida", "unit" {
     var reg = ToolRegistry()
     var r = reg.execute("nao_existe", mapOf())
     assert(r.ok == false, "falha")
     assert(r.error.contains("desconhecida"), "mensagem")
 }
 
-test "discover por palavra da descrição" {
+test "discover por palavra da descrição", "unit" {
     var reg = ToolRegistry()
     reg.register(EchoTestTool())
     var found = reg.discover("ecoa texto")
@@ -261,7 +261,7 @@ class EchoTestTool implements MindTool {
     }
 }
 
-test "discover por palavra 'wikipedia' encontra a ferramenta" {
+test "discover por palavra 'wikipedia' encontra a ferramenta", "unit" {
     var reg = ToolRegistry()
     reg.register(WebSearchProbe())
     var found = reg.discover("wikipedia")

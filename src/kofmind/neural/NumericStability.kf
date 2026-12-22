@@ -38,7 +38,7 @@ Bool gruFinite(Gru g) {
     return true
 }
 
-test "clipping: norma do gradiente fica <= maxNorm" {
+test "clipping: norma do gradiente fica <= maxNorm", "unit" {
     var g = Gru(6, 8, 3)
     var xs: List<List<Double>> = listOf()
     xs.add(listOf(9.0, -7.0, 5.0, -3.0, 1.0, -1.0))
@@ -59,7 +59,7 @@ test "clipping: norma do gradiente fica <= maxNorm" {
     assert(gruFinite(g), "pesos finitos após clipping")
 }
 
-test "estabilidade: 200 épocas não produzem NaN/Inf" {
+test "estabilidade: 200 épocas não produzem NaN/Inf", "unit" {
     var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
     var c = IntentClassifier(24, 32, 2026)
     c.prepare(ds.examples)
@@ -75,7 +75,7 @@ test "estabilidade: 200 épocas não produzem NaN/Inf" {
     assert(pred == "greeting", "ainda classifica corretamente")
 }
 
-test "pesos realmente se movem (não só os de saída)" {
+test "pesos realmente se movem (não só os de saída)", "unit" {
     var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
     var c = IntentClassifier(16, 12, 77)
     c.prepare(ds.examples)

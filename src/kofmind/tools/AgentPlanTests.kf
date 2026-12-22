@@ -4,7 +4,7 @@ import kofmind.tools.AgentPlan
 
 // Testes da Fase C: Tool Selector determinístico e Planner estruturado.
 
-test "selector: intenção de diagnóstico de testes escolhe ferramentas certas" {
+test "selector: intenção de diagnóstico de testes escolhe ferramentas certas", "unit" {
     var i = Intention("investigate", "tests", "auth", "diagnose", "read+exec")
     var sel = selectTools(i)
     assert(sel.size >= 3, "selecao")
@@ -17,20 +17,20 @@ test "selector: intenção de diagnóstico de testes escolhe ferramentas certas"
     assert(ids.contains("shell"), "tem shell")
 }
 
-test "selector: explorar projeto" {
+test "selector: explorar projeto", "unit" {
     var i = Intention("explore", "project", "repo", "read", "read")
     var sel = selectTools(i)
     assert(sel.size == 3, "3 ferramentas")
     assert(sel[0].toolId == "repofs", "primeiro repofs")
 }
 
-test "selector: intenção desconhecida não escolhe nada (abstenção)" {
+test "selector: intenção desconhecida não escolhe nada (abstenção)", "unit" {
     var i = Intention("unknown", "none", "", "none", "read")
     var sel = selectTools(i)
     assert(sel.size == 0, "vazio")
 }
 
-test "plano: dependências válidas passam" {
+test "plano: dependências válidas passam", "unit" {
     var plan = buildPlan(Intention("explore", "project", "repo", "read", "read"), mapOf())
     var err = checkDependencies(plan.steps)
     assert(err.length() == 0, "ok")
@@ -38,14 +38,14 @@ test "plano: dependências válidas passam" {
     assert(plan.steps[1].dependsOn.contains("s1"), "s2 depende de s1")
 }
 
-test "plano: dependência inexistente é detectada" {
+test "plano: dependência inexistente é detectada", "unit" {
     var steps: List<PlanStepV2> = listOf()
     steps.add(PlanStepV2("a", "git", mapOf(), "x", listOf(), listOf("zz"), "e", "ok", "abort"))
     var err = checkDependencies(steps)
     assert(err.contains("zz"), "detecta")
 }
 
-test "plano: execução real explora projeto temporário" {
+test "plano: execução real explora projeto temporário", "unit" {
     Directory("/tmp/km-plan-explore/src").createDirectories()
     File("/tmp/km-plan-explore/src/Main.kf").writeText("String f() { return \"x\" }\n")
     var reg = ToolRegistry()
@@ -60,7 +60,7 @@ test "plano: execução real explora projeto temporário" {
     assert(report.outcomes[0].output.contains("Main.kf"), "listou")
 }
 
-test "plano: etapa sem permissão fica BLOQUEADA e dependente NAO EXECUTADA" {
+test "plano: etapa sem permissão fica BLOQUEADA e dependente NAO EXECUTADA", "unit" {
     var reg = ToolRegistry()
     reg.register(ShellTool("/tmp/km-plan-explore"))
     var rt = ToolRuntime(reg, ToolPolicy())
@@ -77,7 +77,7 @@ test "plano: etapa sem permissão fica BLOQUEADA e dependente NAO EXECUTADA" {
     assert(rep.outcomes[1].status == "skipped", "dependente nao executada")
 }
 
-test "plano: relatório diferencia concluída, falha, bloqueada, não executada" {
+test "plano: relatório diferencia concluída, falha, bloqueada, não executada", "unit" {
     var rep = PlanReport("x", listOf(
         StepOutcome("s1", true, "ok", "", "done"),
         StepOutcome("s2", false, "", "erro", "failed"),
@@ -91,7 +91,7 @@ test "plano: relatório diferencia concluída, falha, bloqueada, não executada"
     assert(txt.contains("INCOMPLETA"), "incompleta")
 }
 
-test "classificação de engenharia: por que os testes falham" {
+test "classificação de engenharia: por que os testes falham", "unit" {
     var i = classifyEngineering("descubra por que os testes de autenticacao estao falhando")
     println("ENG1=" + i.goal + " " + i.domain + " " + i.action)
     assert(i.domain == "tests", "tests")
@@ -99,19 +99,19 @@ test "classificação de engenharia: por que os testes falham" {
     assert(i.action == "diagnose", "diagnose")
 }
 
-test "classificação de engenharia: estado do git" {
+test "classificação de engenharia: estado do git", "unit" {
     var i = classifyEngineering("mostra o status do git e compara minha branch com a main")
     assert(i.domain == "git", "git")
     assert(i.goal == "inspect", "inspect")
 }
 
-test "classificação de engenharia: explorar projeto" {
+test "classificação de engenharia: explorar projeto", "unit" {
     var i = classifyEngineering("analisa esse projeto e me diz como ele esta organizado")
     assert(i.domain == "project", "project")
     assert(i.goal == "explore", "explore")
 }
 
-test "classificação de engenharia: executar testes tem plano" {
+test "classificação de engenharia: executar testes tem plano", "unit" {
     var i = classifyEngineering("executa os testes e verifica se alguma coisa regrediu")
     assert(i.domain == "tests", "tests")
     assert(i.action == "execute", "execute")

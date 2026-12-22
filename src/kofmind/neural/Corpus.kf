@@ -34,7 +34,7 @@ List<String> corpusTexts(List<CorpusDoc> docs) {
     return out
 }
 
-test "corpus real da wikipedia carrega" {
+test "corpus real da wikipedia carrega", "unit" {
     var docs = loadCorpus("data/corpus")
     assert(docs.size >= 10, "pelo menos 10 documentos")
     var total = 0
@@ -48,7 +48,7 @@ test "corpus real da wikipedia carrega" {
 // Sinal mensurável em corpus pequeno: um par que CO-OCORRE numa mesma
 // sentença (ex. "energia solar", "mmachado brasileiro") fica mais próximo
 // que um par aleatório. Medido: similaridade(par coocorrente) > similaridade(par não relacionado).
-test "w2v no corpus real: coocorrência supera par aleatório" {
+test "w2v no corpus real: coocorrência supera par aleatório", "unit" {
     var docs = loadCorpus("data/corpus")
     var texts = corpusTexts(docs)
     var t0 = time.now()

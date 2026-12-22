@@ -165,7 +165,7 @@ String formatReview(ReviewReport r, String fileName) {
     return out
 }
 
-test "revisor: detecta val como nome" {
+test "revisor: detecta val como nome", "unit" {
     var r = reviewCode("String f() {\n    var val = \"x\"\n    return val\n}\n", "f.kf")
     println("REV1 " + r.verdict)
     assert(r.verdict.contains("reprovado"), "reprova")
@@ -178,7 +178,7 @@ test "revisor: detecta val como nome" {
     assert(hasRule, "regra val")
 }
 
-test "revisor: detecta null literal" {
+test "revisor: detecta null literal", "unit" {
     var r = reviewCode("String f() {\n    var x = null\n    return \"\"\n}\n", "g.kf")
     var hasNull = false
     for (var f in r.findings) {
@@ -189,7 +189,7 @@ test "revisor: detecta null literal" {
     assert(hasNull, "regra null")
 }
 
-test "revisor: código limpo aprovado" {
+test "revisor: código limpo aprovado", "unit" {
     var clean = "String dobro(Int x) {\n    return String.valueOf(x * 2)\n}\n\ntest \"dobro\" {\n    assert(dobro(2) == \"4\", \"ok\")\n}\n"
     var r = reviewCode(clean, "limpo.kf")
     println("REV-CLEAN " + r.verdict)
@@ -197,7 +197,7 @@ test "revisor: código limpo aprovado" {
     assert(r.verdict == "aprovado", "aprovado")
 }
 
-test "revisor: aponta arquivo sem testes" {
+test "revisor: aponta arquivo sem testes", "unit" {
     var r = reviewCode("String a() {\n    return \"a\"\n}\n", "semtest.kf")
     var hasNoTests = false
     for (var f in r.findings) {
@@ -208,7 +208,7 @@ test "revisor: aponta arquivo sem testes" {
     assert(hasNoTests, "regra sem-testes")
 }
 
-test "revisor: formatReview produz relatório legível" {
+test "revisor: formatReview produz relatório legível", "unit" {
     var r = reviewCode("String f() {\n    var val = 1\n    return \"x\"\n}\n", "x.kf")
     var txt = formatReview(r, "x.kf")
     println(txt)

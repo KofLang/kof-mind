@@ -20,7 +20,7 @@ DialogueEngine apiBase() {
     return DialogueEngine(s, reg, AuditLog("/tmp/km-api1"), "mel")
 }
 
-test "api: sessão diferente tem memória separada" {
+test "api: sessão diferente tem memória separada", "unit" {
     var base = apiBase()
     var st = SessionTable(base)
     var a = st.forSession("alice")
@@ -34,7 +34,7 @@ test "api: sessão diferente tem memória separada" {
     assert(st.count() == 2, "2 sessões")
 }
 
-test "api: mesma sessão reutiliza o engine" {
+test "api: mesma sessão reutiliza o engine", "unit" {
     var st = SessionTable(apiBase())
     var a1 = st.forSession("carol")
     var a2 = st.forSession("carol")
@@ -45,7 +45,7 @@ test "api: mesma sessão reutiliza o engine" {
     assert(d == d2 && st.count() == 2, "default compartilhado")
 }
 
-test "api: authorized sem token configurado é aberto" {
+test "api: authorized sem token configurado é aberto", "unit" {
     // sem KOFMIND_API_TOKEN no ambiente: authorized() == true (não há header)
     var want = expectedToken()
     println("API-TOKEN=[" + want + "]")

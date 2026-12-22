@@ -35,7 +35,7 @@ DialogueEngine apprEng(String d) {
     return e
 }
 
-test "conversa: assisted pede aprovacao e nao grava antes" {
+test "conversa: assisted pede aprovacao e nao grava antes", "unit" {
     var e = apprEng("km-ca1")
     var r = e.respond("me ensina prompt injection")
     println("CA1 [" + r.intent + "] " + r.text.substring(0, math.min(100, r.text.length())))
@@ -44,7 +44,7 @@ test "conversa: assisted pede aprovacao e nao grava antes" {
     assert(r.text.contains("nada foi gravado"), "avisa")
 }
 
-test "conversa: 'sim' aprova e persiste" {
+test "conversa: 'sim' aprova e persiste", "unit" {
     var e = apprEng("km-ca2")
     e.respond("me ensina prompt injection")
     var r = e.respond("sim")
@@ -56,7 +56,7 @@ test "conversa: 'sim' aprova e persiste" {
     assert(q.text.contains("awaiting-approval") == false, "nao relata estado antigo")
 }
 
-test "conversa: 'não' descarta sem gravar" {
+test "conversa: 'não' descarta sem gravar", "unit" {
     var e = apprEng("km-ca3")
     e.respond("me ensina prompt injection")
     var r = e.respond("não")
@@ -66,7 +66,7 @@ test "conversa: 'não' descarta sem gravar" {
     assert(q.text.contains("Sim, aprendi") == false, "nada aprendido")
 }
 
-test "conversa: decisao indevida nao consome a pendencia" {
+test "conversa: decisao indevida nao consome a pendencia", "unit" {
     var e = apprEng("km-ca4")
     e.respond("me ensina prompt injection")
     var r = e.respond("talvez depois")

@@ -3,7 +3,7 @@ package kofmind.bench
 import kofmind.bench.AgenticBench
 
 // Teste da Fase H: benchmark real contra o repositório kof-mind.
-test "benchmark agentic: todas as tarefas reais passam" {
+test "benchmark agentic: todas as tarefas reais passam", "unit" {
     var out = runAgenticBench("/home/mel/kof-mind")
     println(out)
     assert(out.contains("9/9 PASS"), "todas as tarefas do benchmark passam")

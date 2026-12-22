@@ -82,7 +82,7 @@ class MemoryTool implements MindTool {
     }
 }
 
-test "ferramenta de memória lembra e busca" {
+test "ferramenta de memória lembra e busca", "unit" {
     var dir = "/tmp/kofmind-toolmem-test"
     Directory(dir).createDirectories()
     File(dir + "/memory.jsonl").delete()

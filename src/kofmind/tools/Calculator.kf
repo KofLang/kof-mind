@@ -222,28 +222,28 @@ Double parseAtom(List<String> tokens, List<Int> pos) {
     return parsed
 }
 
-test "calculadora precedência" {
+test "calculadora precedência", "unit" {
     var c = CalculatorTool()
     var r = c.run(mapOf("expression", "2 + 3 * 4"))
     assert(r.ok, "ok")
     assert(r.output == String.valueOf(14.0), "2+3*4=14")
 }
 
-test "calculadora parênteses e potência" {
+test "calculadora parênteses e potência", "unit" {
     var c = CalculatorTool()
     var r = c.run(mapOf("expression", "(2 + 3) ^ 2"))
     assert(r.ok, "ok")
     assert(r.output == String.valueOf(25.0), "(2+3)^2=25")
 }
 
-test "calculadora palavras" {
+test "calculadora palavras", "unit" {
     var c = CalculatorTool()
     var r = c.run(mapOf("expression", "234 multiplicado por 18"))
     assert(r.ok, "ok")
     assert(r.output == String.valueOf(4212.0), "234*18=4212")
 }
 
-test "calculadora funções e erros" {
+test "calculadora funções e erros", "unit" {
     var c = CalculatorTool()
     assert(c.run(mapOf("expression", "sqrt(16)")).output == String.valueOf(4.0), "sqrt")
     assert(c.run(mapOf("expression", "1/0")).ok == false, "div zero falha")
@@ -251,7 +251,7 @@ test "calculadora funções e erros" {
     assert(evalExpr("abc").error.length() > 0, "erro exposto")
 }
 
-test "calculadora negativa e mod" {
+test "calculadora negativa e mod", "unit" {
     var c = CalculatorTool()
     assert(c.run(mapOf("expression", "-5 + 3")).output == String.valueOf(-2.0), "-5+3")
     assert(c.run(mapOf("expression", "17 % 5")).output == String.valueOf(2.0), "17%5")

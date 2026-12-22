@@ -19,7 +19,7 @@ String splitFingerprint(Split s) {
     return String.valueOf(s.train.size()) + "/" + String.valueOf(s.dev.size()) + "#" + String.valueOf(h)
 }
 
-test "ABLACAO: BPTT off vs on, mesma divisão" {
+test "ABLACAO: BPTT off vs on, mesma divisão", "unit" {
     var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
     var split = splitDataset(ds.examples, 5)
     println("ABLACAO fingerprint=" + splitFingerprint(split))

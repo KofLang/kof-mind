@@ -181,34 +181,34 @@ LlmProvider pickLlmProvider() {
     return OfflineProvider()
 }
 
-test "offline sem chave" {
+test "offline sem chave", "unit" {
     var p = OfflineProvider()
     assert(p.available() == false, "offline")
     assert(p.ask("oi").available == false, "resposta honesta")
 }
 
-test "gemini sem chave reporta indisponível" {
+test "gemini sem chave reporta indisponível", "unit" {
     var g = GeminiProvider("", false)
     assert(g.available() == false, "sem chave")
     var r = g.ask("oi")
     assert(r.available == false, "não finge")
 }
 
-test "corpo gemini é json válido e escapa" {
+test "corpo gemini é json válido e escapa", "unit" {
     var body = geminiBody("olá \"mundo\"\nlinha", true)
     assert(body.contains("google_search"), "grounding ligado")
     assert(body.contains("olá \\\"mundo\\\""), "aspas escapadas")
     assert(body.contains("\\n"), "newline escapado")
 }
 
-test "parse da resposta gemini" {
+test "parse da resposta gemini", "unit" {
     var raw = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Paris é a capital.\"}]},\"groundingMetadata\":{\"groundingChunks\":[{\"web\":{\"uri\":\"https://pt.wikipedia.org/wiki/Paris\"}}]}}]}"
     var r = parseGemini(raw)
     assert(r.text == "Paris é a capital.", "texto")
     assert(r.sources.contains("wikipedia.org"), "fontes")
 }
 
-test "seleção de provedor offline sem chave" {
+test "seleção de provedor offline sem chave", "unit" {
     var p = pickLlmProvider()
     assert(p.name() == "offline", "offline por padrão")
 }

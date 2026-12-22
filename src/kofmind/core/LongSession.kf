@@ -93,7 +93,7 @@ String topicOf(String userText) {
     return s
 }
 
-test "sessão longa compacta e preserva a janela recente" {
+test "sessão longa compacta e preserva a janela recente", "unit" {
     var ctx = ConversationContext("mel")
     var i = 0
     while (i < 30) {
@@ -112,7 +112,7 @@ test "sessão longa compacta e preserva a janela recente" {
     assert(ctx.recentUser[5].contains("29"), "último turno preservado")
 }
 
-test "sessão curta não compacta" {
+test "sessão curta não compacta", "unit" {
     var ctx = ConversationContext("mel")
     ctx.addUser("oi")
     ctx.addAssistant("olá")

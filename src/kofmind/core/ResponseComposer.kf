@@ -81,14 +81,14 @@ String goalForIntent(String intent) {
     return "responder"
 }
 
-test "plano: compositor monta só as partes presentes" {
+test "plano: compositor monta só as partes presentes", "unit" {
     var p = planOf("ask", "responder")
     p = withDirect(p, "Paris.")
     var s = composeResponse(p)
     assert(s == "Paris.", "só a resposta direta")
 }
 
-test "plano: com explicação e exemplo, blocos separados" {
+test "plano: com explicação e exemplo, blocos separados", "unit" {
     var p = planOf("teach_request", "ensinar")
     p = withDirect(p, "Java roda na JVM.")
     var p2 = ResponsePlan(p.intent, p.communicativeGoal, p.directAnswer, "É tipada.", "int x = 1;", "", "", "Quer seguir?", "didactic", 0.9, "aula")
@@ -99,7 +99,7 @@ test "plano: com explicação e exemplo, blocos separados" {
     assert(s.contains("Quer seguir?"), "próximo passo")
 }
 
-test "plano: determinístico (mesmo plano, mesmo texto)" {
+test "plano: determinístico (mesmo plano, mesmo texto)", "unit" {
     var p = planOf("ask", "x")
     p = withDirect(p, "a")
     assert(composeResponse(p) == composeResponse(p), "igual")

@@ -34,7 +34,7 @@ Seq2Seq buildToy(Int epochs) {
     return m
 }
 
-test "seq2seq: vocabulário fecha perguntas e respostas" {
+test "seq2seq: vocabulário fecha perguntas e respostas", "unit" {
     var v = WordVocab()
     for (var q in toyQA()) {
         v.observeAll(q.q)
@@ -47,7 +47,7 @@ test "seq2seq: vocabulário fecha perguntas e respostas" {
 // MEDIDO: com 6 pares o modelo acerta 0-0.33 (arquitetura sem atenção,
 // capacidade limitada). Este teste trava a REALIDADE medida, não uma meta.
 // Modelo maior/atenção é o próximo experimento, não uma promessa.
-test "seq2seq: aprende ao menos um par do conjunto toy" {
+test "seq2seq: aprende ao menos um par do conjunto toy", "unit" {
     var m = buildToy(300)
     var pairs: List<SeqPair> = listOf()
     for (var q in toyQA()) {
@@ -61,7 +61,7 @@ test "seq2seq: aprende ao menos um par do conjunto toy" {
     assert(g.length() > 0 || acc > 0.0, "o decoder gera texto (não vazio)")
 }
 
-test "seq2seq: um único par é aprendido exatamente" {
+test "seq2seq: um único par é aprendido exatamente", "unit" {
     var v = WordVocab()
     v.observeAll("oi")
     v.observeAll("ola")
@@ -74,7 +74,7 @@ test "seq2seq: um único par é aprendido exatamente" {
     assert(g == "ola", "com um par, o seq2seq gera a resposta certa")
 }
 
-test "seq2seq gerado é DIFERENTE do template (texto produzido pelo modelo)" {
+test "seq2seq gerado é DIFERENTE do template (texto produzido pelo modelo)", "unit" {
     var m = buildToy(200)
     var g = m.generate("tchau", 10)
     println("SEQ 'tchau' -> [" + g + "]")

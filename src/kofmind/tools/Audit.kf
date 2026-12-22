@@ -70,7 +70,7 @@ String truncateText(String s, Int maxChars) {
     return s.substring(0, maxChars) + "..."
 }
 
-test "audit registra e conta" {
+test "audit registra e conta", "unit" {
     var log = AuditLog("/tmp/kofmind-audit-test")
     File("/tmp/kofmind-audit-test/audit.jsonl").delete()
     log.logCall("calculator", true, "2+2=4")

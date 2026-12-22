@@ -141,13 +141,13 @@ Int intOf(String body, String key) {
     return math.parseIntOrDefault(fieldOf(body, key), 0)
 }
 
-test "campo string com escape" {
+test "campo string com escape", "unit" {
     var body = "{\"text\":\"olá \\\"mundo\\\"\",\"n\":3}"
     assert(fieldOf(body, "text") == "olá \"mundo\"", "escape")
     assert(intOf(body, "n") == 3, "int")
 }
 
-test "campo unicode e booleano" {
+test "campo unicode e booleano", "unit" {
     var body = "{\"t\":\"Fran\\u00e7a\",\"ok\":true,\"c\":0.75,\"ts\":1797}"
     assert(fieldOf(body, "t") == "França", "unicode")
     assert(boolOf(body, "ok"), "bool")
@@ -155,7 +155,7 @@ test "campo unicode e booleano" {
     assert(longOf(body, "ts") == 1797L, "long")
 }
 
-test "campo ausente" {
+test "campo ausente", "unit" {
     assert(fieldOf("{\"a\":\"1\"}", "b") == "", "ausente")
     assert(boolOf("{\"a\":\"1\"}", "b") == false, "bool ausente")
 }

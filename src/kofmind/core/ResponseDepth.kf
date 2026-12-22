@@ -260,7 +260,7 @@ String addSection(String acc, String part) {
     return acc + "\n\n" + trimmed
 }
 
-test "profundidade: perfil padrao do pedido" {
+test "profundidade: perfil padrao do pedido", "unit" {
     var p = defaultResponseProfile()
     assert(p.defaultDetailLevel == "detailed", "detailed")
     assert(p.minimumAnswerCompleteness == 0.80, "0.80")
@@ -268,43 +268,43 @@ test "profundidade: perfil padrao do pedido" {
     assert(validateResponseProfile(p).length() == 0, "valido")
 }
 
-test "profundidade: valida perfis invalidos" {
+test "profundidade: valida perfis invalidos", "unit" {
     var bad = ResponseProfile("enorme", 0.8, 6000, true, true, true, true, true, true, true, true, 0.75)
     assert(validateResponseProfile(bad).contains("defaultDetailLevel"), "nivel")
     var bad2 = ResponseProfile("detailed", 1.5, 6000, true, true, true, true, true, true, true, true, 0.75)
     assert(validateResponseProfile(bad2).contains("minimumAnswerCompleteness"), "completude")
 }
 
-test "profundidade: pedido explicito vence" {
+test "profundidade: pedido explicito vence", "unit" {
     var p = defaultResponseProfile()
     assert(chooseDepth("explique a fotossintese em detalhes", "teach_request", false, p).number == 3, "em detalhes")
     assert(chooseDepth("resuma a primeira guerra", "ask", false, p).number == 1, "resuma")
 }
 
-test "profundidade: comparacao vai para comprehensive" {
+test "profundidade: comparacao vai para comprehensive", "unit" {
     var p = defaultResponseProfile()
     var d = chooseDepth("compare REST e GraphQL", "comparison", false, p)
     assert(d.number == 4, "comprehensive")
     assert(d.reason == "pergunta analitica", "motivo")
 }
 
-test "profundidade: causa e mecanismo vao para detailed" {
+test "profundidade: causa e mecanismo vao para detailed", "unit" {
     var p = defaultResponseProfile()
     assert(chooseDepth("por que o ceu e azul", "causal", false, p).number == 3, "causal")
     assert(chooseDepth("como funciona uma bateria", "mechanism", false, p).number == 3, "mecanismo")
 }
 
-test "profundidade: factual simples vai para explained" {
+test "profundidade: factual simples vai para explained", "unit" {
     var p = defaultResponseProfile()
     assert(chooseDepth("qual a capital da australia", "ask", false, p).number == 2, "factual")
 }
 
-test "profundidade: pesquisa vai para research" {
+test "profundidade: pesquisa vai para research", "unit" {
     var p = defaultResponseProfile()
     assert(chooseDepth("qual a capital da australia", "ask", true, p).number == 5, "research")
 }
 
-test "compositor: direct mostra so a resposta" {
+test "compositor: direct mostra so a resposta", "unit" {
     var p = defaultResponseProfile()
     var a = faWithDirect(faEmptyAnswer("direct"), "Paris.")
     a = faWithMechanism(a, "E a capital da Franca.")
@@ -312,7 +312,7 @@ test "compositor: direct mostra so a resposta" {
     assert(out == "Paris.", "so a resposta direta")
 }
 
-test "compositor: detailed monta as secoes presentes" {
+test "compositor: detailed monta as secoes presentes", "unit" {
     var p = defaultResponseProfile()
     var a = faWithDirect(faEmptyAnswer("detailed"), "A fotossintese converte luz em energia quimica.")
     a = faWithConcepts(a, "Conceitos: clorofila, luz, ATP.")
@@ -328,7 +328,7 @@ test "compositor: detailed monta as secoes presentes" {
     assert(out.contains("Limitacao:"), "limitacao")
 }
 
-test "compositor: comprehensive inclui comparacao mas nao fontes sem pesquisa" {
+test "compositor: comprehensive inclui comparacao mas nao fontes sem pesquisa", "unit" {
     var p = defaultResponseProfile()
     var a = faWithDirect(faEmptyAnswer("comprehensive"), "REST e GraphQL diferem no modelo de consulta.")
     a = faWithComparison(a, "REST: recursos fixos; GraphQL: cliente escolhe campos.")
@@ -338,7 +338,7 @@ test "compositor: comprehensive inclui comparacao mas nao fontes sem pesquisa" {
     assert(out.contains("Ressalva"), "ressalva")
 }
 
-test "compositor: nao repete secao identica" {
+test "compositor: nao repete secao identica", "unit" {
     var p = defaultResponseProfile()
     var a = faWithDirect(faEmptyAnswer("detailed"), "Texto unico.")
     a = faWithMechanism(a, "Texto unico.")
@@ -346,7 +346,7 @@ test "compositor: nao repete secao identica" {
     assert(out == "Texto unico.", "sem repeticao de secao")
 }
 
-test "compositor: corte explicito respeita o limite" {
+test "compositor: corte explicito respeita o limite", "unit" {
     var p = ResponseProfile("detailed", 0.8, 200, true, true, true, true, true, true, true, true, 0.75)
     var big = ""
     var i = 0

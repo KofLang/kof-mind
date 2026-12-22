@@ -24,7 +24,7 @@ DialogueEngine citationEngine() {
     return eng
 }
 
-test "pesquisa cita a fonte e a URL" {
+test "pesquisa cita a fonte e a URL", "network" {
     var eng = citationEngine()
     var r = eng.respond("pesquise fotossíntese")
     println("CITE-1=" + r.text.substring(0, 80))
@@ -33,7 +33,7 @@ test "pesquisa cita a fonte e a URL" {
     assert(r.text.contains("Fotoss"), "tem o assunto")
 }
 
-test "resposta à pergunta desconhecida cita Wikipédia" {
+test "resposta à pergunta desconhecida cita Wikipédia", "network" {
     var eng = citationEngine()
     var r = eng.respond("Quem foi Ada Lovelace?")
     println("CITE-2=" + r.text.substring(0, 70))

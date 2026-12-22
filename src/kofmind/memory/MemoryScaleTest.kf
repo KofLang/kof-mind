@@ -8,7 +8,7 @@ import kofmind.runtime.Fs
 // e todas as linhas são parseadas. Este teste trava a escala para a troca por
 // banco de dados (fase 8, pedido do mantenedor).
 
-test "carga de memória: 5000 entradas" {
+test "carga de memória: 5000 entradas", "unit" {
     var dir = "/tmp/km-scale"
     Directory(dir).createDirectories()
     deleteIfExists(dir + "/memory.jsonl")
@@ -29,7 +29,7 @@ test "carga de memória: 5000 entradas" {
     assert(s2.count() == 5000, "carregou tudo")
 }
 
-test "busca seletiva sobre 5000 entradas (índice)" {
+test "busca seletiva sobre 5000 entradas (índice)", "unit" {
     var s = MemoryStore("/tmp/km-scale")
     s.load()
     var t0 = time.now()
@@ -39,7 +39,7 @@ test "busca seletiva sobre 5000 entradas (índice)" {
     assert(hits.size > 0, "achou")
 }
 
-test "busca difusa sobre 5000 entradas (pior caso)" {
+test "busca difusa sobre 5000 entradas (pior caso)", "unit" {
     var s = MemoryStore("/tmp/km-scale")
     s.load()
     var t0 = time.now()

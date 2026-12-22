@@ -383,45 +383,45 @@ String extractEntity(String raw, List<String> tokens) {
     return joinWords(kept)
 }
 
-test "classifica saudação" {
+test "classifica saudação", "unit" {
     var t = tokenize(normalize("Olá! Tudo bem?"))
     var i = classifyIntent(normalize("Olá! Tudo bem?"), t)
     assert(i.name == "greeting", "greeting")
 }
 
-test "classifica identidade" {
+test "classifica identidade", "unit" {
     var s = "Quem é você?"
     var i = classifyIntent(normalize(s), tokenize(normalize(s)))
     assert(i.name == "identity", "identity")
 }
 
-test "classifica aprender com cauda" {
+test "classifica aprender com cauda", "unit" {
     var s = "Aprenda que a velocidade da luz é 300 mil km por segundo"
     var i = classifyIntent(normalize(s), tokenize(normalize(s)))
     assert(i.name == "learn", "learn")
     assert(i.entities.contains("velocidade"), "entidade velocidade")
 }
 
-test "classifica comando de cálculo" {
+test "classifica comando de cálculo", "unit" {
     var s = "Calcule 234 multiplicado por 18"
     var i = classifyIntent(normalize(s), tokenize(normalize(s)))
     assert(i.name == "act:calculator", "calculator")
     assert(i.entities.contains("234"), "número na cauda")
 }
 
-test "classifica pesquisa" {
+test "classifica pesquisa", "unit" {
     var s = "Pesquise na internet quem inventou o rádio"
     var i = classifyIntent(normalize(s), tokenize(normalize(s)))
     assert(i.name == "research", "research")
 }
 
-test "classifica pergunta" {
+test "classifica pergunta", "unit" {
     var s = "Qual é a capital da França?"
     var i = classifyIntent(normalize(s), tokenize(normalize(s)))
     assert(i.name == "ask", "ask")
 }
 
-test "classifica afirmação fato" {
+test "classifica afirmação fato", "unit" {
     var s = "A água ferve a 100 graus"
     var i = classifyIntent(normalize(s), tokenize(normalize(s)))
     assert(i.name == "fact", "fact")

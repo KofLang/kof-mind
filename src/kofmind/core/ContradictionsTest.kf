@@ -22,7 +22,7 @@ DialogueEngine contradictionEngine(String d) {
 }
 
 // mesma pergunta + mesmo sujeito + predicado DIFERENTE = contradição explícita
-test "contradição: avisa que troca o fato antigo" {
+test "contradição: avisa que troca o fato antigo", "unit" {
     var eng = contradictionEngine("km-contra1")
     eng.respond("Aprenda que a capital da França é Paris")
     var r = eng.respond("Aprenda que a capital da França é Lyon")
@@ -30,7 +30,7 @@ test "contradição: avisa que troca o fato antigo" {
     assert(r.text.contains("contradi") || r.text.contains("antes") || r.text.contains("substitu"), "avisa a troca")
 }
 
-test "contradição: a resposta passa a ser o fato novo" {
+test "contradição: a resposta passa a ser o fato novo", "unit" {
     var eng = contradictionEngine("km-contra2")
     eng.respond("Aprenda que a capital da França é Paris")
     eng.respond("Aprenda que a capital da França é Lyon")
@@ -40,7 +40,7 @@ test "contradição: a resposta passa a ser o fato novo" {
     assert(q.text.contains("paris") == false, "não repete o antigo")
 }
 
-test "contradição: fato antigo é marcado como hipótese (não apagado)" {
+test "contradição: fato antigo é marcado como hipótese (não apagado)", "unit" {
     var eng = contradictionEngine("km-contra3")
     eng.respond("Aprenda que a capital da França é Paris")
     eng.respond("Aprenda que a capital da França é Lyon")
@@ -53,7 +53,7 @@ test "contradição: fato antigo é marcado como hipótese (não apagado)" {
     assert(dup, "Paris virou hipótese com procedência preservada")
 }
 
-test "sem contradição: dois fatos diferentes convivem" {
+test "sem contradição: dois fatos diferentes convivem", "unit" {
     var eng = contradictionEngine("km-contra4")
     eng.respond("Aprenda que a capital da França é Paris")
     var r = eng.respond("Aprenda que a capital da Alemanha é Berlim")
@@ -62,7 +62,7 @@ test "sem contradição: dois fatos diferentes convivem" {
     assert(q.text.contains("berlim"), "Alemanha ok")
 }
 
-test "contradição: expressão afirmativa também detecta" {
+test "contradição: expressão afirmativa também detecta", "unit" {
     var eng = contradictionEngine("km-contra5")
     eng.respond("A capital da Itália é Roma")
     var r = eng.respond("A capital da Itália é Milão")
@@ -70,7 +70,7 @@ test "contradição: expressão afirmativa também detecta" {
     assert(r.text.contains("contradi") || r.text.contains("substitu") || r.text.contains("antes"), "detecta no fato afirmado")
 }
 
-test "sujeito composto com 'do' interno é preservado e recuperado" {
+test "sujeito composto com 'do' interno é preservado e recuperado", "unit" {
     var eng = contradictionEngine("km-contra6")
     var l = eng.respond("Aprenda que a capital do estado de Pernambuco é Recife")
     assert(l.text.contains("estado"), "mantém 'estado'")
@@ -79,7 +79,7 @@ test "sujeito composto com 'do' interno é preservado e recuperado" {
     assert(q.text.contains("recife"), "recupera pelo sujeito composto")
 }
 
-test "falha de pesquisa não inventa resposta" {
+test "falha de pesquisa não inventa resposta", "unit" {
     var eng = contradictionEngine("km-contra7")
     // host inválido via store isolado: o engine sem tool de pesquisa responde honesto
     var r = eng.respond("Qual é a capital de Marte?")

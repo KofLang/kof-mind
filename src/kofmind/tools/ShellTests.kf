@@ -12,7 +12,7 @@ ShellTool shTool() {
     return ShellTool("/home/mel/kof-mind")
 }
 
-test "shell: classifica binários" {
+test "shell: classifica binários", "unit" {
     var t = shTool()
     assert(t.classify("ls") == "read", "ls read")
     assert(t.classify("git") == "denied", "git fora da allowlist do shell")
@@ -21,7 +21,7 @@ test "shell: classifica binários" {
     assert(t.classify("curl") == "denied", "desconhecido negado")
 }
 
-test "shell: executa leitura real (ls) e devolve exit/stdout" {
+test "shell: executa leitura real (ls) e devolve exit/stdout", "unit" {
     var t = shTool()
     var r = t.run(mapOf("action", "run", "cmd", "ls", "args", "src"))
     assert(r.ok, "ok")
@@ -29,28 +29,28 @@ test "shell: executa leitura real (ls) e devolve exit/stdout" {
     assert(r.output.contains("kofmind"), "lista src")
 }
 
-test "shell: argv com metacaractere não é interpretado" {
+test "shell: argv com metacaractere não é interpretado", "unit" {
     var t = shTool()
     var r = t.run(mapOf("action", "run", "cmd", "echo", "args", "a b|c && d"))
     assert(r.ok, "ok")
     assert(r.output.contains("a b|c && d"), "metacaractere sobreviveu como dado")
 }
 
-test "shell: comando fora da allowlist é recusado" {
+test "shell: comando fora da allowlist é recusado", "unit" {
     var t = shTool()
     var r = t.run(mapOf("action", "run", "cmd", "curl", "args", "http://x"))
     assert(r.ok == false, "negado")
     assert(r.error.contains("allowlist"), "motivo")
 }
 
-test "shell: destrutivo é bloqueado" {
+test "shell: destrutivo é bloqueado", "unit" {
     var t = shTool()
     var r = t.run(mapOf("action", "run", "cmd", "rm", "args", "-rf src"))
     assert(r.ok == false, "bloqueado")
     assert(r.error.contains("destrutivo"), "motivo")
 }
 
-test "shell: cwd fora do workspace é recusado" {
+test "shell: cwd fora do workspace é recusado", "unit" {
     var t = shTool()
     var r = t.run(mapOf("action", "run", "cmd", "ls", "cwd", "../.."))
     assert(r.ok == false, "recusado")
@@ -58,7 +58,7 @@ test "shell: cwd fora do workspace é recusado" {
     assert(r2.ok == false, "absoluto recusado")
 }
 
-test "shell: env reporta workspace e ambiente" {
+test "shell: env reporta workspace e ambiente", "unit" {
     var t = shTool()
     var r = t.run(mapOf("action", "env"))
     assert(r.ok, "ok")
@@ -66,7 +66,7 @@ test "shell: env reporta workspace e ambiente" {
     assert(r.output.contains("HOME="), "HOME")
 }
 
-test "shell: exit code diferente de zero é falha honesta" {
+test "shell: exit code diferente de zero é falha honesta", "unit" {
     var t = shTool()
     var r = t.run(mapOf("action", "run", "cmd", "ls", "args", "nao_existe_xyz"))
     assert(r.ok == false, "falhou")

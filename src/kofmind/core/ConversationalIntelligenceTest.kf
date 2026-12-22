@@ -13,20 +13,20 @@ CommunicationAct actOf(String s, String activity) {
     return interpretAct(n, ruled, activity)
 }
 
-test "ato: 'me ensina java' é pedido de ensino, não anotação" {
+test "ato: 'me ensina java' é pedido de ensino, não anotação", "unit" {
     var a = actOf("cara me ensina java", "")
     println("ACT1=" + a.intent + " subj=" + a.subject)
     assert(a.intent == "teach_request", "teach_request")
     assert(a.subject.contains("java"), "assunto java")
 }
 
-test "ato: 'quero aprender java' é ensino, não armazenamento" {
+test "ato: 'quero aprender java' é ensino, não armazenamento", "unit" {
     var a = actOf("quero aprender java", "")
     assert(a.intent == "teach_request", "teach_request")
     assert(a.subject.contains("java"), "assunto")
 }
 
-test "ato: 'aprenda java' sem complemento factual é ensino, não memória" {
+test "ato: 'aprenda java' sem complemento factual é ensino, não memória", "unit" {
     // regra: o verbo só armazena com complemento factual ("aprenda que ...")
     var a = actOf("aprenda java", "")
     println("ACT3=" + a.intent + " subj=" + a.subject)
@@ -34,43 +34,43 @@ test "ato: 'aprenda java' sem complemento factual é ensino, não memória" {
     assert(a.intent != "learn", "não é armazenamento")
 }
 
-test "ato: 'aprenda que java é uma linguagem' é armazenamento" {
+test "ato: 'aprenda que java é uma linguagem' é armazenamento", "unit" {
     var a = actOf("aprenda que java é uma linguagem de programação", "")
     assert(a.intent == "learn", "learn")
 }
 
-test "ato: 'guarde que eu trabalho com java' é armazenamento" {
+test "ato: 'guarde que eu trabalho com java' é armazenamento", "unit" {
     var a = actOf("guarde que eu trabalho com java", "")
     assert(a.intent == "learn", "learn")
 }
 
-test "ato: 'explique java' e 'me explica java' são explicação" {
+test "ato: 'explique java' e 'me explica java' são explicação", "unit" {
     assert(actOf("explique java", "").intent == "teach_request", "explique")
     assert(actOf("me explica java", "").intent == "teach_request", "me explica")
 }
 
-test "ato: correção com re-pedido mantém ensino" {
+test "ato: correção com re-pedido mantém ensino", "unit" {
     var a = actOf("mas quero que você me ensine", "teaching")
     println("ACT7=" + a.intent)
     assert(a.intent == "teach_request", "continua ensino")
     assert(a.secondary.contains("correction"), "marca correção")
 }
 
-test "ato: 'continua' com aula ativa continua a lição" {
+test "ato: 'continua' com aula ativa continua a lição", "unit" {
     assert(actOf("continua", "teaching").intent == "continue_lesson", "continua")
     assert(actOf("continua", "").intent == "clarification", "sem atividade pede contexto")
 }
 
-test "ato: 'não entendi' durante aula é clarify_concept" {
+test "ato: 'não entendi' durante aula é clarify_concept", "unit" {
     assert(actOf("não entendi", "teaching").intent == "clarify_concept", "clarify")
 }
 
-test "ato: 'tristeza' é declaração emocional, não assunto desconhecido" {
+test "ato: 'tristeza' é declaração emocional, não assunto desconhecido", "unit" {
     var a = actOf("tristeza", "")
     assert(a.intent == "emotional_disclosure", "emocional")
 }
 
-test "ato: 'me ensina java e depois me passa um exercício' tem secundária practice" {
+test "ato: 'me ensina java e depois me passa um exercício' tem secundária practice", "unit" {
     var a = actOf("me ensina java e depois me passa um exercício", "")
     assert(a.intent == "teach_request", "principal")
     assert(a.secondary.contains("practice"), "secundária")

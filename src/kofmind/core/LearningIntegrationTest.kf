@@ -34,7 +34,7 @@ DialogueEngine learnEng(String d) {
     return e
 }
 
-test "fluxo 15: me ensina prompt injection pesquisa e sintetiza" {
+test "fluxo 15: me ensina prompt injection pesquisa e sintetiza", "unit" {
     var e = learnEng("km-li1")
     var r = e.respond("me ensina prompt injection")
     println("LI1 [" + r.intent + "] " + r.text.substring(0, math.min(90, r.text.length())))
@@ -43,7 +43,7 @@ test "fluxo 15: me ensina prompt injection pesquisa e sintetiza" {
     assert(r.text.contains("Aprendi") || r.text.contains("aprendi"), "sintese")
 }
 
-test "fluxo 15: ja aprendeu le o registro do assunto" {
+test "fluxo 15: ja aprendeu le o registro do assunto", "unit" {
     var e = learnEng("km-li3")
     e.respond("me ensina prompt injection")
     var r = e.respond("ja aprendeu?")
@@ -54,7 +54,7 @@ test "fluxo 15: ja aprendeu le o registro do assunto" {
     assert(r.text.contains("Ainda não aprendi") == false, "nao nega o que aprendeu")
 }
 
-test "fluxo 15: assunto desconhecido sem fontes e honesto" {
+test "fluxo 15: assunto desconhecido sem fontes e honesto", "unit" {
     var dir = "/tmp/km-li4-" + String.valueOf(time.now())
     Directory(dir).createDirectories()
     deleteIfExists(dir + "/memory.jsonl")
@@ -73,7 +73,7 @@ test "fluxo 15: assunto desconhecido sem fontes e honesto" {
     assert(s.byKind("knowledge").size == 0, "nada salvo")
 }
 
-test "status: nunca diz 'aprendi' quando nao conseguiu" {
+test "status: nunca diz 'aprendi' quando nao conseguiu", "unit" {
     var dir = "/tmp/km-li6-" + String.valueOf(time.now())
     Directory(dir).createDirectories()
     deleteIfExists(dir + "/memory.jsonl")
@@ -93,7 +93,7 @@ test "status: nunca diz 'aprendi' quando nao conseguiu" {
     assert(r.text.contains("Tentei aprender") || r.text.contains("Ainda não aprendi"), "honesto")
 }
 
-test "sem motor de aprendizagem, licao local preservada" {
+test "sem motor de aprendizagem, licao local preservada", "unit" {
     var dir = "/tmp/km-li5-" + String.valueOf(time.now())
     Directory(dir).createDirectories()
     deleteIfExists(dir + "/memory.jsonl")

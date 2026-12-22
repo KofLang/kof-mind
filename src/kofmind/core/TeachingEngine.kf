@@ -194,7 +194,7 @@ class TeachingEngine {
     }
 }
 
-test "ensino: java tem roteiro com passo 0 e avança" {
+test "ensino: java tem roteiro com passo 0 e avança", "unit" {
     var te = TeachingEngine()
     assert(te.stepCount("java") >= 5, "roteiro de java")
     var p0 = te.lesson("java", 0)
@@ -205,14 +205,14 @@ test "ensino: java tem roteiro com passo 0 e avança" {
     assert(p1.contains("int idade"), "variaveis")
 }
 
-test "ensino: assunto sem roteiro diz o limite e oferece pesquisa" {
+test "ensino: assunto sem roteiro diz o limite e oferece pesquisa", "unit" {
     var te = TeachingEngine()
     var r = te.lesson("fotossintese", 0)
     assert(r.contains("pesquisar"), "oferece pesquisa")
     assert(r.contains("lição montada") || r.contains("licao montada"), "explica limite")
 }
 
-test "ensino: clarify reformula sem repetir o texto original" {
+test "ensino: clarify reformula sem repetir o texto original", "unit" {
     var te = TeachingEngine()
     var a = te.lesson("java", 1)
     var b = te.clarify("java", 1)
@@ -220,7 +220,7 @@ test "ensino: clarify reformula sem repetir o texto original" {
     assert(b.contains("uma frase") || b.contains("Vamos com calma"), "reformula")
 }
 
-test "ensino: exercício usa o passo atual" {
+test "ensino: exercício usa o passo atual", "unit" {
     var te = TeachingEngine()
     var ex = te.exercise("java", 2)
     assert(ex.contains("Exercício de java"), "titulo")

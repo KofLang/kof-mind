@@ -13,64 +13,64 @@ CommunicationAct actB(String s, String activity) {
     return interpretAct(n, ruled, activity)
 }
 
-test "B3: 'árvore binária de busca' não é pesquisa" {
+test "B3: 'árvore binária de busca' não é pesquisa", "unit" {
     var n = normalize("o que é uma árvore binária de busca?")
     var i = classifyIntent(n, tokenize(n))
     assert(i.name != "research", "nao sequestra o assunto")
     assert(i.name == "ask", "pergunta")
 }
 
-test "B3: 'pesquise' no início continua pesquisa" {
+test "B3: 'pesquise' no início continua pesquisa", "unit" {
     var i = classifyIntent(normalize("pesquise energia solar"), tokenize(normalize("pesquise energia solar")))
     assert(i.name == "research", "pesquisa")
     var i2 = classifyIntent(normalize("entao pesquise sobre nginx"), tokenize(normalize("entao pesquise sobre nginx")))
     assert(i2.name == "research", "conector")
 }
 
-test "B2: comparação é ato próprio" {
+test "B2: comparação é ato próprio", "unit" {
     var a = actB("compare REST e GraphQL", "")
     println("BF1=" + a.intent)
     assert(a.intent == "comparison", "comparison")
 }
 
-test "B2: causalidade é ato próprio" {
+test "B2: causalidade é ato próprio", "unit" {
     assert(actB("por que o céu é azul?", "").intent == "causal", "por que")
     assert(actB("o que causa a chuva ácida?", "").intent == "causal", "causa")
 }
 
-test "B2: como fazer é ato próprio" {
+test "B2: como fazer é ato próprio", "unit" {
     assert(actB("como configurar um servidor nginx?", "").intent == "howto", "configurar")
     assert(actB("como fazer um bolo de cenoura?", "").intent == "howto", "fazer")
     assert(actB("como resolver um sistema de equações?", "").intent == "howto", "resolver")
 }
 
-test "B2: mecanismo é ato próprio" {
+test "B2: mecanismo é ato próprio", "unit" {
     assert(actB("como funciona uma bateria de lítio?", "").intent == "mechanism", "funciona")
 }
 
-test "B2: vantagens e desvantagens é análise" {
+test "B2: vantagens e desvantagens é análise", "unit" {
     var a = actB("quais as vantagens e desvantagens de energia solar?", "")
     assert(a.intent == "analysis", "analysis")
 }
 
-test "B2: assunto do ensino perde o modificador de profundidade" {
+test "B2: assunto do ensino perde o modificador de profundidade", "unit" {
     var a = actB("explique a fotossíntese em detalhes", "")
     println("BF5 subj=[" + a.subject + "]")
     assert(a.subject.contains("fotossintese"), "assunto presente")
     assert(a.subject.contains("detalhes") == false, "sem modificador")
 }
 
-test "B2: assunto do ensino perde 'de forma aprofundada'" {
+test "B2: assunto do ensino perde 'de forma aprofundada'", "unit" {
     var a = actB("explique design patterns de forma aprofundada", "")
     assert(a.subject.contains("design patterns"), "assunto")
     assert(a.subject.contains("aprofundada") == false, "sem modificador")
 }
 
-test "B2: pergunta factual comum continua ask" {
+test "B2: pergunta factual comum continua ask", "unit" {
     assert(actB("qual a capital da autralia?", "").intent == "ask", "ask")
 }
 
-test "B2: comparacao sem o verbo compare no inicio tambem e reconhecida" {
+test "B2: comparacao sem o verbo compare no inicio tambem e reconhecida", "unit" {
     var a = actB("qual a diferença entre REST e GraphQL?", "")
     println("BF9=" + a.intent)
     assert(a.intent == "comparison", "comparison")

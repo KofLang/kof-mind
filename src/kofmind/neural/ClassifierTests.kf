@@ -20,7 +20,7 @@ List<Example> toyDataset() {
     return ex
 }
 
-test "classificador: predição tem probabilidades somando 1" {
+test "classificador: predição tem probabilidades somando 1", "unit" {
     var c = IntentClassifier(8, 8, 42)
     c.prepare(toyDataset())
     var p = c.forward("oi")
@@ -32,7 +32,7 @@ test "classificador: predição tem probabilidades somando 1" {
     assert(p.label.length() > 0, "rótulo válido")
 }
 
-test "classificador: treino reduz perda e sobe acurácia no conjunto" {
+test "classificador: treino reduz perda e sobe acurácia no conjunto", "unit" {
     var c = IntentClassifier(12, 12, 7)
     var data = toyDataset()
     c.prepare(data)
@@ -45,7 +45,7 @@ test "classificador: treino reduz perda e sobe acurácia no conjunto" {
     assert(after >= before, "acurácia não cai")
 }
 
-test "classificador: 100 épocas memorizam o conjunto pequeno" {
+test "classificador: 100 épocas memorizam o conjunto pequeno", "unit" {
     var c = IntentClassifier(16, 16, 3)
     var data = toyDataset()
     c.prepare(data)
@@ -59,7 +59,7 @@ test "classificador: 100 épocas memorizam o conjunto pequeno" {
     assert(acc >= 0.85, "aprendeu o conjunto")
 }
 
-test "classificador: determinístico com a mesma seed" {
+test "classificador: determinístico com a mesma seed", "unit" {
     var c1 = IntentClassifier(8, 8, 99)
     var c2 = IntentClassifier(8, 8, 99)
     c1.prepare(toyDataset())
@@ -68,7 +68,7 @@ test "classificador: determinístico com a mesma seed" {
     assert(c1.paramCount() == c2.paramCount(), "mesmos params")
 }
 
-test "classificador: palavra nova generaliza por subpalavra" {
+test "classificador: palavra nova generaliza por subpalavra", "unit" {
     var c = IntentClassifier(12, 12, 5)
     var data = toyDataset()
     c.prepare(data)
@@ -77,7 +77,7 @@ test "classificador: palavra nova generaliza por subpalavra" {
     assert(p.label.length() > 0, "rótulo")
 }
 
-test "classificador: contagem de parâmetros" {
+test "classificador: contagem de parâmetros", "unit" {
     var c = IntentClassifier(8, 10, 1)
     c.prepare(toyDataset())
     // embedding vocab*8 + gru(8,10) 4*(10*8)+4*(10*10)+5*10 + out 4*10+4

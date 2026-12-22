@@ -159,23 +159,23 @@ Bool isNumberToken(String t) {
     return seenDigit
 }
 
-test "normaliza acentos e caixa" {
+test "normaliza acentos e caixa", "unit" {
     assert(normalize("Olá, MUNDO!") == "ola, mundo!", "acento+caixa")
     assert(normalize("Você é João?") == "voce e joao?", "nomes")
     assert(normalize("Coração  ção") == "coracao cao", "ç")
 }
 
-test "colapsa espaços" {
+test "colapsa espaços", "unit" {
     assert(normalize("a   b\t c") == "a b c", "tabs e espaços")
     assert(normalize("  ") == "", "só espaço")
 }
 
-test "pontuação não se repete" {
+test "pontuação não se repete", "unit" {
     assert(normalize("que?!!") == "que?", "runs")
     assert(normalize("...sim...") == ".sim.", "prefixo")
 }
 
-test "tokeniza" {
+test "tokeniza", "unit" {
     var t = tokenize(normalize("Qual o preço do café?"))
     assert(t.size == 6, "6 tokens")
     assert(t[0] == "qual", "primeiro")
@@ -183,7 +183,7 @@ test "tokeniza" {
     assert(t[5] == "?", "pontuação no fim")
 }
 
-test "tokeniza número" {
+test "tokeniza número", "unit" {
     var t = tokenize("preco 10,50 ok")
     assert(t[1] == "10,50", "número preservado")
     assert(isNumberToken(t[1]) == true, "isNumber")

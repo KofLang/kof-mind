@@ -87,7 +87,7 @@ class WebReaderTool implements MindTool {
     }
 }
 
-test "websearch tool retorna linhas citáveis (rede)" {
+test "websearch tool retorna linhas citáveis (rede)", "network" {
     var tool = WebSearchTool(WikipediaPtBrProvider())
     var r = tool.run(mapOf("query", "Paris"))
     assert(r.ok, "ok")
@@ -95,7 +95,7 @@ test "websearch tool retorna linhas citáveis (rede)" {
     assert(r.output.contains("wikipedia.org"), "com url")
 }
 
-test "webreader tool devolve trecho (rede)" {
+test "webreader tool devolve trecho (rede)", "network" {
     var tool = WebReaderTool()
     var r = tool.run(mapOf("query", "Recife"))
     assert(r.ok, "ok")

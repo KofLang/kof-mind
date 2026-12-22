@@ -104,21 +104,21 @@ List<String> provenanceKeys(Map<String, String> provenance) {
     return out
 }
 
-test "dataset autoral carrega e valida" {
+test "dataset autoral carrega e valida", "unit" {
     var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
     assert(ds.examples.size >= 150, "pelo menos 150 exemplos")
     assert(ds.invalidLines == 0, "sem linhas inválidas")
     assert(provenanceReport(ds.provenance).contains("GPL-3.0"), "procedência")
 }
 
-test "dataset rejeita linha sem licença" {
+test "dataset rejeita linha sem licença", "unit" {
     File("/tmp/km-ds.jsonl").writeText("{\"text\": \"oi\", \"label\": \"greeting\", \"fonte\": null, \"licenca\": null}\n{\"text\": \"tchau\", \"label\": \"farewell\", \"fonte\": \"x\", \"licenca\": \"y\"}\n")
     var ds = loadIntentDataset("/tmp/km-ds.jsonl")
     assert(ds.examples.size == 1, "só a válida")
     assert(ds.invalidLines == 1, "uma rejeitada")
 }
 
-test "split preserva todas as amostras" {
+test "split preserva todas as amostras", "unit" {
     var ex: List<Example> = listOf()
     var i = 0
     while (i < 50) {

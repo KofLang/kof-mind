@@ -174,7 +174,7 @@ String capitalize(String s) {
     return head + s.substring(1)
 }
 
-test "extrai fato copular" {
+test "extrai fato copular", "unit" {
     var facts = extractFacts(normalize("A capital da França é Paris"))
     assert(facts.size == 1, "um fato")
     assert(facts[0].subject.contains("capital"), "sujeito")
@@ -182,27 +182,27 @@ test "extrai fato copular" {
     assert(facts[0].relation == "e", "relação")
 }
 
-test "extrai fato de lugar" {
+test "extrai fato de lugar", "unit" {
     var facts = extractFacts(normalize("O Cristo Redentor fica no Rio de Janeiro"))
     assert(facts.size == 1, "um fato")
     assert(facts[0].predicate.contains("rio"), "predicado")
 }
 
-test "frase sem cópula não vira fato" {
+test "frase sem cópula não vira fato", "unit" {
     var facts = extractFacts(normalize("isso e"))
     assert(facts.size == 0, "incompleta")
     var facts2 = extractFacts(normalize("bom dia"))
     assert(facts2.size == 0, "sem fato")
 }
 
-test "chave de pergunta remove interrogativas" {
+test "chave de pergunta remove interrogativas", "unit" {
     var key = questionKeyFromAsk(normalize("Qual é a capital da França?"))
     assert(key.contains("capital"), "mantém conteúdo")
     assert(key.contains("qual") == false, "remove interrogativa")
     assert(key.contains("franca"), "acento normalizado")
 }
 
-test "frase legível com artigo e capital" {
+test "frase legível com artigo e capital", "unit" {
     var facts = extractFacts(normalize("a capital do brasil e brasilia"))
     assert(facts.size == 1, "um")
     var s = factToSentence(facts[0])
@@ -211,7 +211,7 @@ test "frase legível com artigo e capital" {
     assert(plural.size == 1, "plural extraído")
 }
 
-test "pergunta com conjunção e não vira fato" {
+test "pergunta com conjunção e não vira fato", "unit" {
     var toks = tokenize(normalize("onde nasce o rio sao francisco e o que ele corta"))
     var q = extractFacts(normalize("onde nasce o rio sao francisco e o que ele corta"))
     assert(q.size == 0, "sem cópula: não é fato")

@@ -169,42 +169,42 @@ Bool isImperativeStart(String normalized) {
     return verbs.contains(toks[0])
 }
 
-test "B3: imperativo no inicio e reconhecido" {
+test "B3: imperativo no inicio e reconhecido", "unit" {
     assert(isImperativeStart("compare rest e graphql"), "compare")
     assert(isImperativeStart("explique a fotossintese"), "explique")
     assert(isImperativeStart("a agua ferve a 100 graus") == false, "declaracao")
 }
 
-test "analitico: comparacao" {
+test "analitico: comparacao", "unit" {
     assert(analyticAct("compare rest e graphql") == "comparison", "compare")
     assert(analyticAct("qual a diferenca entre mitose e meiose?") == "comparison", "diferenca")
     assert(comparisonSubjects("compare rest e graphql") == "rest e graphql", "sujeitos")
     assert(comparisonSubjects("qual a diferenca entre mitose e meiose?") == "mitose e meiose", "entre")
 }
 
-test "analitico: causal" {
+test "analitico: causal", "unit" {
     assert(analyticAct("por que o ceu e azul?") == "causal", "por que")
     assert(analyticAct("o que causa a chuva acida") == "causal", "causa")
     assert(analyticSubject("por que o ceu e azul?") == "o ceu e azul", "assunto")
 }
 
-test "analitico: como fazer vs mecanismo" {
+test "analitico: como fazer vs mecanismo", "unit" {
     assert(analyticAct("como configurar um servidor nginx?") == "howto", "configurar")
     assert(analyticAct("como fazer um bolo de cenoura") == "howto", "fazer")
     assert(analyticAct("como funciona uma bateria de litio?") == "mechanism", "funciona")
     assert(analyticSubject("como funciona uma bateria de litio?") == "uma bateria de litio", "assunto")
 }
 
-test "analitico: vantagens e desvantagens" {
+test "analitico: vantagens e desvantagens", "unit" {
     assert(analyticAct("quais as vantagens e desvantagens de energia solar?") == "analysis", "analysis")
 }
 
-test "analitico: pergunta factual nao e analitica" {
+test "analitico: pergunta factual nao e analitica", "unit" {
     assert(analyticAct("qual a capital da australia?") == "", "vazio")
     assert(analyticAct("o que e uma arvore binaria?") == "", "definicao")
 }
 
-test "profundidade: modificadores removidos do assunto" {
+test "profundidade: modificadores removidos do assunto", "unit" {
     assert(stripDepthModifiers("fotossintese em detalhes") == "fotossintese", "em detalhes")
     assert(stripDepthModifiers("design patterns de forma aprofundada") == "design patterns", "aprofundada")
     assert(stripDepthModifiers("docker") == "docker", "sem modificador")

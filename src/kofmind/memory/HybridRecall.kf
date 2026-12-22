@@ -211,7 +211,7 @@ List<ScoredEntry> recallHybrid(MemoryStore store, String query, Int limit) {
     return hybridSearch(store, query, limit, "")
 }
 
-test "hibrido: sinonimo recupera ('automovel' acha 'carro')" {
+test "hibrido: sinonimo recupera ('automovel' acha 'carro')", "unit" {
     var s = MemoryStore("/tmp/km-hy1")
     Directory("/tmp/km-hy1").createDirectories()
     deleteIfExists("/tmp/km-hy1/memory.jsonl")
@@ -222,7 +222,7 @@ test "hibrido: sinonimo recupera ('automovel' acha 'carro')" {
     assert(hits.size >= 1, "recuperou por sinonimo")
 }
 
-test "hibrido: plural/flexao recupera ('bacterias' acha 'bacteria')" {
+test "hibrido: plural/flexao recupera ('bacterias' acha 'bacteria')", "unit" {
     var s = MemoryStore("/tmp/km-hy2")
     Directory("/tmp/km-hy2").createDirectories()
     deleteIfExists("/tmp/km-hy2/memory.jsonl")
@@ -233,7 +233,7 @@ test "hibrido: plural/flexao recupera ('bacterias' acha 'bacteria')" {
     assert(hits.size >= 1, "recuperou por radical")
 }
 
-test "hibrido: nao inventa correspondencia (texto sem relacao)" {
+test "hibrido: nao inventa correspondencia (texto sem relacao)", "unit" {
     var s = MemoryStore("/tmp/km-hy3")
     Directory("/tmp/km-hy3").createDirectories()
     deleteIfExists("/tmp/km-hy3/memory.jsonl")
@@ -244,7 +244,7 @@ test "hibrido: nao inventa correspondencia (texto sem relacao)" {
     assert(hits.size == 0, "nada forçado")
 }
 
-test "hibrido: filtro por tipo respeitado" {
+test "hibrido: filtro por tipo respeitado", "unit" {
     var s = MemoryStore("/tmp/km-hy4")
     Directory("/tmp/km-hy4").createDirectories()
     deleteIfExists("/tmp/km-hy4/memory.jsonl")
@@ -257,7 +257,7 @@ test "hibrido: filtro por tipo respeitado" {
     assert(soConhecimento[0].entry.kind == "knowledge", "tipo certo")
 }
 
-test "hibrido: determinístico (mesma consulta, mesma ordem)" {
+test "hibrido: determinístico (mesma consulta, mesma ordem)", "unit" {
     var s = MemoryStore("/tmp/km-hy5")
     Directory("/tmp/km-hy5").createDirectories()
     deleteIfExists("/tmp/km-hy5/memory.jsonl")
@@ -278,7 +278,7 @@ test "hibrido: determinístico (mesma consulta, mesma ordem)" {
     assert(same, "mesma ordem")
 }
 
-test "hibrido: expande consulta com sinonimo e radical" {
+test "hibrido: expande consulta com sinonimo e radical", "unit" {
     var q = expandQuery("automovel")
     assert(q.terms.contains("automovel"), "termo")
     assert(q.expanded.contains("carro"), "sinonimo")

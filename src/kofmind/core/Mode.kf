@@ -93,7 +93,7 @@ ModeDecision detectMode(String normalized, List<String> tokens) {
     return ModeDecision(modeChat(), 0.5, "padrao")
 }
 
-test "modo: código" {
+test "modo: código", "unit" {
     var s = "escreva um programa em Kof que calcule pi"
     var n = normalize(s)
     var d = detectMode(n, tokenize(n))
@@ -101,25 +101,25 @@ test "modo: código" {
     assert(d.mode == "code", "detecta criacao de codigo")
 }
 
-test "modo: revisão" {
+test "modo: revisão", "unit" {
     var s = "revise esse código para mim"
     var n = normalize(s)
     assert(detectMode(n, tokenize(n)).mode == "review", "revisao")
 }
 
-test "modo: opinião" {
+test "modo: opinião", "unit" {
     var s = "vale a pena usar Kof?"
     var n = normalize(s)
     assert(detectMode(n, tokenize(n)).mode == "opinion", "opiniao")
 }
 
-test "modo: chat" {
+test "modo: chat", "unit" {
     var s = "oi, tudo bem?"
     var n = normalize(s)
     assert(detectMode(n, tokenize(n)).mode == "chat", "chat")
 }
 
-test "modo: não confunde conversa com código" {
+test "modo: não confunde conversa com código", "unit" {
     var s = "adoro programar no fim de semana"
     var n = normalize(s)
     // sem verbo de comando ("escreva/crie"), é conversa

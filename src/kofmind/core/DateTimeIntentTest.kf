@@ -15,21 +15,21 @@ DialogueEngine dtEngine(String d) {
     return DialogueEngine(store, ToolRegistry(), AuditLog(dir), "mel")
 }
 
-test "'que dia é hoje' responde a data" {
+test "'que dia é hoje' responde a data", "unit" {
     var eng = dtEngine("km-dt1")
     var r = eng.respond("que dia é hoje?")
     println("DT1=" + r.text)
     assert(r.text.contains("2026"), "ano presente na resposta")
 }
 
-test "'que horas são' responde hora" {
+test "'que horas são' responde hora", "unit" {
     var eng = dtEngine("km-dt2")
     var r = eng.respond("que horas são")
     println("DT2=" + r.text)
     assert(r.text.contains("hora") || r.text.contains(":"), "menciona hora")
 }
 
-test "crítica do usuário vira resposta que reconhece a limitação" {
+test "crítica do usuário vira resposta que reconhece a limitação", "unit" {
     var eng = dtEngine("km-dt3")
     eng.respond("que dia é hoje?")
     var r = eng.respond("se eu te perguntei que dia é hoje você deveria buscar e descobrir")

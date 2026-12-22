@@ -27,7 +27,7 @@ void seedEng() {
     shell.runWith(listOf("git", "commit", "-q", "-m", "init"), "/tmp/km-eng-agent", mapOf())
 }
 
-test "engineering: executa exploração real e mostra workspace" {
+test "engineering: executa exploração real e mostra workspace", "unit" {
     seedEng()
     var s = engMem("km-eng-a1")
     var om = OpsMemory(EpisodeStore(s))
@@ -43,7 +43,7 @@ test "engineering: executa exploração real e mostra workspace" {
     assert(r.done, "concluiu")
 }
 
-test "engineering: grava episódio após execução e recupera na próxima" {
+test "engineering: grava episódio após execução e recupera na próxima", "unit" {
     seedEng()
     var s = engMem("km-eng-a2")
     var om = OpsMemory(EpisodeStore(s))
@@ -58,7 +58,7 @@ test "engineering: grava episódio após execução e recupera na próxima" {
     assert(r2.priorEvidence.contains("Experiencias anteriores"), "recupera evidencia")
 }
 
-test "engineering: aborta honestamente em solicitação não reconhecida" {
+test "engineering: aborta honestamente em solicitação não reconhecida", "unit" {
     seedEng()
     var s = engMem("km-eng-a3")
     var om = OpsMemory(EpisodeStore(s))
@@ -70,7 +70,7 @@ test "engineering: aborta honestamente em solicitação não reconhecida" {
     assert(rep.contains("NAO CONCLUIDA"), "relatorio honesto")
 }
 
-test "engineering: bloqueia exec sem permissão (sem grant exec)" {
+test "engineering: bloqueia exec sem permissão (sem grant exec)", "unit" {
     seedEng()
     var s = engMem("km-eng-a4")
     var om = OpsMemory(EpisodeStore(s))
@@ -82,13 +82,13 @@ test "engineering: bloqueia exec sem permissão (sem grant exec)" {
     assert(rep.contains("BLOQUEADA") || rep.contains("NAO CONCLUIDA"), "honesto")
 }
 
-test "workspace: detecta build system e linguagem" {
+test "workspace: detecta build system e linguagem", "unit" {
     seedEng()
     assert(detectBuildSystem("/tmp/km-eng-agent") == "maven", "maven")
     assert(detectLanguage("/tmp/km-eng-agent") == "kof", "kof")
 }
 
-test "engineering: com grant exec roda teste real" {
+test "engineering: com grant exec roda teste real", "unit" {
     seedEng()
     // coloca o binário kof no PATH? usamos o runner configurado via workspace
     // apenas valida que o fluxo exec executaria a ferramenta shell

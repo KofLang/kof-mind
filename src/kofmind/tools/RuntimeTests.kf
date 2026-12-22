@@ -47,7 +47,7 @@ ToolRuntime probeRuntime() {
     return ToolRuntime(reg, ToolPolicy())
 }
 
-test "runtime: contrato completo e descoberta determinística" {
+test "runtime: contrato completo e descoberta determinística", "unit" {
     var rt = probeRuntime()
     var cat = rt.catalog()
     assert(cat.size == 3, "3 contratos")
@@ -60,7 +60,7 @@ test "runtime: contrato completo e descoberta determinística" {
     assert(found.size == 1, "descoberta por descricao")
 }
 
-test "runtime: validação tipada rejeita tipo errado" {
+test "runtime: validação tipada rejeita tipo errado", "unit" {
     var rt = probeRuntime()
     var r = rt.execute("probe_echo", mapOf("text", "oi", "n", "abc"))
     assert(r.ok == false, "falhou")
@@ -72,14 +72,14 @@ test "runtime: validação tipada rejeita tipo errado" {
     assert(r3.ok, "tipos corretos")
 }
 
-test "runtime: parâmetro obrigatório ausente" {
+test "runtime: parâmetro obrigatório ausente", "unit" {
     var rt = probeRuntime()
     var r = rt.execute("probe_echo", mapOf())
     assert(r.ok == false, "falhou")
     assert(r.errorCode == "PARAM_MISSING", "codigo")
 }
 
-test "runtime: permissão negada NO PONTO DE EXECUÇÃO" {
+test "runtime: permissão negada NO PONTO DE EXECUÇÃO", "unit" {
     var rt = probeRuntime()
     var r = rt.execute("probe_write", mapOf("path", "x.txt"))
     assert(r.ok == false, "write negado sem grant")
@@ -91,7 +91,7 @@ test "runtime: permissão negada NO PONTO DE EXECUÇÃO" {
     assert(r3.ok, "write liberado com grant")
 }
 
-test "runtime: path traversal rejeitado na validação" {
+test "runtime: path traversal rejeitado na validação", "unit" {
     var rt = probeRuntime()
     rt.policy.grant("write")
     var r = rt.execute("probe_write", mapOf("path", "../fora.txt"))
@@ -101,14 +101,14 @@ test "runtime: path traversal rejeitado na validação" {
     assert(r2.ok == false, "absoluto")
 }
 
-test "runtime: ferramenta desconhecida" {
+test "runtime: ferramenta desconhecida", "unit" {
     var rt = probeRuntime()
     var r = rt.execute("nao_existe", mapOf())
     assert(r.ok == false, "falha")
     assert(r.errorCode == "TOOL_UNKNOWN", "codigo")
 }
 
-test "runtime: evidência registrada com digest e duração" {
+test "runtime: evidência registrada com digest e duração", "unit" {
     var rt = probeRuntime()
     var r = rt.execute("probe_echo", mapOf("text", "ola"))
     assert(r.ok, "ok")
@@ -121,7 +121,7 @@ test "runtime: evidência registrada com digest e duração" {
     assert(rt.evidence[1].paramsDigest == ev.paramsDigest, "mesmos params = mesmo digest")
 }
 
-test "runtime: saída limitada" {
+test "runtime: saída limitada", "unit" {
     var rt = probeRuntime()
     rt.maxOutputChars = 10
     var r = rt.execute("probe_echo", mapOf("text", "uma frase bem comprida aqui"))
@@ -130,7 +130,7 @@ test "runtime: saída limitada" {
     assert(r.output.contains("truncada"), "marcou truncamento")
 }
 
-test "runtime: política de aprovação humana registra pendente" {
+test "runtime: política de aprovação humana registra pendente", "unit" {
     var pol = ToolPolicy()
     assert(pol.hasPending() == false, "nada pendente")
     var id = pol.requestApproval("apagar arquivo x")
@@ -141,7 +141,7 @@ test "runtime: política de aprovação humana registra pendente" {
     assert(pol.hasPending() == false, "aprovada")
 }
 
-test "runtime: categoria de risco compatível com legado" {
+test "runtime: categoria de risco compatível com legado", "unit" {
     assert(riskCategory("none") == "read", "none")
     assert(riskCategory("readonly") == "read", "readonly")
     assert(riskCategory("write") == "write", "write")

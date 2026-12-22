@@ -13,7 +13,7 @@ void delDirEntry(String dir, String name) {
     File(dir + "/" + name).delete()
 }
 
-test "deleteIfExists remove arquivo existente" {
+test "deleteIfExists remove arquivo existente", "unit" {
     Directory("/tmp/km-fs").createDirectories()
     File("/tmp/km-fs/a.txt").writeText("x")
     deleteIfExists("/tmp/km-fs/a.txt")
@@ -22,7 +22,7 @@ test "deleteIfExists remove arquivo existente" {
     assert(true, "no-op em ausente")
 }
 
-test "deleteIfExists dois turnos não afeta escrita de terceiros" {
+test "deleteIfExists dois turnos não afeta escrita de terceiros", "unit" {
     Directory("/tmp/km-fs2").createDirectories()
     File("/tmp/km-fs2/b.txt").writeText("linha\n")
     deleteIfExists("/tmp/km-fs2/outro.txt")

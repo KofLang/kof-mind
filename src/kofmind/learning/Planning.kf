@@ -133,42 +133,42 @@ Int independentAccepted(List<ProviderHit> hits, String subject, Double minReleva
     return n
 }
 
-test "plano: prompt injection decomposto em subtemas reais" {
+test "plano: prompt injection decomposto em subtemas reais", "unit" {
     var p = planResearch("prompt injection", "standard")
     assert(p.subtopics.size >= 6, "varios subtemas")
     assert(p.subtopics.contains("mitigação de prompt injection"), "mitigacao")
     assert(p.queries.size >= 6, "consultas por subtema")
 }
 
-test "plano: assunto desconhecido gera subtemas genericos, nao a expressao crua" {
+test "plano: assunto desconhecido gera subtemas genericos, nao a expressao crua", "unit" {
     var p = planResearch("xilofone", "quick")
     assert(p.subtopics.contains("o que é xilofone"), "definicao")
     assert(p.subtopics.contains("como funciona xilofone"), "mecanismo")
     assert(p.subtopics.size >= 3, "varios")
 }
 
-test "relevancia: conteudo sobre OGM e rejeitado para prompt injection" {
+test "relevancia: conteudo sobre OGM e rejeitado para prompt injection", "unit" {
     var ogm = "Organismos geneticamente modificados são produzidos por engenharia genética de plantas."
     var r = relevanceOf("prompt injection", ogm, 0.70)
     assert(r.accepted == false, "rejeitado")
     assert(r.reason.contains("irrelevante"), "motivo")
 }
 
-test "relevancia: conteudo de novela e astronomia rejeitados" {
+test "relevancia: conteudo de novela e astronomia rejeitados", "unit" {
     var novela = "A novela exibiu cenas de amor entre os personagens na noite de sexta."
     var astro = "O telescópio observou a nebulosa de Órion e mediu a distância de estrelas."
     assert(relevanceOf("prompt injection", novela, 0.7).accepted == false, "novela")
     assert(relevanceOf("prompt injection", astro, 0.7).accepted == false, "astronomia")
 }
 
-test "relevancia: conteudo que responde ao assunto e aceito" {
+test "relevancia: conteudo que responde ao assunto e aceito", "unit" {
     var real = "Prompt injection é uma técnica em que texto malicioso inserido no conteúdo engana o modelo para executar instruções não autorizadas."
     var r = relevanceOf("prompt injection", real, 0.70)
     println("REL=" + String.valueOf(r.total) + " " + r.reason)
     assert(r.accepted, "aceito")
 }
 
-test "relevancia: fontes iguais nao contam como independentes" {
+test "relevancia: fontes iguais nao contam como independentes", "unit" {
     var hits: List<ProviderHit> = listOf()
     hits.add(ProviderHit("Prompt injection", "https://pt.wikipedia.org/wiki/Prompt_injection", "prompt injection é ataque"))
     hits.add(ProviderHit("Prompt injection", "https://pt.wikipedia.org/wiki/Prompt_injection#frag", "prompt injection é ataque"))

@@ -194,14 +194,14 @@ List<BookHit> sortHits(List<BookHit> hits, Int limit) {
     return out
 }
 
-test "livro: carrega 18 capítulos" {
+test "livro: carrega 18 capítulos", "unit" {
     var idx = LivroIndex()
     var n = idx.load("data/livro/livro-engenharia.jsonl")
     println("BOOK caps=" + String.valueOf(n))
     assert(n >= 15, "capítulos carregados")
 }
 
-test "livro: pergunta de engenharia acha o capítulo certo" {
+test "livro: pergunta de engenharia acha o capítulo certo", "unit" {
     var idx = LivroIndex()
     idx.load("data/livro/livro-engenharia.jsonl")
     var r = idx.answer("o que acontece quando acontece duas vezes")
@@ -209,7 +209,7 @@ test "livro: pergunta de engenharia acha o capítulo certo" {
     assert(r.contains("cap."), "cita capítulo")
 }
 
-test "livro: determinístico (mesma pergunta, mesma resposta)" {
+test "livro: determinístico (mesma pergunta, mesma resposta)", "unit" {
     var idx = LivroIndex()
     idx.load("data/livro/livro-engenharia.jsonl")
     var a = idx.answer("como lidar com mensageria")
@@ -218,7 +218,7 @@ test "livro: determinístico (mesma pergunta, mesma resposta)" {
     assert(a.length > 0, "achou algo")
 }
 
-test "livro: pergunta fora do livro não inventa" {
+test "livro: pergunta fora do livro não inventa", "unit" {
     var idx = LivroIndex()
     idx.load("data/livro/livro-engenharia.jsonl")
     var r = idx.answer("xyzzy quântico inexistente")

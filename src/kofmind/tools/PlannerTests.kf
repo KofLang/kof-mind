@@ -23,7 +23,7 @@ Planner planPlanner() {
     return Planner(planRegistry(), perms, AuditLog("/tmp/km-planner"))
 }
 
-test "planner percorre os estados até RESPOND" {
+test "planner percorre os estados até RESPOND", "unit" {
     var p = planPlanner()
     var out = p.run("calcule 2 + 3 * 4")
     assert(out.ok, "ok")
@@ -33,7 +33,7 @@ test "planner percorre os estados até RESPOND" {
     assert(out.executed[0].tool == "calculator", "calculator")
 }
 
-test "planner valida parâmetro ausente" {
+test "planner valida parâmetro ausente", "unit" {
     var p = planPlanner()
     var out = p.run("pesquise")
     assert(out.ok == false, "falhou")
@@ -41,7 +41,7 @@ test "planner valida parâmetro ausente" {
     assert(p.state == PlanState.FAILED, "FAILED")
 }
 
-test "planner respeita permissão de ferramenta write" {
+test "planner respeita permissão de ferramenta write", "unit" {
     var p = Planner(planRegistry(), Permissions(), AuditLog("/tmp/km-planner"))
     var call = selectTool(PlanStep("destructive", mapOf("x", "1")), planRegistry(), p.perms)
     assert(call.allowed == false, "negado sem grant")
@@ -50,7 +50,7 @@ test "planner respeita permissão de ferramenta write" {
     assert(call2.allowed, "liberado com grant")
 }
 
-test "planner replaneja de busca para leitura" {
+test "planner replaneja de busca para leitura", "unit" {
     var perms = Permissions()
     perms.grant("network")
     var p = Planner(planRegistry(), perms, AuditLog("/tmp/km-planner"))
@@ -66,7 +66,7 @@ test "planner replaneja de busca para leitura" {
     assert(out.executed.size == 2, "duas tentativas")
 }
 
-test "planner understandGoal classifica" {
+test "planner understandGoal classifica", "unit" {
     var g = understandGoal("calcule 10 vezes 3")
     assert(g.kind == "calculate", "calculate")
     var g2 = understandGoal("pesquise a lua")

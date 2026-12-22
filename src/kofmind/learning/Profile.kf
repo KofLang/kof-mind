@@ -88,7 +88,7 @@ String normalizeUrlKey(String url) {
     return u.toLowerCase()
 }
 
-test "perfil: defaults do pedido" {
+test "perfil: defaults do pedido", "unit" {
     var p = defaultProfile()
     assert(p.learningMode == "on_demand", "on_demand")
     assert(p.researchDepth == "standard", "standard")
@@ -100,7 +100,7 @@ test "perfil: defaults do pedido" {
     assert(validateProfile(p).length() == 0, "valido")
 }
 
-test "perfil: recusa valores invalidos" {
+test "perfil: recusa valores invalidos", "unit" {
     var bad = LearningProfile("turbo", "standard", 2, 12, 5, 0.7, 0.75, true, false, false, "ttl", 1000L, 10)
     assert(validateProfile(bad).contains("learningMode"), "modo")
     var bad2 = LearningProfile("on_demand", "standard", 5, 2, 5, 0.7, 0.75, true, false, false, "ttl", 1000L, 10)
@@ -109,14 +109,14 @@ test "perfil: recusa valores invalidos" {
     assert(validateProfile(bad3).contains("minimumRelevance"), "relevancia")
 }
 
-test "perfil: profundidade altera consultas" {
+test "perfil: profundidade altera consultas", "unit" {
     var q = LearningProfile("on_demand", "quick", 2, 12, 5, 0.7, 0.75, true, false, false, "ttl", 1000L, 10)
     assert(queriesPerSubtopic(q) == 1, "quick=1")
     var d = LearningProfile("on_demand", "deep", 2, 12, 5, 0.7, 0.75, true, false, false, "ttl", 1000L, 10)
     assert(queriesPerSubtopic(d) == 2, "deep=2")
 }
 
-test "perfil: url normalizada para independencia" {
+test "perfil: url normalizada para independencia", "unit" {
     assert(normalizeUrlKey("https://x.org/a#frag") == "https://x.org/a", "fragmento")
     assert(normalizeUrlKey("https://x.org/a/") == "https://x.org/a", "barra")
     assert(normalizeUrlKey("HTTPS://X.ORG/A") == "https://x.org/a", "caixa")

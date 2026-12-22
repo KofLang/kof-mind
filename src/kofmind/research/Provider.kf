@@ -173,7 +173,7 @@ String wikiExtract(String title) {
     return sanitizeExternalText(ex[0], 2000)
 }
 
-test "parse wiki search" {
+test "parse wiki search", "unit" {
     var body = "{\"query\":{\"search\":[{\"ns\":0,\"title\":\"Paris\",\"snippet\":\"Paris \\u00e9 a <span class=\\\"searchmatch\\\">capital</span> da Fran\\u00e7a\"},{\"ns\":0,\"title\":\"Fran\\u00e7a\",\"snippet\":\"Fran\\u00e7a \\u00e9 um pa\\u00eds\"}]}}"
     var hits = parseWikiSearch(body)
     assert(hits.size == 2, "2 hits")
@@ -182,7 +182,7 @@ test "parse wiki search" {
     assert(hits[0].url == "https://pt.wikipedia.org/wiki/Paris", "url")
 }
 
-test "decode unicode json" {
+test "decode unicode json", "unit" {
     assert(decodeJsonUnicode("Fran\\u00e7a") == "França", "ç")
     assert(decodeJsonUnicode("a\\\"b") == "a\"b", "aspas")
     assert(hexToInt("00e7") == 231, "hex")
@@ -190,7 +190,7 @@ test "decode unicode json" {
 
 
 
-test "host de pesquisa configurável (degradação testável)" {
+test "host de pesquisa configurável (degradação testável)", "unit" {
     var base = wikiBase()
     assert(base.length() > 0, "host padrão presente")
     var u = wikiSearchUrl("teste", 2)

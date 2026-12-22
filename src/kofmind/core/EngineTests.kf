@@ -35,7 +35,7 @@ DialogueEngine newEngineForTest(String d) {
     return DialogueEngine(store, reg, AuditLog(testDir(d)), "mel")
 }
 
-test "diálogo: saudação e identidade" {
+test "diálogo: saudação e identidade", "unit" {
     resetDir("km-eng1")
     var eng = newEngineForTest("km-eng1")
     var g = eng.respond("Olá!")
@@ -46,7 +46,7 @@ test "diálogo: saudação e identidade" {
     assert(id.text.contains("Kof Mind"), "se apresenta")
 }
 
-test "diálogo: aprender e lembrar entre turnos" {
+test "diálogo: aprender e lembrar entre turnos", "unit" {
     resetDir("km-eng2")
     var eng = newEngineForTest("km-eng2")
     var l = eng.respond("Aprenda que a capital do Brasil é Brasília")
@@ -56,7 +56,7 @@ test "diálogo: aprender e lembrar entre turnos" {
     assert(q.text.contains("brasilia"), "recuperou o fato")
 }
 
-test "diálogo: memória persiste entre sessões" {
+test "diálogo: memória persiste entre sessões", "unit" {
     resetDir("km-eng3")
     var eng1 = newEngineForTest("km-eng3")
     eng1.respond("Aprenda que o Rio Nilo fica no Egito")
@@ -71,7 +71,7 @@ test "diálogo: memória persiste entre sessões" {
     assert(q.text.contains("nilo"), "persistiu")
 }
 
-test "diálogo: calculadora" {
+test "diálogo: calculadora", "unit" {
     resetDir("km-eng4")
     var eng = newEngineForTest("km-eng4")
     var r = eng.respond("Calcule 234 multiplicado por 18")
@@ -81,7 +81,7 @@ test "diálogo: calculadora" {
     assert(bad.text.contains("falhou"), "erro honesto")
 }
 
-test "diálogo: recall lista fatos" {
+test "diálogo: recall lista fatos", "unit" {
     resetDir("km-eng5")
     var eng = newEngineForTest("km-eng5")
     eng.respond("Aprenda que a velocidade da luz é 300 mil km por segundo")
@@ -90,7 +90,7 @@ test "diálogo: recall lista fatos" {
     assert(r.text.contains("velocidade"), "lista")
 }
 
-test "diálogo: contradição marca hipótese" {
+test "diálogo: contradição marca hipótese", "unit" {
     resetDir("km-eng6")
     var eng = newEngineForTest("km-eng6")
     eng.respond("Aprenda que a Terra é plana")
@@ -99,14 +99,14 @@ test "diálogo: contradição marca hipótese" {
     assert(q.text.contains("Terra") || q.text.contains("terra"), "fala da terra")
 }
 
-test "diálogo: desconhecido tem resposta honesta" {
+test "diálogo: desconhecido tem resposta honesta", "unit" {
     resetDir("km-eng7")
     var eng = newEngineForTest("km-eng7")
     var r = eng.respond("xyzzy qwerty")
     assert(r.text.length > 5, "responde algo")
 }
 
-test "diálogo: pergunta com verbo conjugado não vira fato" {
+test "diálogo: pergunta com verbo conjugado não vira fato", "unit" {
     resetDir("km-eng8")
     var eng = newEngineForTest("km-eng8")
     var r = eng.respond("Onde fica o rio São Francisco?")

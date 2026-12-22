@@ -51,12 +51,12 @@ Int checkHoldoutClean(Dataset ds) {
     return leaked
 }
 
-test "holdout está limpo (não vaza para o treino)" {
+test "holdout está limpo (não vaza para o treino)", "unit" {
     var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
     assert(checkHoldoutClean(ds) == 0, "nenhuma frase do holdout no dataset")
 }
 
-test "generalização: rede acerta a maioria de frases inéditas" {
+test "generalização: rede acerta a maioria de frases inéditas", "unit" {
     var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
     var c = IntentClassifier(24, 32, 2026)
     c.prepare(ds.examples)

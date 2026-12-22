@@ -26,7 +26,7 @@ DialogueEngine hybEng(String d) {
     return DialogueEngine(s, reg, AuditLog(dir), "mel")
 }
 
-test "integracao: sinonimo recupera no motor (automovel -> carro)" {
+test "integracao: sinonimo recupera no motor (automovel -> carro)", "unit" {
     var e = hybEng("km-ib1")
     e.respond("aprenda que o carro do usuário é vermelho")
     var r = e.respond("qual a cor do automóvel?")
@@ -34,7 +34,7 @@ test "integracao: sinonimo recupera no motor (automovel -> carro)" {
     assert(r.text.contains("vermelho") || r.text.contains("carro"), "recuperou por sinonimo")
 }
 
-test "integracao: plural recupera no motor (bacterias -> bacteria)" {
+test "integracao: plural recupera no motor (bacterias -> bacteria)", "unit" {
     var e = hybEng("km-ib2")
     e.respond("aprenda que a bactéria é um organismo unicelular")
     var r = e.respond("o que são bactérias?")
@@ -42,7 +42,7 @@ test "integracao: plural recupera no motor (bacterias -> bacteria)" {
     assert(r.text.contains("bacter") || r.text.contains("unicelular"), "recuperou por radical")
 }
 
-test "integracao: pesquisa adaptativa responde com cobertura e lacunas" {
+test "integracao: pesquisa adaptativa responde com cobertura e lacunas", "unit" {
     var e = hybEng("km-ib3")
     var prov = TopicProvider(listOf("prompt injection"), true)
     var res = AdaptiveResearcher()
@@ -54,7 +54,7 @@ test "integracao: pesquisa adaptativa responde com cobertura e lacunas" {
     assert(r.text.contains("Resultado:"), "resultado declarado")
 }
 
-test "integracao: pesquisa sem fontes nao declara sucesso" {
+test "integracao: pesquisa sem fontes nao declara sucesso", "unit" {
     var e = hybEng("km-ib4")
     var prov = TopicProvider(listOf(), false)
     var res = AdaptiveResearcher()
@@ -66,7 +66,7 @@ test "integracao: pesquisa sem fontes nao declara sucesso" {
     assert(r.text.contains("complete") == false, "nao finge completo")
 }
 
-test "integracao: sem pesquisador, caminho antigo continua" {
+test "integracao: sem pesquisador, caminho antigo continua", "unit" {
     var e = hybEng("km-ib5")
     var r = e.respond("pesquise sobre energia solar")
     assert(r.intent == "research" || r.intent == "research-partial", "pesquisa")

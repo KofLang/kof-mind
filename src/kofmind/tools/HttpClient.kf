@@ -69,7 +69,7 @@ Bool isHttpUrl(String url) {
     return url.startsWith("http://") || url.startsWith("https://")
 }
 
-test "http valida url" {
+test "http valida url", "unit" {
     var t = HttpClientTool()
     assert(t.run(mapOf("action", "get", "url", "ftp://x")).ok == false, "ftp recusado")
     assert(t.run(mapOf("action", "get", "url", "nao-e-url")).ok == false, "lixo recusado")

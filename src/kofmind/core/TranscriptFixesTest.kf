@@ -19,14 +19,14 @@ DialogueEngine trEngine(String d) {
 }
 
 // "então estuda sobre X" não é afirmação declarativa: é pedido de pesquisa
-test "verbo 'estuda' é pedido de pesquisa" {
+test "verbo 'estuda' é pedido de pesquisa", "unit" {
     var norm = normalize("entao estuda sobre red team ai")
     var i = classifyIntent(norm, tokenize(norm))
     println("TR-ESTUDA=" + i.name)
     assert(i.name == "research", "estuda -> research")
 }
 
-test "verbo 'pesquisa' isolado também é pesquisa" {
+test "verbo 'pesquisa' isolado também é pesquisa", "unit" {
     var norm = normalize("entao pesquisa sobre red team")
     var i = classifyIntent(norm, tokenize(norm))
     println("TR-PESQUISA=" + i.name)
@@ -34,7 +34,7 @@ test "verbo 'pesquisa' isolado também é pesquisa" {
 }
 
 // "quero saber sobre X" pede conhecimento, não confirmação de anotação
-test "quero saber sobre X não devolve frase de anotação" {
+test "quero saber sobre X não devolve frase de anotação", "unit" {
     var eng = trEngine("km-tr1")
     var r = eng.respond("quero saber sobre red team")
     println("TR1 intent=" + r.intent + " text=" + r.text)
@@ -44,7 +44,7 @@ test "quero saber sobre X não devolve frase de anotação" {
 
 // "voce disse X por causa de Y?" é PERGUNTA sobre a própria ação: não vai
 // para a Wikipédia com a frase inteira (o resultado foi "habeas corpus")
-test "pergunta sobre a própria decisão não vira pesquisa externa" {
+test "pergunta sobre a própria decisão não vira pesquisa externa", "unit" {
     var eng = trEngine("km-tr2")
     eng.respond("oi")
     var r = eng.respond("voce disse bom dia por causa do corpus ou por que viu a hora?")
@@ -53,7 +53,7 @@ test "pergunta sobre a própria decisão não vira pesquisa externa" {
 }
 
 // "eu nao pedi isso" é correção do usuário, não frase a anotar
-test "correção do usuário não vira anotação" {
+test "correção do usuário não vira anotação", "unit" {
     var eng = trEngine("km-tr3")
     var r = eng.respond("eu nao pedi isso")
     println("TR3 intent=" + r.intent + " text=" + r.text)
@@ -61,7 +61,7 @@ test "correção do usuário não vira anotação" {
 }
 
 // "programa um hello world" é pedido de código (modo code), não frase solta
-test "pedido de programa entra no modo código" {
+test "pedido de programa entra no modo código", "unit" {
     var eng = trEngine("km-tr4")
     var r = eng.respond("programa um hello world")
     println("TR4 intent=" + r.intent + " tool=" + r.toolUsed + " text=" + r.text)
@@ -69,7 +69,7 @@ test "pedido de programa entra no modo código" {
 }
 
 // "escreva aqui no chat" sem nome de arquivo: não responde o template de arquivo
-test "escreva no chat não devolve template de 'escreva notas.txt'" {
+test "escreva no chat não devolve template de 'escreva notas.txt'", "unit" {
     var eng = trEngine("km-tr5")
     var r = eng.respond("escreva aqui no chat")
     println("TR5 intent=" + r.intent + " text=" + r.text)
@@ -77,7 +77,7 @@ test "escreva no chat não devolve template de 'escreva notas.txt'" {
 }
 
 // "linguagem kof" é consulta de assunto: responde do que sabe, não "não entendi"
-test "consulta nominal sobre assunto não devolve 'não entendi'" {
+test "consulta nominal sobre assunto não devolve 'não entendi'", "unit" {
     var eng = trEngine("km-tr6")
     var r = eng.respond("linguagem kof")
     println("TR6 intent=" + r.intent + " tool=" + r.toolUsed + " text=" + r.text)
@@ -85,7 +85,7 @@ test "consulta nominal sobre assunto não devolve 'não entendi'" {
 }
 
 // "ta, mas fala de kof" é pedido de fala sobre um assunto
-test "fala de X é pedido de assunto, não anotação" {
+test "fala de X é pedido de assunto, não anotação", "unit" {
     var eng = trEngine("km-tr7")
     var r = eng.respond("ta, mas fala de kof")
     println("TR7 intent=" + r.intent + " text=" + r.text)

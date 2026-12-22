@@ -12,7 +12,7 @@ List<String> corpusForTest() {
     return corpusTexts(docs)
 }
 
-test "initFromVectors copia vetores de palavras compartilhadas" {
+test "initFromVectors copia vetores de palavras compartilhadas", "unit" {
     var texts = corpusForTest()
     var w2v = Word2VecModel(32, 7)
     w2v.prepare(texts)
@@ -37,7 +37,7 @@ test "initFromVectors copia vetores de palavras compartilhadas" {
 // em nenhuma escala (0.25..1.0): dev 0.797 sem vs 0.75-0.78 com. Motivo: as
 // palavras das frases de intenção mal existem no corpus; só stopwords são
 // transferidas. A API fica disponível como experimental, desligada por padrão.
-test "transferência medida: documenta o resultado negativo" {
+test "transferência medida: documenta o resultado negativo", "unit" {
     var texts = corpusForTest()
     var w2v = Word2VecModel(24, 2026)
     w2v.prepare(texts)
@@ -71,7 +71,7 @@ test "transferência medida: documenta o resultado negativo" {
     assert(dev0 > 0.5 && dev1 > 0.5, "pipeline de treino saudável nos dois braços")
 }
 
-test "trainMindPretrained end-to-end" {
+test "trainMindPretrained end-to-end", "unit" {
     var r = trainMindPretrained("data/train/intents-ptbr.jsonl", "data/corpus", 24, 32, 40, 0.08, 2026)
     println("E2E " + r.mind.report)
     assert(r.transferred > 10, "transferência aconteceu")

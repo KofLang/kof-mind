@@ -18,7 +18,7 @@ DialogueEngine ordEng(String d) {
     return DialogueEngine(s, reg, AuditLog(dir), "mel")
 }
 
-test "ordem: memória antes de declarar desconhecimento" {
+test "ordem: memória antes de declarar desconhecimento", "unit" {
     var e = ordEng("km-ord1")
     e.respond("aprenda que a capital do Uruguai é Montevidéu")
     var r = e.respond("qual é a capital do Uruguai?")
@@ -26,7 +26,7 @@ test "ordem: memória antes de declarar desconhecimento" {
     assert(r.text.contains("montevideu") || r.text.contains("Montevid"), "resposta certa")
 }
 
-test "ordem: hipótese não é apresentada como fato" {
+test "ordem: hipótese não é apresentada como fato", "unit" {
     var e = ordEng("km-ord2")
     // cria hipótese via contradição (o fato antigo vira hipótese)
     e.respond("aprenda que a capital do Chile é X")

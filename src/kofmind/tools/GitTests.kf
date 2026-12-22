@@ -27,7 +27,7 @@ Bool resetGitRepo() {
     return true
 }
 
-test "git: status mostra arquivo não rastreado" {
+test "git: status mostra arquivo não rastreado", "unit" {
     resetGitRepo()
     var g = GitTool(gitRepoDir())
     var r = g.run(mapOf("action", "status"))
@@ -35,7 +35,7 @@ test "git: status mostra arquivo não rastreado" {
     assert(r.output.contains("?? b.txt") || r.output.contains("b.txt"), "b.txt untracked")
 }
 
-test "git: log lista commits" {
+test "git: log lista commits", "unit" {
     resetGitRepo()
     var g = GitTool(gitRepoDir())
     var r = g.run(mapOf("action", "log"))
@@ -43,14 +43,14 @@ test "git: log lista commits" {
     assert(r.output.contains("first"), "commit first")
 }
 
-test "git: diff mostra alteração" {
+test "git: diff mostra alteração", "unit" {
     resetGitRepo()
     var g = GitTool(gitRepoDir())
     var r = g.run(mapOf("action", "diff"))
     assert(r.ok, "ok")
 }
 
-test "git: add + commit numa cópia controlada" {
+test "git: add + commit numa cópia controlada", "unit" {
     resetGitRepo()
     var g = GitTool(gitRepoDir())
     var add = g.run(mapOf("action", "add", "path", "b.txt"))
@@ -63,26 +63,26 @@ test "git: add + commit numa cópia controlada" {
     assert(lg.output.contains("add b"), "log tem commit novo")
 }
 
-test "git: action inválida falha" {
+test "git: action inválida falha", "unit" {
     var g = GitTool(gitRepoDir())
     var r = g.run(mapOf("action", "reset"))
     assert(r.ok == false, "reset não é acao suportada")
 }
 
-test "git: restore exige path (nunca restaura tudo)" {
+test "git: restore exige path (nunca restaura tudo)", "unit" {
     var g = GitTool(gitRepoDir())
     var r = g.run(mapOf("action", "restore"))
     assert(r.ok == false, "sem path falha")
     assert(r.error.contains("path"), "motivo")
 }
 
-test "git: show precisa de rev" {
+test "git: show precisa de rev", "unit" {
     var g = GitTool(gitRepoDir())
     var r = g.run(mapOf("action", "show"))
     assert(r.ok == false, "sem rev")
 }
 
-test "git: blame devolve linhas do arquivo" {
+test "git: blame devolve linhas do arquivo", "unit" {
     resetGitRepo()
     var g = GitTool(gitRepoDir())
     var r = g.run(mapOf("action", "blame", "path", "a.txt"))

@@ -18,34 +18,34 @@ DialogueEngine convEngine(String d) {
     return DialogueEngine(store, reg, AuditLog(dir), "mel")
 }
 
-test "saudação sem pontuação: 'boa noite'" {
+test "saudação sem pontuação: 'boa noite'", "unit" {
     var eng = convEngine("km-conv1")
     var r = eng.respond("boa noite")
     println("CONV1 intent=" + r.intent + " text=" + r.text)
     assert(r.intent == "greeting", "reconhece boa noite")
 }
 
-test "saudação: 'bom dia', 'boa tarde'" {
+test "saudação: 'bom dia', 'boa tarde'", "unit" {
     var eng = convEngine("km-conv2")
     assert(eng.respond("bom dia").intent == "greeting", "bom dia")
     assert(eng.respond("boa tarde").intent == "greeting", "boa tarde")
 }
 
-test "conta aritmética em forma de pergunta vira calculadora" {
+test "conta aritmética em forma de pergunta vira calculadora", "unit" {
     var eng = convEngine("km-conv3")
     var r = eng.respond("quanto é 5+5?")
     println("CONV3 intent=" + r.intent + " text=" + r.text)
     assert(r.text.contains("10"), "calcula 5+5")
 }
 
-test "conta com palavras: 'quanto é dois mais dois'" {
+test "conta com palavras: 'quanto é dois mais dois'", "unit" {
     var eng = convEngine("km-conv4")
     var r = eng.respond("quanto é 2 mais 2?")
     println("CONV4=" + r.text)
     assert(r.text.contains("Resultado") && r.text.contains("4"), "calcula de verdade")
 }
 
-test "pergunta curta sem conteúdo não dispara pesquisa vazia" {
+test "pergunta curta sem conteúdo não dispara pesquisa vazia", "unit" {
     var eng = convEngine("km-conv5")
     var r = eng.respond("qual foi?")
     println("CONV5=" + r.text)
@@ -53,7 +53,7 @@ test "pergunta curta sem conteúdo não dispara pesquisa vazia" {
     assert(r.text.contains("Não sei") || r.text.contains("Sobre o que") || r.text.contains("sobre o quê"), "pede clareza")
 }
 
-test "follow-up curto usa o contexto da conversa" {
+test "follow-up curto usa o contexto da conversa", "unit" {
     var eng = convEngine("km-conv6")
     eng.respond("aprenda que a capital do Ceará é Fortaleza")
     var r = eng.respond("qual foi?")

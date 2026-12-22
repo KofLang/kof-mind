@@ -20,7 +20,7 @@ DialogueEngine paraEngine(String d) {
     return DialogueEngine(store, reg, AuditLog(dir), "mel")
 }
 
-test "menção à entidade na pergunta encontra o fato (G1)" {
+test "menção à entidade na pergunta encontra o fato (G1)", "unit" {
     var eng = paraEngine("km-para1")
     eng.respond("aprenda que a capital do Paraná é Curitiba")
     var r = eng.respond("Onde fica Curitiba?")
@@ -28,7 +28,7 @@ test "menção à entidade na pergunta encontra o fato (G1)" {
     assert(r.text.contains("parana"), "responde pela entidade")
 }
 
-test "entidade não confunde sujeitos diferentes" {
+test "entidade não confunde sujeitos diferentes", "unit" {
     var eng = paraEngine("km-para2")
     eng.respond("aprenda que a capital da França é Paris")
     var r = eng.respond("Onde fica Tóquio?")
@@ -36,7 +36,7 @@ test "entidade não confunde sujeitos diferentes" {
     assert(r.text.contains("paris") == false, "não responde Paris para Tóquio")
 }
 
-test "pergunta pelo sujeito continua funcionando" {
+test "pergunta pelo sujeito continua funcionando", "unit" {
     var eng = paraEngine("km-para3")
     eng.respond("aprenda que a capital do Brasil é Brasília")
     var r = eng.respond("Qual é a capital do Brasil?")

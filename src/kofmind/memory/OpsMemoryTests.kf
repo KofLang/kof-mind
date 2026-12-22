@@ -12,7 +12,7 @@ MemoryStore memOps(String d) {
     return s
 }
 
-test "ops: grava episódio e recupera como evidência" {
+test "ops: grava episódio e recupera como evidência", "unit" {
     var s = memOps("km-ops1")
     var om = OpsMemory(EpisodeStore(s))
     om.rememberOps(OpsEpisode("ops", "descubra por que os testes de autenticacao estao falhando",
@@ -27,7 +27,7 @@ test "ops: grava episódio e recupera como evidência" {
     assert(txt.contains("Experiencias anteriores"), "formata")
 }
 
-test "ops: busca sem resultado devolve vazio (sem invenção)" {
+test "ops: busca sem resultado devolve vazio (sem invenção)", "unit" {
     var s = memOps("km-ops2")
     var om = OpsMemory(EpisodeStore(s))
     om.rememberOps(OpsEpisode("ops", "descubra por que os testes de autenticacao estao falhando",
@@ -37,7 +37,7 @@ test "ops: busca sem resultado devolve vazio (sem invenção)" {
     assert(om.formatRecall(r) == "", "vazio")
 }
 
-test "ops: episódio não vira fato declarativo" {
+test "ops: episódio não vira fato declarativo", "unit" {
     var s = memOps("km-ops3")
     var om = OpsMemory(EpisodeStore(s))
     om.rememberOps(OpsEpisode("ops", "corrige o teste x", "fix", "proj", "", "repofs", "ok", "", "", "done", time.now(), 0.7))
@@ -45,7 +45,7 @@ test "ops: episódio não vira fato declarativo" {
     assert(s.byKind("episodic_ops").size == 1, "é episódico operacional")
 }
 
-test "ops: determina campo entre marcadores" {
+test "ops: determina campo entre marcadores", "unit" {
     assert(fieldBetween("a|intent=investigate|project=x", "intent=", "|project=") == "investigate", "campo")
     assert(fieldBetween("semmarcador", "x=", "y=") == "", "ausente")
 }

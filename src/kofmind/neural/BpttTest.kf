@@ -26,7 +26,7 @@ Double sumGruWeights(Gru g) {
     return s
 }
 
-test "pesos da GRU recebem gradiente durante o treino (era zero antes)" {
+test "pesos da GRU recebem gradiente durante o treino (era zero antes)", "unit" {
     var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
     var c = IntentClassifier(16, 12, 77)
     c.prepare(ds.examples)

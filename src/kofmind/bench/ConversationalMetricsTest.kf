@@ -2,7 +2,7 @@ package kofmind.bench
 
 import kofmind.bench.ConversationalMetrics
 
-test "metricas conversacionais: todas as categorias em 100%" {
+test "metricas conversacionais: todas as categorias em 100%", "unit" {
     var rep = runConversationalMetrics()
     println(formatConvReport(rep))
     assert(rep.metrics[0].correct == rep.metrics[0].total, "precisao de intencao 100%")

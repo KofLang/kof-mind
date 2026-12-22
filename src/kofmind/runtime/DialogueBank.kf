@@ -97,7 +97,7 @@ Double overlapScoreLocal(List<String> a, List<String> b) {
     return jac
 }
 
-test "banco carrega e responde par exato" {
+test "banco carrega e responde par exato", "unit" {
     var b = DialogueBank()
     var n = b.load("data/dialogos/chatterbot-ptbr.jsonl")
     println("BANK pares=" + String.valueOf(n))
@@ -106,14 +106,14 @@ test "banco carrega e responde par exato" {
     assert(r.length() > 0, "acha resposta para Oi")
 }
 
-test "banco recusa quando nada é confiável" {
+test "banco recusa quando nada é confiável", "unit" {
     var b = DialogueBank()
     b.load("data/dialogos/chatterbot-ptbr.jsonl")
     var r = b.answer("qual a capital do Butão", 0.75)
     assert(r.length() == 0, "não inventa par distante")
 }
 
-test "fonte é preservada" {
+test "fonte é preservada", "unit" {
     var b = DialogueBank()
     b.load("data/dialogos/chatterbot-ptbr.jsonl")
     var idx = b.bestIndex("Oi", 0.9)

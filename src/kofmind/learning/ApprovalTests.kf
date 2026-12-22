@@ -32,7 +32,7 @@ LearningProfile assistedProfile() {
     return LearningProfile("assisted", "standard", 2, 12, 5, 0.7, 0.75, false, true, false, "on_request", 1000L, 10)
 }
 
-test "aprovacao: modo assisted pausa antes de persistir" {
+test "aprovacao: modo assisted pausa antes de persistir", "unit" {
     var s = apprStore("km-ap1")
     var e = AutonomousLearningEngine(s, assistedProfile())
     e.useProvider(apprProvider())
@@ -45,7 +45,7 @@ test "aprovacao: modo assisted pausa antes de persistir" {
     assert(o.synthesis.length() > 0, "sintese para o usuario ver")
 }
 
-test "aprovacao: pendente e recuperavel entre sessoes" {
+test "aprovacao: pendente e recuperavel entre sessoes", "unit" {
     var s = apprStore("km-ap2")
     var e = AutonomousLearningEngine(s, assistedProfile())
     e.useProvider(apprProvider())
@@ -58,7 +58,7 @@ test "aprovacao: pendente e recuperavel entre sessoes" {
     assert(p.synthesis.contains("Prompt injection"), "guarda a sintese")
 }
 
-test "aprovacao: approve persiste" {
+test "aprovacao: approve persiste", "unit" {
     var s = apprStore("km-ap3")
     var e = AutonomousLearningEngine(s, assistedProfile())
     e.useProvider(apprProvider())
@@ -70,7 +70,7 @@ test "aprovacao: approve persiste" {
     assert(s.byKind("knowledge").size >= 1, "conhecimento no store")
 }
 
-test "aprovacao: reject descarta e nao persiste nada" {
+test "aprovacao: reject descarta e nao persiste nada", "unit" {
     var s = apprStore("km-ap4")
     var e = AutonomousLearningEngine(s, assistedProfile())
     e.useProvider(apprProvider())
@@ -83,7 +83,7 @@ test "aprovacao: reject descarta e nao persiste nada" {
     assert(findPending(s, "prompt injection").found == false, "pendencia removida")
 }
 
-test "aprovacao: on_demand sem exigencia persiste direto" {
+test "aprovacao: on_demand sem exigencia persiste direto", "unit" {
     var s = apprStore("km-ap5")
     var e = AutonomousLearningEngine(s, defaultProfile())
     e.useProvider(apprProvider())
@@ -92,7 +92,7 @@ test "aprovacao: on_demand sem exigencia persiste direto" {
     assert(s.byKind("knowledge_pending").size == 0, "sem pendencia")
 }
 
-test "aprovacao: requireHumanApproval em qualquer modo pausa" {
+test "aprovacao: requireHumanApproval em qualquer modo pausa", "unit" {
     var s = apprStore("km-ap6")
     var p = LearningProfile("autonomous", "standard", 2, 12, 5, 0.7, 0.75, true, true, false, "on_request", 1000L, 10)
     var e = AutonomousLearningEngine(s, p)

@@ -151,7 +151,7 @@ class Vocab {
     }
 }
 
-test "vocabulário com subpalavras" {
+test "vocabulário com subpalavras", "unit" {
     var v = Vocab()
     var texts = listOf("qual e a capital", "quem e voce", "qual capital", "quando foi a copa")
     for (var t in texts) {
@@ -242,7 +242,7 @@ class WordVocab {
     }
 }
 
-test "wordvocab codifica e decodifica com EOS" {
+test "wordvocab codifica e decodifica com EOS", "unit" {
     var v = WordVocab()
     v.observeAll("Olá mundo, tudo bem?")
     var ids = v.encode("Olá mundo")

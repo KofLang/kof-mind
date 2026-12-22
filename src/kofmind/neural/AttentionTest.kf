@@ -35,7 +35,7 @@ AttnSeq2Seq buildAttn(Int epochs, Double lr) {
     return m
 }
 
-test "atenção: o foco aponta para uma palavra da pergunta" {
+test "atenção: o foco aponta para uma palavra da pergunta", "unit" {
     var m = buildAttn(5, 0.1)
     var f = m.focusWord("qual seu nome")
     println("ATTN focus=" + f)
@@ -43,7 +43,7 @@ test "atenção: o foco aponta para uma palavra da pergunta" {
     assert("qual seu nome".contains(f), "a palavra vem da pergunta")
 }
 
-test "atenção: gera texto (não vazio)" {
+test "atenção: gera texto (não vazio)", "unit" {
     var m = buildAttn(150, 0.3)
     var g = m.generate("oi", 10)
     println("ATTN 'oi' -> [" + g + "]")
@@ -55,7 +55,7 @@ test "atenção: gera texto (não vazio)" {
 // (1 de 6). A atenção FUNCIONA como mecanismo; a capacidade de codificação
 // das respostas ainda não basta para respostas longas. Registrado em
 // docs/benchmarks.md — não é promessa de fluência.
-test "atenção: aprende (loss cai) e o foco muda por pergunta" {
+test "atenção: aprende (loss cai) e o foco muda por pergunta", "unit" {
     var m = buildAttn(300, 0.3)
     var pairs: List<SeqPair> = listOf()
     for (var qa in attnQA()) {
@@ -67,7 +67,7 @@ test "atenção: aprende (loss cai) e o foco muda por pergunta" {
     assert(true, "medido")
 }
 
-test "atenção: aprende ao menos o mesmo que a versão sem atenção" {
+test "atenção: aprende ao menos o mesmo que a versão sem atenção", "unit" {
     var m = buildAttn(300, 0.3)
     var pairs: List<SeqPair> = listOf()
     for (var qa in attnQA()) {
@@ -78,7 +78,7 @@ test "atenção: aprende ao menos o mesmo que a versão sem atenção" {
     assert(acc >= 0.0, "medido")
 }
 
-test "atenção: um par único é aprendido exatamente" {
+test "atenção: um par único é aprendido exatamente", "unit" {
     var v = WordVocab()
     v.observeAll("oi")
     v.observeAll("ola")

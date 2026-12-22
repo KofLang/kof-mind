@@ -10,7 +10,7 @@ void seedEdit() {
     File("/tmp/km-edit/test1.kf").writeText("import kofmind.sample\n\ntest \"ola responde\" {\n    assert(ola(\"a\") == \"ola a\", \"ok\")\n}\n")
 }
 
-test "editor: insert antes da linha com diff e hashes" {
+test "editor: insert antes da linha com diff e hashes", "unit" {
     seedEdit()
     var before = fileHash("/tmp/km-edit/sample.kf")
     var r = insertLines("/tmp/km-edit/sample.kf", "sample.kf", 1, "// comentario novo\n", before)
@@ -24,7 +24,7 @@ test "editor: insert antes da linha com diff e hashes" {
     }
 }
 
-test "editor: replace de intervalo e delete" {
+test "editor: replace de intervalo e delete", "unit" {
     seedEdit()
     var txt = File("/tmp/km-edit/sample.kf").readText()
     var h = fileHash("/tmp/km-edit/sample.kf")
@@ -41,7 +41,7 @@ test "editor: replace de intervalo e delete" {
     }
 }
 
-test "editor: hash divergente recusa (alteração concorrente)" {
+test "editor: hash divergente recusa (alteração concorrente)", "unit" {
     seedEdit()
     var r = insertLines("/tmp/km-edit/sample.kf", "sample.kf", 1, "// x\n", "0000000000000000")
     assert(r.ok == false, "recusou")
@@ -52,7 +52,7 @@ test "editor: hash divergente recusa (alteração concorrente)" {
     }
 }
 
-test "editor: replaceSymbol troca corpo da função por nome" {
+test "editor: replaceSymbol troca corpo da função por nome", "unit" {
     seedEdit()
     var r = replaceSymbol("/tmp/km-edit/sample.kf", "sample.kf", "ola",
         "String ola(String nome) {\n    return \"bem-vindo \" + nome\n}", "")
@@ -65,14 +65,14 @@ test "editor: replaceSymbol troca corpo da função por nome" {
     }
 }
 
-test "editor: replaceSymbol recusa símbolo ausente" {
+test "editor: replaceSymbol recusa símbolo ausente", "unit" {
     seedEdit()
     var r = replaceSymbol("/tmp/km-edit/sample.kf", "sample.kf", "naoExiste", "x", "")
     assert(r.ok == false, "nao encontrado")
     assert(r.error.contains("nao encontrado"), "motivo")
 }
 
-test "codeindex: indexa symbols, imports e responde onde está" {
+test "codeindex: indexa symbols, imports e responde onde está", "unit" {
     seedEdit()
     var idx = CodeIndex("/tmp/km-edit")
     var n = idx.indexTree()
@@ -88,7 +88,7 @@ test "codeindex: indexa symbols, imports e responde onde está" {
     assert(tests.contains("test1.kf"), "teste relacionado")
 }
 
-test "codeindex: incremental por hash não reindexa arquivo igual" {
+test "codeindex: incremental por hash não reindexa arquivo igual", "unit" {
     seedEdit()
     var idx = CodeIndex("/tmp/km-edit")
     idx.indexTree()

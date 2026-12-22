@@ -389,7 +389,7 @@ List<ScoredEntry> topScored(List<ScoredEntry> scored, Int limit) {
     return out
 }
 
-test "store persiste e recarrega" {
+test "store persiste e recarrega", "unit" {
     var dir = "/tmp/kofmind-mem-test"
     Directory(dir).createDirectories()
     File(dir + "/memory.jsonl").delete()
@@ -405,7 +405,7 @@ test "store persiste e recarrega" {
     assert(hits[0].entry.topic == "franca", "tópico certo")
 }
 
-test "busca sem match devolve vazio" {
+test "busca sem match devolve vazio", "unit" {
     var dir = "/tmp/kofmind-mem-test"
     var store = MemoryStore(dir)
     store.load()
@@ -413,7 +413,7 @@ test "busca sem match devolve vazio" {
     assert(hits.size == 0, "sem falso positivo")
 }
 
-test "consolidacao resolve contradição" {
+test "consolidacao resolve contradição", "unit" {
     var dir = "/tmp/kofmind-mem-test2"
     Directory(dir).createDirectories()
     File(dir + "/memory.jsonl").delete()

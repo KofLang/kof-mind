@@ -128,7 +128,7 @@ List<Double> randomVec(Rng rng, Int n, Double bound) {
     return v
 }
 
-test "dot, norm, cosine" {
+test "dot, norm, cosine", "unit" {
     var a = vec(1.0, 2.0, 2.0)
     assert(dot(a, a) == 9.0, "dot")
     assert(norm(a) == 3.0, "norm")
@@ -138,7 +138,7 @@ test "dot, norm, cosine" {
     assert(cosine(vec(0.0, 0.0, 0.0), a) == 0.0, "zero")
 }
 
-test "scaled e addInPlace" {
+test "scaled e addInPlace", "unit" {
     var a = vec(1.0, 1.0, 1.0)
     var s = scaled(a, 2.5)
     assert(s[0] == 2.5, "escala")
@@ -146,13 +146,13 @@ test "scaled e addInPlace" {
     assert(a[0] == 3.5, "soma in place")
 }
 
-test "sigmoid estável" {
+test "sigmoid estável", "unit" {
     assert(sigmoid(0.0) > 0.49 && sigmoid(0.0) < 0.51, "meio")
     assert(sigmoid(-100.0) == 0.0, "baixo")
     assert(sigmoid(100.0) == 1.0, "alto")
 }
 
-test "rng reproduzível" {
+test "rng reproduzível", "unit" {
     var r1 = Rng(42)
     var r2 = Rng(42)
     assert(r1.nextInt() == r2.nextInt(), "mesma seed, mesma sequência")

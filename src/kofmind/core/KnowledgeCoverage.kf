@@ -145,7 +145,7 @@ CoverageReport analyzeCoverage(String question, MemoryStore store, Bool userAske
     return CoverageReport(state, covered, missing, coverage, declarative, knowledge, hypotheses, shouldResearch, reason)
 }
 
-test "cobertura: nada na memoria e inexistente e pede pesquisa" {
+test "cobertura: nada na memoria e inexistente e pede pesquisa", "unit" {
     var s = MemoryStore("/tmp/km-cov1")
     Directory("/tmp/km-cov1").createDirectories()
     deleteIfExists("/tmp/km-cov1/memory.jsonl")
@@ -155,7 +155,7 @@ test "cobertura: nada na memoria e inexistente e pede pesquisa" {
     assert(r.shouldResearch, "pede pesquisa")
 }
 
-test "cobertura: fato ensinado cobre a pergunta" {
+test "cobertura: fato ensinado cobre a pergunta", "unit" {
     var s = MemoryStore("/tmp/km-cov2")
     Directory("/tmp/km-cov2").createDirectories()
     deleteIfExists("/tmp/km-cov2/memory.jsonl")
@@ -167,7 +167,7 @@ test "cobertura: fato ensinado cobre a pergunta" {
     assert(r.shouldResearch == false, "nao pesquisa o que sabe")
 }
 
-test "cobertura: conhecimento parcial pede pesquisa e lista lacunas" {
+test "cobertura: conhecimento parcial pede pesquisa e lista lacunas", "unit" {
     var s = MemoryStore("/tmp/km-cov3")
     Directory("/tmp/km-cov3").createDirectories()
     deleteIfExists("/tmp/km-cov3/memory.jsonl")
@@ -179,7 +179,7 @@ test "cobertura: conhecimento parcial pede pesquisa e lista lacunas" {
     assert(r.missing.contains("meiose"), "lacuna meiose listada")
 }
 
-test "cobertura: hipotese junto de fato e contraditorio" {
+test "cobertura: hipotese junto de fato e contraditorio", "unit" {
     var s = MemoryStore("/tmp/km-cov4")
     Directory("/tmp/km-cov4").createDirectories()
     deleteIfExists("/tmp/km-cov4/memory.jsonl")
@@ -190,7 +190,7 @@ test "cobertura: hipotese junto de fato e contraditorio" {
     assert(r.state == "contraditorio", "contraditorio")
 }
 
-test "cobertura: pedido de profundidade com cobertura total nao pesquisa" {
+test "cobertura: pedido de profundidade com cobertura total nao pesquisa", "unit" {
     var s = MemoryStore("/tmp/km-cov5")
     Directory("/tmp/km-cov5").createDirectories()
     deleteIfExists("/tmp/km-cov5/memory.jsonl")
@@ -200,7 +200,7 @@ test "cobertura: pedido de profundidade com cobertura total nao pesquisa" {
     assert(r.shouldResearch == false, "ja sabe tudo")
 }
 
-test "cobertura: termos vazios nao disparam pesquisa" {
+test "cobertura: termos vazios nao disparam pesquisa", "unit" {
     var s = MemoryStore("/tmp/km-cov6")
     Directory("/tmp/km-cov6").createDirectories()
     deleteIfExists("/tmp/km-cov6/memory.jsonl")

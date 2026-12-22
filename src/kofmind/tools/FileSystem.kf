@@ -148,7 +148,7 @@ class FileSystemTool implements MindTool {
     }
 }
 
-test "filesystem confinado" {
+test "filesystem confinado", "unit" {
     var tool = FileSystemTool("/tmp/kofmind-fs-test")
     var w = tool.run(mapOf("action", "write", "path", "nota.txt", "content", "ola mundo"))
     assert(w.ok, "escreveu")

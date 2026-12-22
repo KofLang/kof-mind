@@ -221,7 +221,7 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
     app.listen(port)
 }
 
-test "validação de mensagem" {
+test "validação de mensagem", "unit" {
     assert(validateMessage("") == "mensagem vazia", "vazia")
     assert(validateMessage("oi").length() == 0, "ok")
     var big = ""
@@ -233,14 +233,14 @@ test "validação de mensagem" {
     assert(validateMessage(big).contains("longa"), "longa")
 }
 
-test "parse do corpo json" {
+test "parse do corpo json", "unit" {
     var body = "{\"message\":\"olá \\\"mundo\\\"\",\"session\":\"s1\"}"
     var req = parseChatRequest(body)
     assert(req.message == "olá \"mundo\"", "aspas escapadas")
     assert(req.session == "s1", "sessão")
 }
 
-test "json de resposta é válido" {
+test "json de resposta é válido", "unit" {
     var j = chatJson("a \"b\"\nc", "greeting", "neural")
     assert(j.contains("\\\"b\\\""), "escape")
     assert(j.contains("\\n"), "newline")

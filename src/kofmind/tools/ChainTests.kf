@@ -25,7 +25,7 @@ Planner chainPlanner() {
     return Planner(chainRegistry(), perms, AuditLog("/tmp/km-chain"))
 }
 
-test "encadeia cálculo e escrita em arquivo" {
+test "encadeia cálculo e escrita em arquivo", "unit" {
     Directory("/tmp/km-chain").createDirectories()
     deleteIfExists("/tmp/km-chain/resultado.txt")
     var p = chainPlanner()
@@ -41,14 +41,14 @@ test "encadeia cálculo e escrita em arquivo" {
     assert(raw.contains("4"), "conteúdo é o resultado do cálculo")
 }
 
-test "encadeia cálculo e soma do resultado" {
+test "encadeia cálculo e soma do resultado", "unit" {
     var p = chainPlanner()
     var out = p.run("calcule 3 * 7 e depois calcule {resultado} + 1")
     assert(out.ok, "sucesso")
     assert(out.answer.contains("22"), "segundo passo usa o resultado do primeiro")
 }
 
-test "tarefa única continua funcionando" {
+test "tarefa única continua funcionando", "unit" {
     var p = chainPlanner()
     var out = p.run("calcule 10 - 4")
     assert(out.ok, "ok")

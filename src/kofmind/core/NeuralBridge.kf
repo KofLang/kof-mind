@@ -72,7 +72,7 @@ NeuralIntentBridge trainBridge(String datasetPath) {
     return NeuralIntentBridge(mind.classifier, 0.55)
 }
 
-test "ponte: regras quando o modelo não está pronto" {
+test "ponte: regras quando o modelo não está pronto", "unit" {
     var empty = IntentClassifier(8, 8, 1)
     var bridge = NeuralIntentBridge(empty, 0.55)
     assert(bridge.isReady() == false, "vazio")
@@ -81,7 +81,7 @@ test "ponte: regras quando o modelo não está pronto" {
     assert(d.source == "regras", "fonte")
 }
 
-test "ponte: neural confirma greeting após treino" {
+test "ponte: neural confirma greeting após treino", "unit" {
     var bridge = trainBridge("data/train/intents-ptbr.jsonl")
     assert(bridge.isReady(), "treinado")
     var d = bridge.classify("olá, tudo bem?")
@@ -90,7 +90,7 @@ test "ponte: neural confirma greeting após treino" {
     assert(d.source == "neural", "veio da rede")
 }
 
-test "ponte: comandos de ferramenta sempre vêm da estrutura" {
+test "ponte: comandos de ferramenta sempre vêm da estrutura", "unit" {
     var bridge = trainBridge("data/train/intents-ptbr.jsonl")
     var d = bridge.classify("calcule 12 * 8")
     assert(d.intent.name == "act:calculator", "estrutura")
@@ -99,14 +99,14 @@ test "ponte: comandos de ferramenta sempre vêm da estrutura" {
     assert(r.intent.name == "research", "research")
 }
 
-test "ponte: pergunta desconhecida continua ask" {
+test "ponte: pergunta desconhecida continua ask", "unit" {
     var bridge = trainBridge("data/train/intents-ptbr.jsonl")
     var d = bridge.classify("qual é a capital do Japão?")
     println("PONTE-JP: " + d.intent.name + " via " + d.source)
     assert(d.intent.name == "ask", "ask")
 }
 
-test "ponte: report" {
+test "ponte: report", "unit" {
     var bridge = trainBridge("data/train/intents-ptbr.jsonl")
     println("PONTE-REPORT: " + bridge.modelReport())
     assert(bridge.modelReport().contains("neural=true"), "pronto")

@@ -20,14 +20,14 @@ DialogueEngine wireEngine(String d) {
     return DialogueEngine(store, reg, AuditLog(dir), "mel")
 }
 
-test "tarefa encadeada sem permissão recusa com honestidade" {
+test "tarefa encadeada sem permissão recusa com honestidade", "unit" {
     var eng = wireEngine("km-wire1")
     var r = eng.respond("calcule 2 + 2 e depois salve no arquivo resultado.txt")
     println("WIRE1=" + r.text)
     assert(r.text.contains("Permissão") || r.text.contains("permissão"), "recusa honesta")
 }
 
-test "tarefa encadeada com permissão concedida executa os dois passos" {
+test "tarefa encadeada com permissão concedida executa os dois passos", "unit" {
     var eng = wireEngine("km-wire2")
     eng.grant("write")
     var r = eng.respond("calcule 2 + 2 e depois salve no arquivo resultado.txt")

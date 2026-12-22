@@ -13,7 +13,7 @@ Bool guardTest() {
     return true
 }
 
-test "guard: execute direto é bloqueado sem permissão" {
+test "guard: execute direto é bloqueado sem permissão", "unit" {
     var reg = ToolRegistry()
     reg.register(RepoFsTool("/tmp/km-guard"))
     // sem guard: comportamento antigo (compatível)
@@ -29,7 +29,7 @@ test "guard: execute direto é bloqueado sem permissão" {
     assert(r2.ok, "list_files é read")
 }
 
-test "guard: grant por categoria libera a operação" {
+test "guard: grant por categoria libera a operação", "unit" {
     var reg = ToolRegistry()
     reg.register(RepoFsTool("/tmp/km-guard2"))
     var pol = ToolPolicy()
@@ -42,7 +42,7 @@ test "guard: grant por categoria libera a operação" {
     assert(d.ok == false, "delete bloqueado sem destructive")
 }
 
-test "guard: auditoria registra decisão de autorização" {
+test "guard: auditoria registra decisão de autorização", "unit" {
     Directory("/tmp/km-guard3").createDirectories()
     deleteIfExists("/tmp/km-guard3/audit.jsonl")
     var au = AuditLog("/tmp/km-guard3")
@@ -57,7 +57,7 @@ test "guard: auditoria registra decisão de autorização" {
     }
 }
 
-test "guard: sanitiza segredos na auditoria" {
+test "guard: sanitiza segredos na auditoria", "unit" {
     var out = sanitizeParams(mapOf("token", "abc123", "nome", "maria", "content", "x"))
     assert(out.contains("token=***"), "token mascarado")
     assert(out.contains("nome=maria"), "nome visível")

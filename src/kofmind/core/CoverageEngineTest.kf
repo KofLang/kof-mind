@@ -22,7 +22,7 @@ DialogueEngine covEng(String d) {
     return DialogueEngine(s, reg, AuditLog(dir), "mel")
 }
 
-test "auditoria: compare nao grava fato falso" {
+test "auditoria: compare nao grava fato falso", "unit" {
     var e = covEng("km-cv1")
     var r = e.respond("compare REST e GraphQL")
     println("CV1 [" + r.intent + "] " + r.text.substring(0, math.min(90, r.text.length())))
@@ -35,14 +35,14 @@ test "auditoria: compare nao grava fato falso" {
     assert(textos.contains("compare") == false, "nada de 'compare ... e ...' na memoria")
 }
 
-test "auditoria: diferenca entre conceitos é comparacao, nao fato" {
+test "auditoria: diferenca entre conceitos é comparacao, nao fato", "unit" {
     var e = covEng("km-cv2")
     var r = e.respond("qual a diferença entre mitose e meiose?")
     println("CV2 [" + r.intent + "] " + r.text.substring(0, math.min(80, r.text.length())))
     assert(r.intent == "comparison", "comparacao")
 }
 
-test "auditoria: por que e como tem rotas próprias e honestas" {
+test "auditoria: por que e como tem rotas próprias e honestas", "unit" {
     var e = covEng("km-cv3")
     var r1 = e.respond("por que o céu é azul?")
     var r2 = e.respond("como configurar um servidor nginx?")
@@ -54,7 +54,7 @@ test "auditoria: por que e como tem rotas próprias e honestas" {
     assert(r1.text.contains("Não entendi") == false, "nao cai em fallback")
 }
 
-test "auditoria: 'árvore binária de busca' responde como pergunta" {
+test "auditoria: 'árvore binária de busca' responde como pergunta", "unit" {
     var e = covEng("km-cv4")
     var r = e.respond("o que é uma árvore binária de busca?")
     println("CV4 [" + r.intent + "] " + r.text.substring(0, math.min(70, r.text.length())))
@@ -62,7 +62,7 @@ test "auditoria: 'árvore binária de busca' responde como pergunta" {
     assert(r.text.contains("O que você quer que eu pesquise") == false, "nao pede assunto de pesquisa")
 }
 
-test "auditoria: explicação usa o conhecimento já registrado" {
+test "auditoria: explicação usa o conhecimento já registrado", "unit" {
     var e = covEng("km-cv5")
     e.respond("aprenda que a fotossíntese converte luz do sol em energia química nas plantas")
     var r = e.respond("explique a fotossíntese em detalhes")
@@ -70,13 +70,13 @@ test "auditoria: explicação usa o conhecimento já registrado" {
     assert(r.text.contains("fotossintese em detalhes") == false, "assunto sem modificador")
 }
 
-test "auditoria: comparação com conhecimento registrado cita o que sabe" {
+test "auditoria: comparação com conhecimento registrado cita o que sabe", "unit" {
     var e = covEng("km-cv6")
     var r = e.respond("compare REST e GraphQL")
     assert(r.text.contains("REST") || r.text.contains("Graphql") || r.text.contains("comparação"), "menciona os elementos")
 }
 
-test "auditoria: assunto preserva grafia original (acentos e caixa)" {
+test "auditoria: assunto preserva grafia original (acentos e caixa)", "unit" {
     var e = covEng("km-cv7")
     var r1 = e.respond("por que o céu é azul?")
     var r2 = e.respond("compare REST e GraphQL")

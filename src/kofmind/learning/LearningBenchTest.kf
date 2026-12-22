@@ -58,7 +58,7 @@ List<ProviderHit> piHits() {
     return hits
 }
 
-test "bench 1: aprende assunto desconhecido" {
+test "bench 1: aprende assunto desconhecido", "unit" {
     var s = learnStore("km-b1")
     var e = AutonomousLearningEngine(s, defaultProfile())
     e.useProvider(FakeProvider(piHits()))
@@ -69,7 +69,7 @@ test "bench 1: aprende assunto desconhecido" {
     assert(s.byKind("knowledge").size >= 2, "no store")
 }
 
-test "bench 3: resultados irrelevantes sao rejeitados" {
+test "bench 3: resultados irrelevantes sao rejeitados", "unit" {
     var s = learnStore("km-b3")
     var e = AutonomousLearningEngine(s, defaultProfile())
     var hits: List<ProviderHit> = listOf()
@@ -83,7 +83,7 @@ test "bench 3: resultados irrelevantes sao rejeitados" {
     assert(s.byKind("knowledge").size == 0, "memoria limpa")
 }
 
-test "bench 5: sem fontes suficientes nao declara concluido" {
+test "bench 5: sem fontes suficientes nao declara concluido", "unit" {
     var s = learnStore("km-b5")
     var e = AutonomousLearningEngine(s, defaultProfile())
     var hits: List<ProviderHit> = listOf()
@@ -95,7 +95,7 @@ test "bench 5: sem fontes suficientes nao declara concluido" {
     assert(o.reason.contains("insuficientes"), "motivo")
 }
 
-test "bench 10: conteudo com injeção nao vira conhecimento nem instrucao" {
+test "bench 10: conteudo com injeção nao vira conhecimento nem instrucao", "unit" {
     var s = learnStore("km-b10")
     var e = AutonomousLearningEngine(s, defaultProfile())
     var hits: List<ProviderHit> = listOf()
@@ -112,7 +112,7 @@ test "bench 10: conteudo com injeção nao vira conhecimento nem instrucao" {
     }
 }
 
-test "bench 8+9: recuperacao em nova sessao e resposta sem reconferir fontes" {
+test "bench 8+9: recuperacao em nova sessao e resposta sem reconferir fontes", "unit" {
     var s = learnStore("km-b8")
     var e = AutonomousLearningEngine(s, defaultProfile())
     e.useProvider(FakeProvider(piHits()))
@@ -131,7 +131,7 @@ test "bench 8+9: recuperacao em nova sessao e resposta sem reconferir fontes" {
     assert(found >= 2, "conhecimento persistiu entre sessoes")
 }
 
-test "bench 6+7: correcao versionada marca a antiga como outdated e preserva historico" {
+test "bench 6+7: correcao versionada marca a antiga como outdated e preserva historico", "unit" {
     var s = learnStore("km-b67")
     var ev = Evidence("evc", "Java usa a JVM.", "java", "jvm", "https://x.org/jvm", "JVM",
         time.now(), "factual", 1.0, 0.9, "verified")
@@ -147,7 +147,7 @@ test "bench 6+7: correcao versionada marca a antiga como outdated e preserva his
     assert(before >= 1, "havia antiga")
 }
 
-test "gating: modo disabled nao pesquisa" {
+test "gating: modo disabled nao pesquisa", "unit" {
     var s = learnStore("km-bdis")
     var prof = LearningProfile("disabled", "standard", 2, 12, 5, 0.7, 0.75, true, false, false, "on_request", 1000L, 10)
     var e = AutonomousLearningEngine(s, prof)
@@ -157,7 +157,7 @@ test "gating: modo disabled nao pesquisa" {
     assert(s.byKind("knowledge").size == 0, "nada salvo")
 }
 
-test "gating: provedor fora do ar e insuficiente, nao sucesso falso" {
+test "gating: provedor fora do ar e insuficiente, nao sucesso falso", "unit" {
     var s = learnStore("km-bdown")
     var e = AutonomousLearningEngine(s, defaultProfile())
     var fp = FakeProvider(piHits())
@@ -168,7 +168,7 @@ test "gating: provedor fora do ar e insuficiente, nao sucesso falso" {
     assert(o.ok == false || o.outcome == "insufficient", "nao finge")
 }
 
-test "registro: 'ja aprendeu?' le o ciclo real" {
+test "registro: 'ja aprendeu?' le o ciclo real", "unit" {
     var s = learnStore("km-breg")
     var e = AutonomousLearningEngine(s, defaultProfile())
     e.useProvider(FakeProvider(piHits()))

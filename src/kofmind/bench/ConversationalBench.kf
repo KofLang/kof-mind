@@ -134,7 +134,7 @@ BenchReport runBenchmark(String dir) {
     return BenchReport(results, total, passed, byCat)
 }
 
-test "benchmark: relatório por categoria" {
+test "benchmark: relatório por categoria", "unit" {
     var r = runBenchmark("/tmp/km-bench-conv")
     println("BENCH total=" + String.valueOf(r.passed) + "/" + String.valueOf(r.total))
     println("BENCH " + r.byCategory)

@@ -148,7 +148,7 @@ ToolResult compileKof(String kofBin, String dir, String path, Bool runTests) {
     }
 }
 
-test "code cria, le e lista arquivos kf" {
+test "code cria, le e lista arquivos kf", "unit" {
     var tool = CodeTool("/tmp/km-code", "/home/mel/Kof4j/bin/kof")
     deleteIfExists("/tmp/km-code/exemplo.kf")
     var w = tool.run(mapOf("action", "create", "path", "exemplo.kf", "content", "String oi() { return \"oi\" }\n"))
@@ -159,7 +159,7 @@ test "code cria, le e lista arquivos kf" {
     assert(l.output.contains("exemplo.kf"), "listou")
 }
 
-test "code recusa escape do workspace" {
+test "code recusa escape do workspace", "unit" {
     var tool = CodeTool("/tmp/km-code", "/home/mel/Kof4j/bin/kof")
     assert(tool.run(mapOf("action", "read", "path", "../etc/passwd")).ok == false, "escape")
     assert(tool.run(mapOf("action", "read", "path", "/etc/passwd")).ok == false, "absoluto")

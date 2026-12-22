@@ -188,7 +188,7 @@ String entitiesTagOf(KnowledgeUnit u) {
     return u.kind + ";" + u.state + ";" + u.subtopic + ";v" + String.valueOf(u.version)
 }
 
-test "evidencia: OGM nao vira unidade fact" {
+test "evidencia: OGM nao vira unidade fact", "unit" {
     var rel = relevanceOf("prompt injection", "organismos geneticamente modificados", 0.7)
     var kind = classifyEvidenceKind("prompt injection", "organismos geneticamente modificados", "web")
     assert(kind != "factual", "nao factual")
@@ -196,14 +196,14 @@ test "evidencia: OGM nao vira unidade fact" {
     assert(st == "rejected", "rejeitado")
 }
 
-test "evidencia: conteudo real com fonte vira verified" {
+test "evidencia: conteudo real com fonte vira verified", "unit" {
     var rel = relevanceOf("prompt injection", "prompt injection é uma técnica de ataque que insere instruções maliciosas no conteúdo", 0.7)
     var st = validationState(rel.total, 0.9, 0.75)
     println("ST=" + st + " rel=" + String.valueOf(rel.total))
     assert(st == "verified" || st == "supported", "valida")
 }
 
-test "persistencia: salva unidades e confirma no store" {
+test "persistencia: salva unidades e confirma no store", "unit" {
     Directory("/tmp/km-learn-p1").createDirectories()
     deleteIfExists("/tmp/km-learn-p1/memory.jsonl")
     var store = MemoryStore("/tmp/km-learn-p1")
@@ -217,7 +217,7 @@ test "persistencia: salva unidades e confirma no store" {
     assert(store.byKind("knowledge").size == 1, "no store")
 }
 
-test "persistencia: nao duplica a mesma informacao" {
+test "persistencia: nao duplica a mesma informacao", "unit" {
     Directory("/tmp/km-learn-p2").createDirectories()
     deleteIfExists("/tmp/km-learn-p2/memory.jsonl")
     var store = MemoryStore("/tmp/km-learn-p2")

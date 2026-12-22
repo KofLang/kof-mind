@@ -24,7 +24,7 @@ DialogueEngine recEngine(String d) {
     return DialogueEngine(store, reg, AuditLog(dir), "mel")
 }
 
-test "pedido de código devolve o exemplo mais próximo, não recusa seca" {
+test "pedido de código devolve o exemplo mais próximo, não recusa seca", "unit" {
     var eng = recEngine("km-rec1")
     eng.loadCodeCorpus("data/kof-corpus/kof-examples.jsonl")
     var r = eng.respond("escreva um programa em kof")
@@ -35,7 +35,7 @@ test "pedido de código devolve o exemplo mais próximo, não recusa seca" {
     assert(r.text.contains("verificação:"), "declara a verificação de compilação")
 }
 
-test "'me ajuda' recebe resposta com o que ele sabe fazer" {
+test "'me ajuda' recebe resposta com o que ele sabe fazer", "unit" {
     var eng = recEngine("km-rec2")
     var r = eng.respond("me ajuda")
     println("REC2=" + r.text)
@@ -44,7 +44,7 @@ test "'me ajuda' recebe resposta com o que ele sabe fazer" {
     assert(r.text.contains("Não entendi") == false, "não é recusa genérica")
 }
 
-test "pergunta sem conhecimento local diz o que falta e como resolver" {
+test "pergunta sem conhecimento local diz o que falta e como resolver", "unit" {
     var eng = recEngine("km-rec3")
     var r = eng.respond("qual a receita de bolo de cenoura")
     println("REC3=" + r.text)

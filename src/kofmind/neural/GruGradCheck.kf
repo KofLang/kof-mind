@@ -55,7 +55,7 @@ GruGrads analyticGrads(Gru g, List<List<Double>> xs) {
     return grads
 }
 
-test "GRU: gradiente analítico == numérico (reset gate e bias)" {
+test "GRU: gradiente analítico == numérico (reset gate e bias)", "unit" {
     var g = Gru(3, 4, 42)
     var xs: List<List<Double>> = listOf()
     xs.add(listOf(0.3, -0.2, 0.5))
@@ -79,7 +79,7 @@ test "GRU: gradiente analítico == numérico (reset gate e bias)" {
     assert(worst < 1e-4, "gradiente analítico confere com o numérico")
 }
 
-test "GRU: o reset gate realmente multiplica Un·h" {
+test "GRU: o reset gate realmente multiplica Un·h", "unit" {
     // se r=0, o estado prévio h não deve influenciar n (só entra via z).
     // Com um r pequeno, a saída deve ficar próxima de tanh(Wn·x + bxn).
     var g = Gru(2, 2, 7)

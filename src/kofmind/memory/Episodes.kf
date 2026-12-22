@@ -124,7 +124,7 @@ String normalizeTopic(String userText) {
     return normalize(userText)
 }
 
-test "episódico e conversacional registram turnos" {
+test "episódico e conversacional registram turnos", "unit" {
     Directory("/tmp/km-ep").createDirectories()
     File("/tmp/km-ep/memory.jsonl").delete()
     var store2 = MemoryStore("/tmp/km-ep")
@@ -152,7 +152,7 @@ String statFile(String path) {
     return "GONE"
 }
 
-test "precedência: fato antes de hipótese" {
+test "precedência: fato antes de hipótese", "unit" {
     Directory("/tmp/km-ep2").createDirectories()
     File("/tmp/km-ep2/memory.jsonl").delete()
     var store = MemoryStore("/tmp/km-ep2")
@@ -165,7 +165,7 @@ test "precedência: fato antes de hipótese" {
     assert(r[0].entry.hypothesis == false, "fato primeiro")
 }
 
-test "expira só episódicos antigos" {
+test "expira só episódicos antigos", "unit" {
     Directory("/tmp/km-ep3").createDirectories()
     File("/tmp/km-ep3/memory.jsonl").delete()
     var store = MemoryStore("/tmp/km-ep3")

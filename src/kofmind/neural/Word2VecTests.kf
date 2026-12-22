@@ -17,7 +17,7 @@ List<String> toyCorpus() {
     return c
 }
 
-test "w2v: treina e não piora a similaridade de si mesmo" {
+test "w2v: treina e não piora a similaridade de si mesmo", "unit" {
     var m = Word2VecModel(16, 11)
     m.prepare(toyCorpus())
     var loss0 = m.train(toyCorpus(), 5, 0.05, 2, 2)
@@ -25,7 +25,7 @@ test "w2v: treina e não piora a similaridade de si mesmo" {
     assert(m.similarity("gato", "gato") > 0.99, "si mesmo ~1")
 }
 
-test "w2v: vizinhos colocam animal juntos" {
+test "w2v: vizinhos colocam animal juntos", "unit" {
     var corpus = toyCorpus()
     var m = Word2VecModel(24, 5)
     m.prepare(corpus)
@@ -41,7 +41,7 @@ test "w2v: vizinhos colocam animal juntos" {
     assert(hasAnimal, "vizinhos do mesmo contexto")
 }
 
-test "w2v: determinístico" {
+test "w2v: determinístico", "unit" {
     var corpus = toyCorpus()
     var m1 = Word2VecModel(8, 3)
     var m2 = Word2VecModel(8, 3)

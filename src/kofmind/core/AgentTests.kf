@@ -34,7 +34,7 @@ AutonomousAgent agentFor(String d, Bool network) {
     return AutonomousAgent(engine, store, episodes, bank, reg, planner)
 }
 
-test "agente decide sozinho: memória, ferramenta e falha honesta" {
+test "agente decide sozinho: memória, ferramenta e falha honesta", "unit" {
     var agent = agentFor("km-agent1", false)
     agent.engine.memory.remember("declarative", "A capital do Ceará é Fortaleza", "a capital do ceara", "user", 0.9, "fortaleza", false)
     agent.engine.memory.reindex()
@@ -57,7 +57,7 @@ test "agente decide sozinho: memória, ferramenta e falha honesta" {
     assert(foundTool, "usou a ferramenta quando precisou")
 }
 
-test "agente decompõe objetivo sem guia do usuário" {
+test "agente decompõe objetivo sem guia do usuário", "unit" {
     var agent = agentFor("km-agent2", false)
     var run = agent.pursue("calcule 3 * 4 e calcule 5 + 5")
     println("AGENT2 passos=" + String.valueOf(run.steps.size()) + " " + run.summary)
@@ -65,7 +65,7 @@ test "agente decompõe objetivo sem guia do usuário" {
     assert(run.done, "ambas concluíram")
 }
 
-test "agente registra falha de pesquisa em vez de inventar" {
+test "agente registra falha de pesquisa em vez de inventar", "unit" {
     var agent = agentFor("km-agent3", false)
     // sem ferramenta de pesquisa registrada: a consulta falha
     var run = agent.pursue("quem inventou o telefone")
@@ -80,7 +80,7 @@ test "agente registra falha de pesquisa em vez de inventar" {
     assert(hasFailed, "falha declarada, não inventada")
 }
 
-test "agente compõe relatório com origem de cada passo" {
+test "agente compõe relatório com origem de cada passo", "unit" {
     var agent = agentFor("km-agent4", false)
     var run = agent.pursue("calcule 2 + 2")
     println("AGENT4 " + run.summary)

@@ -353,3 +353,18 @@ Critérios de conclusão (fase 10) — o que está comprovado e o que não:
 8. suíte offline estável — ✅ (perfil `unit`, 0 falhas nos módulos tocados);
 9. isolamento e segurança — ✅ (testes de contaminação);
 10. custo computacional — ✅ medido (p50/p95/p99 + RSS), com o limite do /proc.
+
+### Fase 6+ (medição deferida) — benchmark com aprendizagem ligada
+
+- `bench/LearningBenchRun.kf`: o benchmark multidisciplinar com o
+  `AutonomousLearningEngine` ligado e um provedor determinístico (oráculo de
+  teste), derivando Brier/ECE dos pares.
+- Defeito achado e corrigido: o detector de abstenção contava a palavra
+  "insuficiente" solta e classificava a resposta PARCIAL como abstenção.
+- **Medido (20 perguntas, 2 por domínio, com oráculo)**: 5 respondidas,
+  0 corretas. O resultado real: rotas analíticas (comparison) e a rejeição de
+  relevância ainda barram parte das perguntas — o benchmark documenta isso.
+- Também entendi um motivo do 0: a rota `ask` sem ferramenta de busca agora
+  usa o `learning` (antes devolvia só "não sei"); isso ampliou as respostas
+  para 12/20 no probe; o oráculo múltiplo misturava fontes, por isso o
+  `ReferenceProvider` casa pelo assunto.

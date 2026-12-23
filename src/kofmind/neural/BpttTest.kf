@@ -1,6 +1,13 @@
 package kofmind.neural
 
 
+import kofmind.neural.Corpus
+import kofmind.neural.Word2Vec
+import kofmind.neural.IntentClassifier
+import kofmind.neural.Gru
+import kofmind.neural.Dataset
+
+
 // Fase 8 G2: hoje trainEpoch atualiza wOut/bOut/embeddings; os pesos da GRU
 // (wx/wz/wr/whn/ux/uz/ur/uhn/b*) NUNCA recebem gradiente. Este teste trava a
 // linha de base do problema e, depois da correção, exige o oposto.

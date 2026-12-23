@@ -1,6 +1,11 @@
 package kofmind.neural
 
 
+import kofmind.neural.Gru
+import kofmind.neural.GruGrads
+import kofmind.neural.BpttCache
+
+
 // VALIDAÇÃO NUMÉRICA DA GRU (checkpoint de gradiente)
 //
 // Compara o gradiente ANALÍTICO (gruBackward) com o gradiente NUMÉRICO

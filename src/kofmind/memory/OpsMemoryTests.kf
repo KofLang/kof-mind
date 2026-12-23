@@ -1,6 +1,9 @@
 package kofmind.memory
 
 
+import kofmind.memory.OpsMemory
+
+
 // Testes da Fase F: memória operacional (episódio completo e recall).
 
 MemoryStore memOps(String d) {

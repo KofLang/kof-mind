@@ -1,6 +1,9 @@
 package kofmind.tools
 
 
+import kofmind.tools.AgentPlan
+
+
 // Testes da Fase C: Tool Selector determinístico e Planner estruturado.
 
 test "selector: intenção de diagnóstico de testes escolhe ferramentas certas", "unit" {

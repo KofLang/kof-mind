@@ -1,5 +1,8 @@
 package kofmind.tools
 
+
+import kofmind.tools.Runtime
+
 // Contrato unificado de ferramenta. Toda ferramenta expõe:
 //   name, description (para descoberta/planejamento), inputSchema (mapa
 //   nome->tipo), risk (none|readonly|write|network|exec) e run().

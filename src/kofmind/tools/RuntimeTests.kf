@@ -1,6 +1,9 @@
 package kofmind.tools
 
 
+import kofmind.tools.Runtime
+
+
 // Testes do Tool Runtime (Fase A): contrato, validação tipada, permissão no
 // ponto de execução, evidência, erro padronizado e descoberta determinística.
 

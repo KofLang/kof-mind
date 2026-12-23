@@ -1,5 +1,8 @@
 package kofmind.core
 
+import kofmind.core.Text
+
+
 
 // B1 — profundidade de resposta e composição completa.
 //

@@ -1,6 +1,10 @@
 package kofmind.core
 
 
+import kofmind.core.Text
+import kofmind.core.Intent
+
+
 // Conversational Intelligence (missão de inteligência conversacional, Fase B).
 //
 // Camada PRAGMÁTICA sobre o classificador de intenção. O classificador diz a

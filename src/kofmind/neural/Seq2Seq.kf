@@ -1,6 +1,11 @@
 package kofmind.neural
 
 
+import kofmind.neural.Vec
+import kofmind.neural.WordVocab
+import kofmind.neural.Gru
+
+
 // DECODER seq2seq experimental em Kof puro (encoder-decoder recorrente,
 // sem atenção, sem Transformer).
 //

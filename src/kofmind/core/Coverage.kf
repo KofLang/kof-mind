@@ -1,6 +1,10 @@
 package kofmind.core
 
 
+import kofmind.core.Text
+import kofmind.core.Intent
+
+
 // B2 — atos comunicativos analíticos e pragmáticos que a auditoria mostrou
 // sem caminho: comparação, causalidade, "como fazer", mecanismo e análise
 // (vantagens/desvantagens). Todos determinísticos, por regra explícita.

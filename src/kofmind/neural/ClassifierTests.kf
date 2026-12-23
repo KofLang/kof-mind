@@ -1,6 +1,10 @@
 package kofmind.neural
 
 
+import kofmind.neural.Classifier
+import kofmind.neural.Example
+
+
 List<Example> toyDataset() {
     var ex: List<Example> = listOf()
     ex.add(Example("oi", "greeting"))

@@ -1,5 +1,8 @@
 package kofmind.tools
 
+
+import kofmind.tools.Runtime
+
 // Tool Selector + Planner estruturado (Fase C).
 //
 // O seletor recebe a INTENÇÃO ESTRUTURADA (objetivo, domínio, escopo, ação,

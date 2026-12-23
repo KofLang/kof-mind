@@ -1,6 +1,11 @@
 package kofmind.neural
 
 
+import kofmind.neural.Vec
+import kofmind.neural.WordVocab
+import kofmind.neural.Gru
+
+
 // ATENÇÃO ADITIVA (Bahdanau 2014), Kof puro, sem Transformer.
 //
 // Problema medido na versão sem atenção: o contexto era a MÉDIA das palavras

@@ -1,6 +1,12 @@
 package kofmind.memory
 
 
+import kofmind.memory.MemoryStore
+import kofmind.memory.MemoryEntry
+import kofmind.memory.ScoredEntry
+import kofmind.memory.HybridRecall
+
+
 // Memória episódica e conversacional PERSISTIDA no mesmo store (kind).
 // - episódica: cada turno (pergunta, resposta, intenção) com timestamp
 // - conversacional: resumo da sessão para recuperação em sessões futuras

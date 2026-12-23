@@ -1,6 +1,14 @@
 package kofmind.neural
 
 
+import kofmind.neural.Classifier
+import kofmind.neural.Dataset
+import kofmind.neural.Split
+import kofmind.neural.Corpus
+import kofmind.neural.Word2Vec
+import kofmind.neural.Example
+
+
 // Treino reproduzível: seed fixa, mesmo dataset, mesmo número de épocas.
 record TrainingReport(Int epochs, Double finalTrainLoss, Double trainAccuracy, Double devAccuracy, Int paramCount, String snapshotPath)
 

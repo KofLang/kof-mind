@@ -1,6 +1,12 @@
 package kofmind.neural
 
 
+import kofmind.neural.Gru
+import kofmind.neural.GruGrads
+import kofmind.neural.IntentClassifier
+import kofmind.neural.Dataset
+
+
 Bool isFinite(Double x) {
     if (x != x) {
         return false

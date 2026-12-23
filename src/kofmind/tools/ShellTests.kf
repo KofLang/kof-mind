@@ -1,6 +1,12 @@
 package kofmind.tools
 
 
+import kofmind.tools.ShellTool
+import kofmind.tools.ToolRuntime
+import kofmind.tools.ToolRegistry
+import kofmind.tools.ToolPolicy
+
+
 // Testes do ShellTool (Fase B): allowlist, argv direto, cwd confinado,
 // classificação de risco e execução real no workspace.
 

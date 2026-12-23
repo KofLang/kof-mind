@@ -1,6 +1,11 @@
 package kofmind.core
 
 
+import kofmind.core.ConversationalIntelligence
+import kofmind.core.Text
+import kofmind.core.Intent
+
+
 // B2+B3 — classificações finas e correções de rota.
 // Estes testes cobrem os defeitos medidos na auditoria (docs/cobertura-2026-12.md).
 

@@ -1,6 +1,9 @@
 package kofmind.research
 
 
+import kofmind.research.Safety
+
+
 // Provedor de pesquisa substituível. v1 real medido nesta máquina (13/12):
 // - DuckDuckGo HTML responde 202/challenge sem JS e Mojeek responde 403 →
 //   nenhum scraper de search engine é confiável aqui;

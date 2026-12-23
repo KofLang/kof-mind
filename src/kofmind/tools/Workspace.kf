@@ -1,5 +1,8 @@
 package kofmind.tools
 
+
+import kofmind.tools.CodeIndex
+
 // Workspace Context (Fase G / requisito 10): estado vivo do projeto onde o
 // agente trabalha. Carregado sob demanda (não recarrega tudo a cada turno).
 record WorkspaceContext(

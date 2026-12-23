@@ -1,6 +1,9 @@
 package kofmind.tools
 
 
+import kofmind.tools.RepoFsTool
+
+
 // Testes do RepoFsTool (Fase B) num diretório temporário real.
 String repoRoot() {
     return "/tmp/km-repofs"

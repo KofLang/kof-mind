@@ -1,6 +1,11 @@
 package kofmind.neural
 
 
+import kofmind.neural.IntentClassifier
+import kofmind.neural.Dataset
+import kofmind.neural.Split
+
+
 test "BPTT com clipping: validação acompanha baseline (não degrada)", "unit" {
     var ds = loadIntentDataset("data/train/intents-ptbr.jsonl")
     var split = splitDataset(ds.examples, 5)

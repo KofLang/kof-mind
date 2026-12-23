@@ -1,5 +1,7 @@
 package kofmind.tools
 
+import kofmind.tools.Editor
+
 // CodeIndex (Fase E): índice estrutural incremental de código Kof por hash.
 // Extrai símbolos (record/class/interface/enum/função/test) com linha,
 // importa dependências e guarda hash por arquivo para reindexar só o que mudou.

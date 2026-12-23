@@ -1,5 +1,7 @@
 package kofmind.security
 
+import kofmind.security.Support
+
 // Modelos da especialização de Segurança (kof.md): laboratório autorizado,
 // aprendizagem de segurança (observação -> hipótese -> evidência -> conclusão
 // -> conhecimento validado), vulnerabilidades, remediação, detecção,

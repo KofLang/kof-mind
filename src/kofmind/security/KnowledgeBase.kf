@@ -1,5 +1,7 @@
 package kofmind.security
 
+import kofmind.security.Support
+
 // Knowledge Base Engine (kof.md + missão Offensive Security Intelligence):
 // separado da memória. Documentos locais versionados em knowledge/, com
 // metadados de fonte/licença/confiabilidade, chunking por seção, índice

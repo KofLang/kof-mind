@@ -1,5 +1,11 @@
 package kofmind.tools
 
+import kofmind.tools.AgentLoop
+import kofmind.tools.AgentPlan
+import kofmind.tools.Runtime
+import kofmind.tools.RepoFs
+import kofmind.tools.Git
+import kofmind.tools.Shell
 import kof.shell
 
 // Testes da Fase D: Agent Loop com limites, detecção de ciclo e relatório.

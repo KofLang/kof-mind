@@ -1,5 +1,6 @@
 package kofmind.tools
 
+import kofmind.tools.ToolSpec
 import kof.shell
 
 // GitTool (Fase B): estado do repositório e operações git por argv direto.

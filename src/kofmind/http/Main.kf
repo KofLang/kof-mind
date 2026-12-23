@@ -1,5 +1,6 @@
 package kofmind.http
 
+import kofmind.http.HttpApi
 import kofmind.cli.*
 import kofmind.core.*
 

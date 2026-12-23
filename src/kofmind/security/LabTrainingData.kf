@@ -1,5 +1,7 @@
 package kofmind.security
 
+import kofmind.security.Support
+
 // DATASET GERADO por scripts/lab_training/build_training_data.py
 // Fonte canonica: data/security/lab_training_cases.jsonl
 // Sem flags/segredos; splits estritos por laboratorio (anti-leakage).

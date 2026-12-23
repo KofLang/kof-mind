@@ -1,5 +1,7 @@
 package kofmind.security
 
+import kofmind.security.Support
+
 // Manifesto de autorização por projeto (kof.md §3.2). Toda ferramenta de
 // segurança consulta este manifesto antes de agir. Sem manifesto válido e
 // dentro do escopo, a operação é negada — autonomia não é ausência de escopo.

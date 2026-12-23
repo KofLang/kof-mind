@@ -1,25 +1,19 @@
 package kofmind.core
 
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.research.*
+import kofmind.neural.*
 import kofmind.core.Text
 import kofmind.core.Intent
 import kofmind.core.Context
 import kofmind.core.Facts
 import kofmind.memory.MemoryStore
-import kofmind.memory.MemoryEntry
-import kofmind.memory.ScoredEntry
-import kofmind.memory.EpisodeStore
-import kofmind.tools.ToolRegistry
 import kofmind.tools.Planner
-import kofmind.tools.Permissions
-import kofmind.tools.ToolResult
 import kofmind.runtime.DialogueBank
 import kofmind.neural.CodeRetriever
 import kofmind.runtime.LivroIndex
 import kofmind.research.DeepResearch
-import kofmind.research.SourceEvidence
-import kofmind.neural.KofBlock
-import kofmind.tools.ToolResult
-import kofmind.tools.AuditLog
 import kofmind.neural.Classifier
 import kofmind.tools.EngineeringAgent
 import kofmind.learning.Engine
@@ -31,7 +25,6 @@ import kofmind.learning.Calibration
 import kofmind.learning.Domain
 import kofmind.learning.domains.Core
 import kofmind.memory.HybridRecall
-import kofmind.tools.ToolPolicy
 import kofmind.core.TeachingEngine
 import kofmind.security.*
 

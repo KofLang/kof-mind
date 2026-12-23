@@ -1,10 +1,10 @@
 package kofmind.learning
 
+import kofmind.research.*
 import kofmind.learning.Engine
 import kofmind.learning.Profile
 import kofmind.learning.LearningBenchTest
 import kofmind.memory.MemoryStore
-import kofmind.research.ProviderHit
 
 // Fase 9 da missão: testes ESPECÍFICOS de contaminação da base de
 // conhecimento. Uma instrução maliciosa encontrada durante pesquisa deve ser

@@ -1,8 +1,6 @@
 package kofmind.neural
 
 
-import kofmind.neural.Word2VecModel
-import kofmind.neural.WordSim
 
 
 // Carrega o corpus real (CC BY-SA) de data/corpus — cada arquivo é um

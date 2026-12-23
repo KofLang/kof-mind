@@ -2,7 +2,6 @@ package kofmind.neural
 
 
 import kofmind.neural.Classifier
-import kofmind.neural.Example
 
 
 List<Example> toyDataset() {

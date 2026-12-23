@@ -1,9 +1,7 @@
 package kofmind.neural
 
 
-import kofmind.neural.WordVocab
 import kofmind.neural.Seq2Seq
-import kofmind.neural.SeqPair
 
 
 // Dataset pequeno e DETERMINÍSTICO: se o modelo não aprende isto, não aprende

@@ -19,6 +19,9 @@ AutonomousAgent agentFor(String d, Bool network) {
     perms.grant("network")
     var planner = Planner(reg, perms, audit)
     var engine = DialogueEngine(store, reg, audit, "mel")
+    // Harness de planejamento: testa decomposição/execução; aprovação one-shot
+    // é coberta em RuntimeTests/GuardTests.
+    engine.guardPolicy.requireApproval = false
     var episodes = EpisodeStore(store)
     var bank = DialogueBank()
     return AutonomousAgent(engine, store, episodes, bank, reg, planner)

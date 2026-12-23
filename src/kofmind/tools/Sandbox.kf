@@ -1,0 +1,315 @@
+package kofmind.tools
+
+import kof.shell
+
+// Isolamento real de processos para ferramentas que executam código externo.
+// Usa bubblewrap (namespaces: pid/net/ipc/uts, filesystem mínimo read-only,
+// workspace rw, /tmp privado, env limpo) + prlimit (memória/CPU/nproc/nofile/
+// fsize) + timeout (wall-clock). Falha de qualquer pré-requisito resulta em
+// bloqueio seguro (fail-closed): nunca cai para execução direta sem sandbox.
+
+record SandboxCommand(
+    Bool ok,
+    String error,
+    List<String> argv,
+    String absWorkspace,
+    String absCwd,
+    Int timeoutSeconds
+)
+
+// Relatório explícito de capacidades do host para isolar execução. Não há
+// fallback inseguro: se qualquer requisito faltar/bloquear, a execução falha.
+record SandboxCapabilities(
+    Bool available,
+    Bool bwrap,
+    Bool unshareNet,
+    Bool prlimit,
+    Bool timeout,
+    String reason
+)
+
+Bool sandboxBinUsable(String path) {
+    return File(path).exists() && Path(path).isFile() && Path(path).isDirectory() == false && Path(path).isSymlink() == false
+}
+
+Long sandboxCodeMemBytes() {
+    var raw = config.env("KOFMIND_SANDBOX_CODE_MEM_BYTES")
+    var n = 2147483648L
+    if (raw != null && raw.trim().length() > 0) {
+        n = math.parseLongOrDefault(raw.trim(), 2147483648L)
+    }
+    if (n < 536870912L) {
+        n = 536870912L
+    }
+    if (n > 8589934592L) {
+        n = 8589934592L
+    }
+    return n
+}
+
+String sandboxCodeJavaOptions() {
+    var raw = config.env("KOFMIND_SANDBOX_JAVA_OPTS")
+    if (raw != null && raw.trim().length() > 0) {
+        return raw.trim()
+    }
+    // A JVM embutida do Kof reserva metadados/classes/código além do heap;
+    // estes limites reduzem o VA necessário (medido: ~2 GiB em vez de 8 GiB)
+    // sem remover o limite de address-space do sandbox.
+    return "-Xmx256m -Xss512k -XX:MaxMetaspaceSize=128m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=32m"
+}
+
+SandboxCapabilities probeSandboxCapabilitiesWithBins(String bwrapBin, String timeoutBin, String prlimitBin) {
+    if (sandboxBinUsable(bwrapBin) == false) {
+        return SandboxCapabilities(false, false, false, false, false, "bubblewrap ausente ou nao executavel: " + bwrapBin)
+    }
+    if (sandboxBinUsable(timeoutBin) == false) {
+        return SandboxCapabilities(false, true, false, false, false, "timeout ausente ou nao executavel: " + timeoutBin)
+    }
+    if (sandboxBinUsable(prlimitBin) == false) {
+        return SandboxCapabilities(false, true, false, false, false, "prlimit ausente ou nao executavel: " + prlimitBin)
+    }
+    // Teste real de namespace de rede/pid + bwrap mínimo usando /bin/true.
+    var probe = process.run(timeoutBin, "-k", "1s", "3s", bwrapBin, "--die-with-parent", "--unshare-pid", "--unshare-net", "--ro-bind", "/", "/", "/bin/true")
+    if (probe.exitCode != 0) {
+        return SandboxCapabilities(false, true, false, true, true, "bwrap/unshare-net indisponivel neste host (exit=" + String.valueOf(probe.exitCode) + ")")
+    }
+    var rp = process.run(prlimitBin, "--nproc=1024", "--nofile=256", "--", "/bin/true")
+    if (rp.exitCode != 0) {
+        return SandboxCapabilities(false, true, true, false, true, "prlimit nao aplicavel neste host (exit=" + String.valueOf(rp.exitCode) + ")")
+    }
+    return SandboxCapabilities(true, true, true, true, true, "")
+}
+
+SandboxCapabilities probeSandboxCapabilities() {
+    return probeSandboxCapabilitiesWithBins("/usr/bin/bwrap", "/usr/bin/timeout", "/usr/bin/prlimit")
+}
+
+String sandboxRealPath(String path) {
+    if (path == null || path.trim().length() == 0) {
+        return ""
+    }
+    var r = process.run("realpath", "-e", path.trim())
+    if (r.exitCode != 0) {
+        return ""
+    }
+    var out = r.stdout.trim()
+    if (out.length() == 0 || out.startsWith("/") == false) {
+        return ""
+    }
+    return out
+}
+
+Bool sandboxPathInside(String root, String path) {
+    if (root.length() == 0 || path.length() == 0) {
+        return false
+    }
+    if (path == root) {
+        return true
+    }
+    return path.startsWith(root + "/")
+}
+
+Bool sandboxSystemPath(String path) {
+    for (var p in listOf("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/proc", "/dev", "/sys", "/boot")) {
+        if (path == p || path.startsWith(p + "/")) {
+            return true
+        }
+    }
+    return false
+}
+
+Long sandboxMemBytes() {
+    var raw = config.env("KOFMIND_SANDBOX_MEM_BYTES")
+    var n = 1073741824L
+    if (raw != null && raw.trim().length() > 0) {
+        n = math.parseLongOrDefault(raw.trim(), 1073741824L)
+    }
+    if (n < 134217728L) {
+        n = 134217728L
+    }
+    if (n > 8589934592L) {
+        n = 8589934592L
+    }
+    return n
+}
+
+SandboxCommand sandboxCommandWithBins(List<String> argv, String workspace, String cwd, Int timeoutMs, List<String> extraRoBinds, String bwrapBin, String timeoutBin, String prlimitBin) {
+    return sandboxCommandWithBinsMemory(argv, workspace, cwd, timeoutMs, extraRoBinds, bwrapBin, timeoutBin, prlimitBin, sandboxMemBytes())
+}
+
+SandboxCommand sandboxCommandWithBinsMemory(List<String> argv, String workspace, String cwd, Int timeoutMs, List<String> extraRoBinds, String bwrapBin, String timeoutBin, String prlimitBin, Long memBytes) {
+    return sandboxCommandWithBinsEnv(argv, workspace, cwd, timeoutMs, extraRoBinds, bwrapBin, timeoutBin, prlimitBin, memBytes, listOf())
+}
+
+SandboxCommand sandboxCommandWithBinsEnv(List<String> argv, String workspace, String cwd, Int timeoutMs, List<String> extraRoBinds, String bwrapBin, String timeoutBin, String prlimitBin, Long memBytes, List<String> extraEnv) {
+    if (argv == null || argv.size == 0) {
+        return SandboxCommand(false, "sandbox: argv vazio", listOf(), "", "", 0)
+    }
+    if (sandboxBinUsable(bwrapBin) == false) {
+        return SandboxCommand(false, "sandbox indisponivel: bubblewrap ausente (" + bwrapBin + ")", listOf(), "", "", 0)
+    }
+    if (sandboxBinUsable(timeoutBin) == false) {
+        return SandboxCommand(false, "sandbox indisponivel: timeout ausente (" + timeoutBin + ")", listOf(), "", "", 0)
+    }
+    if (sandboxBinUsable(prlimitBin) == false) {
+        return SandboxCommand(false, "sandbox indisponivel: prlimit ausente (" + prlimitBin + ")", listOf(), "", "", 0)
+    }
+    var absWs = sandboxRealPath(workspace)
+    if (absWs.length() == 0 || Path(absWs).isDirectory() == false) {
+        return SandboxCommand(false, "sandbox: workspace invalido ou inseguro: " + workspace, listOf(), "", "", 0)
+    }
+    if (absWs == "/" || sandboxSystemPath(absWs)) {
+        return SandboxCommand(false, "sandbox: workspace nao pode ser raiz nem diretorio de sistema: " + absWs, listOf(), "", "", 0)
+    }
+    var rawCwd = cwd
+    if (rawCwd == null || rawCwd.trim().length() == 0) {
+        rawCwd = absWs
+    }
+    var absCwd = sandboxRealPath(rawCwd)
+    if (absCwd.length() == 0 || Path(absCwd).isDirectory() == false) {
+        return SandboxCommand(false, "sandbox: cwd invalido: " + rawCwd, listOf(), "", "", 0)
+    }
+    if (sandboxPathInside(absWs, absCwd) == false) {
+        return SandboxCommand(false, "sandbox: cwd escapa do workspace: " + absCwd, listOf(), "", "", 0)
+    }
+    var secs = timeoutMs / 1000
+    if (timeoutMs <= 0) {
+        secs = 30
+    }
+    if (secs < 1) {
+        secs = 1
+    }
+    if (secs > 300) {
+        secs = 300
+    }
+    var mem = memBytes
+    if (mem == null || mem < 134217728L) {
+        mem = 134217728L
+    }
+    if (mem > 8589934592L) {
+        mem = 8589934592L
+    }
+    var out: List<String> = listOf()
+    // 1) wall-clock kill outer + process group via new session inside bwrap.
+    out.add(timeoutBin)
+    out.add("-k")
+    out.add("1s")
+    out.add(String.valueOf(secs) + "s")
+    // 2) resource limits aplicados pelo kernel ao próprio bwrap/descendentes.
+    out.add(prlimitBin)
+    out.add("--as=" + String.valueOf(mem))
+    out.add("--cpu=" + String.valueOf(secs))
+    out.add("--nproc=1024")
+    out.add("--nofile=256")
+    out.add("--fsize=104857600")
+    out.add("--core=0")
+    out.add("--")
+    // 3) sandbox de namespaces/filesystem/env.
+    out.add(bwrapBin)
+    out.add("--die-with-parent")
+    out.add("--new-session")
+    out.add("--unshare-pid")
+    out.add("--unshare-net")
+    out.add("--unshare-ipc")
+    out.add("--unshare-uts")
+    out.add("--hostname")
+    out.add("kof-sandbox")
+    out.add("--clearenv")
+    out.add("--setenv")
+    out.add("PATH")
+    out.add("/usr/local/bin:/usr/bin:/bin")
+    out.add("--setenv")
+    out.add("HOME")
+    out.add("/tmp/home")
+    out.add("--setenv")
+    out.add("TMPDIR")
+    out.add("/tmp")
+    out.add("--setenv")
+    out.add("LANG")
+    out.add("C.UTF-8")
+    if (extraEnv != null) {
+        var ei = 0
+        while (ei + 1 < extraEnv.size()) {
+            out.add("--setenv")
+            out.add(extraEnv.get(ei))
+            out.add(extraEnv.get(ei + 1))
+            ei = ei + 2
+        }
+    }
+    out.add("--proc")
+    out.add("/proc")
+    out.add("--dev")
+    out.add("/dev")
+    out.add("--tmpfs")
+    out.add("/tmp")
+    out.add("--dir")
+    out.add("/tmp/home")
+    for (var sys in listOf("/usr", "/bin", "/lib", "/lib64")) {
+        if (File(sys).exists() || Path(sys).isSymlink()) {
+            out.add("--ro-bind")
+            out.add(sys)
+            out.add(sys)
+        }
+    }
+    var binds: List<String> = listOf()
+    for (var extra in extraRoBinds) {
+        var absExtra = sandboxRealPath(extra)
+        if (absExtra.length() == 0) {
+            continue
+        }
+        if (sandboxPathInside(absExtra, absWs) || sandboxPathInside(absWs, absExtra)) {
+            continue
+        }
+        if (binds.contains(absExtra) == false) {
+            binds.add(absExtra)
+            out.add("--ro-bind")
+            out.add(absExtra)
+            out.add(absExtra)
+        }
+    }
+    out.add("--bind")
+    out.add(absWs)
+    out.add(absWs)
+    out.add("--chdir")
+    out.add(absCwd)
+    out.add("--")
+    for (var a in argv) {
+        out.add(a)
+    }
+    return SandboxCommand(true, "", out, absWs, absCwd, secs)
+}
+
+SandboxCommand sandboxCommand(List<String> argv, String workspace, String cwd, Int timeoutMs, List<String> extraRoBinds) {
+    return sandboxCommandMemory(argv, workspace, cwd, timeoutMs, extraRoBinds, sandboxMemBytes())
+}
+
+SandboxCommand sandboxCommandMemory(List<String> argv, String workspace, String cwd, Int timeoutMs, List<String> extraRoBinds, Long memBytes) {
+    return sandboxCommandWithBinsMemory(argv, workspace, cwd, timeoutMs, extraRoBinds,
+        "/usr/bin/bwrap", "/usr/bin/timeout", "/usr/bin/prlimit", memBytes)
+}
+
+// Executa argv dentro do sandbox e devolve o resultado do shell.runWith.
+// Retorna erro textual em `error` quando o isolamento não está disponível.
+record SandboxRun(Bool ok, Int exitCode, String stdout, String stderr, String error, String absWorkspace)
+
+SandboxRun runSandboxed(List<String> argv, String workspace, String cwd, Int timeoutMs, List<String> extraRoBinds) {
+    return runSandboxedMemory(argv, workspace, cwd, timeoutMs, extraRoBinds, sandboxMemBytes())
+}
+
+// Variante com limite de address-space explícito e ambiente extra controlado.
+// A construção valida binários/workspace/cwd e falha fechado; a execução real
+// pelo bwrap/prlimit/timeout é o próprio teste de capacidade (sem probe extra
+// que possa falhar transitoriamente e bloquear execuções válidas).
+SandboxRun runSandboxedMemoryEnv(List<String> argv, String workspace, String cwd, Int timeoutMs, List<String> extraRoBinds, Long memBytes, List<String> extraEnv) {
+    var cmd = sandboxCommandWithBinsEnv(argv, workspace, cwd, timeoutMs, extraRoBinds,
+        "/usr/bin/bwrap", "/usr/bin/timeout", "/usr/bin/prlimit", memBytes, extraEnv)
+    if (cmd.ok == false) {
+        return SandboxRun(false, -1, "", "", cmd.error, "")
+    }
+    var r = shell.runWith(cmd.argv, cmd.absWorkspace, mapOf())
+    return SandboxRun(true, r.exitCode, r.stdout, r.stderr, "", cmd.absWorkspace)
+}
+
+SandboxRun runSandboxedMemory(List<String> argv, String workspace, String cwd, Int timeoutMs, List<String> extraRoBinds, Long memBytes) {
+    return runSandboxedMemoryEnv(argv, workspace, cwd, timeoutMs, extraRoBinds, memBytes, listOf())
+}

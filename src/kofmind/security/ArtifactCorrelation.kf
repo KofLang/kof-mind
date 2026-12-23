@@ -1,0 +1,373 @@
+package kofmind.security
+
+// Grafo de conhecimento por projeto para correlação multi-artefato.
+// Persistido em <home>/security/artifacts/<project>/graph.jsonl com evidências
+// redigidas e proveniência; nunca persiste conteúdo bruto nem segredos.
+
+String secArtGraphPath(String home, String projectId) {
+    var pid = secSafeId(projectId)
+    if ((pid.length() == 0)) {
+        pid = "projeto"
+    }
+    return home + "/security/artifacts/" + pid + "/graph.jsonl"
+}
+
+String secArtNodeId(String nodeType, String name) {
+    return "n-" + crypto.sha256(nodeType + "|" + name).substring(0, 12)
+}
+
+String secArtEdgeId(String relation, String sourceId, String targetId, String sourceFile) {
+    return "e-" + crypto.sha256(relation + "|" + sourceId + "|" + targetId + "|" + sourceFile).substring(0, 12)
+}
+
+class SecArtifactGraph {
+    String home
+    String projectId
+    String filePath
+    List<SecArtifactGraphNode> nodes
+    List<SecArtifactGraphEdge> edges
+
+    constructor(String home, String projectId) {
+        this.home = home
+        this.projectId = secSafeId(projectId)
+        if ((this.projectId.length() == 0)) {
+            this.projectId = "projeto"
+        }
+        this.filePath = secArtGraphPath(home, this.projectId)
+        this.nodes = listOf()
+        this.edges = listOf()
+        this.load()
+    }
+
+    void load() {
+        this.nodes = listOf()
+        this.edges = listOf()
+        for (var lineText in secFileLines(this.filePath)) {
+            if ((lineText.startsWith("node|"))) {
+                var p = secFields(lineText.substring(5))
+                if ((p.size() >= 7)) {
+                    this.nodes.add(SecArtifactGraphNode(p[0], p[1], p[2], p[3], p[4], p[5], math.parseDoubleOrDefault(p[6], 0.0)))
+                }
+            } else if (lineText.startsWith("edge|")) {
+                var e = secFields(lineText.substring(5))
+                if ((e.size() >= 10)) {
+                    this.edges.add(SecArtifactGraphEdge(e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8], math.parseDoubleOrDefault(e[9], 0.0)))
+                }
+            }
+        }
+    }
+
+    void persist() {
+        var out = ""
+        for (var n in this.nodes) {
+            out += "node|" + secLine(listOf(n.id, n.projectId, n.nodeType, n.name, n.file, n.evidence, String.valueOf(math.roundTo(n.confidence, 3)))) + "\n"
+        }
+        for (var e in this.edges) {
+            out += "edge|" + secLine(listOf(e.id, e.projectId, e.relation, e.sourceId, e.targetId, e.sourceFile, e.targetFile, e.evidence, e.rationale, String.valueOf(math.roundTo(e.confidence, 3)))) + "\n"
+        }
+        secWriteFile(this.filePath, out)
+    }
+
+    SecArtifactGraphNode? findNode(String id) {
+        for (var n in this.nodes) {
+            if ((n.id == id)) {
+                return n
+            }
+        }
+        return null
+    }
+
+    String addNode(String nodeType, String name, String file, String evidence, Double confidence) {
+        var cleanName = secSanitizeText(name, 300)
+        var cleanFile = secSanitizeText(file, 240)
+        var id = secArtNodeId(nodeType, cleanName)
+        if ((this.findNode(id) == null)) {
+            this.nodes.add(SecArtifactGraphNode(id, this.projectId, secClean(nodeType, 40), cleanName,
+                cleanFile, secRedactSecretsInText(evidence).trim(), math.roundTo(confidence, 3)))
+        }
+        return id
+    }
+
+    void addEdge(String relation, String sourceId, String targetId, String sourceFile, String targetFile, String evidence, String rationale, Double confidence) {
+        var id = secArtEdgeId(relation, sourceId, targetId, sourceFile)
+        for (var e in this.edges) {
+            if ((e.id == id)) {
+                return
+            }
+        }
+        var ev = secSanitizeText(secRedactSecretsInText(evidence), 500)
+        var rat = secSanitizeText(rationale, 300)
+        this.edges.add(SecArtifactGraphEdge(id, this.projectId, secClean(relation, 50), sourceId, targetId,
+            secSanitizeText(sourceFile, 240), secSanitizeText(targetFile, 240), ev, rat, math.roundTo(confidence, 3)))
+    }
+
+    List<SecArtifactGraphEdge> edgesTo(String nodeId) {
+        var out: List<SecArtifactGraphEdge> = listOf()
+        for (var e in this.edges) {
+            if ((e.targetId == nodeId)) {
+                out.add(e)
+            }
+        }
+        return out
+    }
+
+    List<SecArtifactGraphEdge> edgesFromFile(String sourceFile) {
+        var out: List<SecArtifactGraphEdge> = listOf()
+        for (var e in this.edges) {
+            if ((e.sourceFile == sourceFile)) {
+                out.add(e)
+            }
+        }
+        return out
+    }
+}
+
+String secArtServiceHintFromDescription(String desc) {
+    var markers = listOf("Provedor/servico provavel: ", "Contexto/servico provavel: ")
+    for (var m in markers) {
+        var p = desc.indexOf(m)
+        if ((p >= 0)) {
+            var rest = desc.substring(p + m.length()).trim()
+            var dot = rest.indexOf(".")
+            if ((dot >= 0)) {
+                rest = rest.substring(0, dot)
+            }
+            if ((rest.length() > 0 && rest.length() < 100)) {
+                return rest.trim()
+            }
+        }
+    }
+    return ""
+}
+
+void secArtCorrelateSharedReference(SecArtifactSink sink, SecArtifactGraph graph, String targetId, String targetType, String targetName, String relation, String corrRelation) {
+    var incoming: List<SecArtifactGraphEdge> = listOf()
+    for (var e in graph.edges) {
+        if ((e.targetId == targetId && e.relation == relation)) {
+            incoming.add(e)
+        }
+    }
+    var files: List<String> = listOf()
+    for (var e in incoming) {
+        if ((e.sourceFile.length() > 0 && files.contains(e.sourceFile) == false)) {
+            files.add(e.sourceFile)
+        }
+    }
+    if ((files.size() < 2)) {
+        return
+    }
+    var firstFile = files[0]
+    var targetFile = files[1]
+    var ev = targetType + " " + targetName + " referenciado em " + String.valueOf(files.size()) + " artefatos: " + secJoin(files, ", ")
+    var id = "cor-" + crypto.sha256(corrRelation + "|" + targetId + "|" + firstFile).substring(0, 8)
+    sink.addCorrelation(SecArtifactCorrelation(id, corrRelation, "file", firstFile, firstFile,
+        targetType, targetName, targetFile, secSanitizeText(ev, 500),
+        "Mesmo " + targetType + " aparece em múltiplos artefatos do projeto; relação baseada em referência explícita, não em suposição.",
+        0.68, "OBSERVATION"))
+}
+
+SecArtifactGraph secArtBuildProjectGraph(SecArtifactSink sink, String home, String projectId, List<SecArtifactProfile> profiles) {
+    var graph = SecArtifactGraph(home, projectId)
+    // Nós de arquivo do review atual
+    for (var p in profiles) {
+        var fid = graph.addNode("file", p.name, p.name, "format=" + p.format + " status=" + p.status + " sha256=" + p.sha256, 0.95)
+    }
+    // Endpoints e referências
+    for (var ep in sink.endpoints) {
+        var fileId = graph.addNode("file", ep.file, ep.file, "arquivo analisado", 0.9)
+        var epName = ep.method + " " + ep.path
+        var epId = graph.addNode("endpoint", epName, ep.file, secArtRedactEvidence(ep.evidence, 240), ep.confidence)
+        graph.addEdge("contains_endpoint", fileId, epId, ep.file, ep.file, ep.evidence + " (linha " + String.valueOf(ep.line) + ")", "Endpoint extraído do artefato", ep.confidence)
+    }
+    for (var r in sink.references) {
+        var fileId2 = graph.addNode("file", r.file, r.file, "arquivo analisado", 0.9)
+        if ((r.kind == "service" || r.kind == "source_map_ref" || r.kind == "bundle_ref" || r.kind == "script_ref")) {
+            var ntype = "service"
+            if ((r.kind == "source_map_ref" || r.kind == "bundle_ref")) {
+                ntype = "source_map_ref"
+            } else if (r.kind == "script_ref") {
+                ntype = "script_ref"
+            }
+            var sid = graph.addNode(ntype, r.name, r.file, r.evidence, 0.7)
+            var rel = "references_service"
+            if ((r.kind == "source_map_ref" || r.kind == "bundle_ref")) {
+                rel = "references_source_map"
+            } else if (r.kind == "script_ref") {
+                rel = "references_script"
+            }
+            graph.addEdge(rel, fileId2, sid, r.file, r.file, r.evidence + " linha " + String.valueOf(r.line), "Referência extraída do artefato", 0.7)
+        } else if (r.kind == "env_ref") {
+            var eid = graph.addNode("env", r.name, r.file, r.evidence, 0.75)
+            graph.addEdge("uses_env", fileId2, eid, r.file, r.file, r.evidence + " linha " + String.valueOf(r.line), "Variável de ambiente referenciada em código", 0.75)
+        } else if (r.kind == "env_def") {
+            var eid2 = graph.addNode("env", r.name, r.file, r.evidence, 0.8)
+            graph.addEdge("defines_env", fileId2, eid2, r.file, r.file, r.evidence + " linha " + String.valueOf(r.line), "Variável de ambiente definida em configuração", 0.8)
+        } else if (r.kind == "source_file") {
+            var sfId = graph.addNode("source_file", r.name, r.file, r.evidence, 0.7)
+            graph.addEdge("contains_source", fileId2, sfId, r.file, r.file, r.evidence, "Fonte original embutida/referenciada em source map", 0.75)
+        } else if (r.kind == "form_action" || r.kind == "form_field") {
+            // endpoints de formulário já são adicionados em sink.endpoints; mantém referência para correlação
+            graph.addEdge("references_" + r.kind, fileId2, graph.addNode("form_ref", r.name, r.file, r.evidence, 0.6), r.file, r.file, r.evidence, "Referência de formulário HTML", 0.55)
+        }
+    }
+    // Dependências
+    for (var d in sink.dependencies) {
+        var fid3 = graph.addNode("file", d.manifestFile, d.manifestFile, "manifest/lock", 0.9)
+        var depKey = d.name
+        if ((d.version.length() > 0)) {
+            depKey = d.name + "@" + d.version
+        } else if (d.constraint.length() > 0) {
+            depKey = d.name + "@" + d.constraint
+        }
+        var depId = graph.addNode("dependency", depKey, d.manifestFile, d.kind + " " + d.sourceKind, 0.8)
+        var drel = "declares_dependency"
+        if ((d.kind == "npm-lock" || d.kind == "go-lock")) {
+            drel = "locks_dependency"
+        }
+        graph.addEdge(drel, fid3, depId, d.manifestFile, d.manifestFile, d.sourceKind, "Dependência extraída de manifest/lock", 0.8)
+    }
+    // Segredos: nó sem valor bruto; apenas tipo/local redigido
+    for (var sec in sink.secrets) {
+        var sfileNode = graph.addNode("file", sec.asset, sec.asset, "arquivo analisado", 0.9)
+        var skey = sec.kind + "@" + sec.location
+        var snode = graph.addNode("secret_candidate", skey, sec.asset, sec.evidenceRedacted, 0.7)
+        graph.addEdge("contains_secret_candidate", sfileNode, snode, sec.asset, sec.asset, sec.evidenceRedacted, "Candidato a segredo (não validado; valor redigido)", 0.7)
+        var shint = secArtServiceHintFromDescription(sec.description)
+        if ((shint.length() > 0)) {
+            var svcId = graph.addNode("service_hint", shint, sec.asset, "serviço/contexto inferido pelo tipo/config", 0.55)
+            graph.addEdge("secret_service_hint", snode, svcId, sec.asset, sec.asset, sec.description, "Correlação de serviço pelo tipo/chave do candidato", 0.55)
+        }
+    }
+    graph.persist()
+    // Correlações entre artefatos (usam grafo completo do projeto)
+    for (var n in graph.nodes) {
+        if ((n.nodeType == "endpoint")) {
+            secArtCorrelateSharedReference(sink, graph, n.id, "endpoint", n.name, "contains_endpoint", "shared_endpoint")
+        } else if (n.nodeType == "env") {
+            secArtCorrelateSharedReference(sink, graph, n.id, "env", n.name, "defines_env", "env_config_reference")
+            var defEdges: List<SecArtifactGraphEdge> = listOf()
+            var useEdges: List<SecArtifactGraphEdge> = listOf()
+            for (var e in graph.edges) {
+                if ((e.targetId == n.id && e.relation == "defines_env")) {
+                    defEdges.add(e)
+                }
+                if ((e.targetId == n.id && e.relation == "uses_env")) {
+                    useEdges.add(e)
+                }
+            }
+            if ((defEdges.size() > 0 && useEdges.size() > 0)) {
+                for (var de in defEdges) {
+                    for (var ue in useEdges) {
+                        if ((de.sourceFile != ue.sourceFile)) {
+                            var cev = "env " + n.name + " definido em " + de.sourceFile + " e usado em " + ue.sourceFile
+                            var cid = "cor-" + crypto.sha256("env_link|" + n.id + "|" + de.sourceFile + "|" + ue.sourceFile).substring(0, 8)
+                            sink.addCorrelation(SecArtifactCorrelation(cid, "env_config_used_in_code", "file", de.sourceFile, de.sourceFile,
+                                "env", n.name, ue.sourceFile, secSanitizeText(cev, 400),
+                                "Variável definida em configuração e referenciada por código no mesmo projeto.", 0.78, "OBSERVATION"))
+                        }
+                    }
+                }
+            }
+        } else if (n.nodeType == "service") {
+            var host = n.name
+            if ((secArtInternalHost(host))) {
+                secArtCorrelateSharedReference(sink, graph, n.id, "service", n.name, "references_service", "shared_internal_service")
+            }
+        }
+    }
+    // Source map ↔ bundle
+    var fileNames: List<String> = listOf()
+    for (var fp in profiles) {
+        fileNames.add(fp.name)
+    }
+    for (var fp2 in profiles) {
+        var nm = fp2.name
+        if ((nm.toLowerCase().endsWith(".map"))) {
+            var baseNoMap = nm.substring(0, nm.length() - 4)
+            var baseName = secArtBaseName(baseNoMap)
+            for (var fp3 in profiles) {
+                if ((fp3.name != nm && (fp3.name == baseNoMap || secArtBaseName(fp3.name) == baseName))) {
+                    var cid2 = "cor-" + crypto.sha256("sourcemap_pair|" + nm + "|" + fp3.name).substring(0, 8)
+                    sink.addCorrelation(SecArtifactCorrelation(cid2, "sourcemap_bundle_pair", "file", fp2.name, fp2.name,
+                        "file", fp3.name, fp3.name, fp2.name + " corresponde ao source map de " + fp3.name,
+                        "Par bundle/source map identificado por nome no mesmo review/projeto.", 0.8, "OBSERVATION"))
+                }
+            }
+        }
+    }
+    // HTML script src ↔ arquivo JS revisado
+    for (var hf in sink.profiles) {
+        if ((hf.format != "html" && hf.format != "svg")) {
+            continue
+        }
+        for (var r in sink.references) {
+            if ((r.file == hf.name && r.kind == "script_ref")) {
+                var refBase = secArtBaseName(r.value)
+                for (var jf in sink.profiles) {
+                    if ((jf.name != hf.name && secArtBaseName(jf.name) == refBase)) {
+                        var cid3 = "cor-" + crypto.sha256("html_script|" + hf.name + "|" + jf.name).substring(0, 8)
+                        sink.addCorrelation(SecArtifactCorrelation(cid3, "html_references_script", "file", hf.name, hf.name,
+                            "file", jf.name, jf.name, hf.name + " referencia " + r.value + " (arquivo revisado " + jf.name + ")",
+                            "Atributo script src do HTML aponta para arquivo JavaScript presente no review.", 0.75, "OBSERVATION"))
+                    }
+                }
+            }
+        }
+    }
+    return graph
+}
+
+String secArtifactGraphJson(String home, String projectId) {
+    var g = SecArtifactGraph(home, projectId)
+    var out = "{\"ok\":true,\"project_id\":\"" + secJsonEscape(g.projectId) + "\",\"path\":\"" + secJsonEscape(g.filePath)
+        + "\",\"nodes\":["
+    var i = 0
+    while ((i < g.nodes.size())) {
+        if ((i > 0)) {
+            out += ","
+        }
+        var n = g.nodes[i]
+        out += "{\"id\":\"" + secJsonEscape(n.id) + "\",\"type\":\"" + secJsonEscape(n.nodeType) + "\",\"name\":\""
+            + secJsonEscape(n.name) + "\",\"file\":\"" + secJsonEscape(n.file) + "\",\"evidence\":\""
+            + secJsonEscape(n.evidence) + "\",\"confidence\":" + String.valueOf(math.roundTo(n.confidence, 3)) + "}"
+        i = i + 1
+    }
+    out += "],\"edges\":["
+    i = 0
+    while ((i < g.edges.size())) {
+        if ((i > 0)) {
+            out += ","
+        }
+        var e = g.edges[i]
+        out += "{\"id\":\"" + secJsonEscape(e.id) + "\",\"relation\":\"" + secJsonEscape(e.relation) + "\",\"source\":\""
+            + secJsonEscape(e.sourceId) + "\",\"target\":\"" + secJsonEscape(e.targetId) + "\",\"source_file\":\""
+            + secJsonEscape(e.sourceFile) + "\",\"target_file\":\"" + secJsonEscape(e.targetFile) + "\",\"evidence\":\""
+            + secJsonEscape(e.evidence) + "\",\"rationale\":\"" + secJsonEscape(e.rationale) + "\",\"confidence\":"
+            + String.valueOf(math.roundTo(e.confidence, 3)) + "}"
+        i = i + 1
+    }
+    out += "],\"node_count\":" + String.valueOf(g.nodes.size()) + ",\"edge_count\":" + String.valueOf(g.edges.size()) + "}"
+    return out
+}
+
+String secArtifactGraphReport(String home, String projectId) {
+    var g = SecArtifactGraph(home, projectId)
+    var out = "# Grafo de artefatos do projeto `" + g.projectId + "`\n\n"
+    out += "- Nós: **" + String.valueOf(g.nodes.size()) + "**; arestas: **" + String.valueOf(g.edges.size()) + "**\n"
+    out += "- Persistência: `" + g.filePath + "` (evidências redigidas; sem conteúdo bruto)\n\n"
+    if ((g.nodes.size() == 0)) {
+        out += "Nenhum nó registrado ainda. Execute uma revisão de artefatos para popular o grafo.\n"
+        return out
+    }
+    out += "## Nós\n\n| ID | Tipo | Nome | Arquivo | Confiança | Evidência redigida |\n|---|---|---|---|---:|---|\n"
+    for (var n in g.nodes) {
+        out += "| `" + n.id + "` | " + n.nodeType + " | " + secSanitizeText(n.name, 120) + " | `" + secSanitizeText(n.file, 120)
+            + "` | " + String.valueOf(math.roundTo(n.confidence, 2)) + " | " + secSanitizeText(n.evidence, 140) + " |\n"
+    }
+    out += "\n## Relações\n\n| Relação | Origem | Destino | Evidência | Confiança |\n|---|---|---|---|---:|\n"
+    for (var e in g.edges) {
+        out += "| `" + e.relation + "` | `" + e.sourceFile + "` (`" + e.sourceId + "`) | `" + e.targetFile + "` (`" + e.targetId
+            + "`) | " + secSanitizeText(e.evidence, 160) + " | " + String.valueOf(math.roundTo(e.confidence, 2)) + " |\n"
+    }
+    return out
+}

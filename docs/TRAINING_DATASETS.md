@@ -52,3 +52,29 @@ kof sec eval --json
 python3 scripts/lab_training/run_labs.py --rerun-failed  # somente se houver falha local; usa LAB_SUDO_PASS do ambiente
 ```
 
+---
+
+## Dataset de Revisão de Artefatos (Ciclo 4)
+
+- **Fonte canônica**: `data/security/artifact_review_cases.jsonl`, gerada por
+  `scripts/artifact_training/build_artifact_data.py`; lista Kof equivalente em
+  `src/kofmind/security/ArtifactTrainingData.kf` (com escapes seguros, sem
+  bytes binários crus no fonte).
+- **Natureza**: fixtures sintéticos/controlados (13 casos; `dev` 8, `holdout`
+  5), incluindo positivos, benignos/negativos, contrastivos, multiartefato,
+  source maps, dependências, Terraform/K8s/XML malformado e binário. Nenhuma
+  credencial é real; valores servem apenas para testar detecção e redação e
+  nunca devem aparecer em relatório, JSON, grafo, histórico ou memória.
+- **Métricas medidas** (`kof sec artifact-eval --json` / `artifact_review` em
+  `kof sec eval --json`): 13/13 casos estritos; indicadores P=1.0/R=1.0/F1=1.0
+  (TP=26, FP=0, FN=0); tipos de segredo P=1.0/R=1.0/F1=1.0 (TP=11); redação
+  13/13; endpoints 9/9; correlações 3/3; limites/limitações 13/13.
+- **Regra de leitura**: o dataset é autoral e pequeno; F1=1.0 mede regressão
+  dos rótulos e redação, não generalização semântica. O campo `splits` separa
+  `dev`/`holdout` e o relatório declara `authored_synthetic=true`.
+
+```bash
+python3 scripts/artifact_training/build_artifact_data.py
+kof sec artifact-eval --json
+kof sec eval --json
+```

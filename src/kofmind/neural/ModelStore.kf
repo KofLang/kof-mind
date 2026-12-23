@@ -1,0 +1,581 @@
+package kofmind.neural
+
+import kof.shell
+
+// Persistência versionada do classificador de intenções (formato textual
+// auditável, com checksum SHA-256). Permite carregar um modelo treinado sem
+// retreinar no boot, manter versões imutáveis e fazer rollback explícito.
+// A rede continua experimental: o formato registra dimensões e seed, mas a
+// generalização deve ser medida no holdout/benchmark independente.
+
+String modelLine(String key, String value) {
+    return key + "\t" + value + "\n"
+}
+
+String modelSafeField(String s) {
+    if (s == null) {
+        return ""
+    }
+    var out = ""
+    for (var ch in s.toCharArray()) {
+        var c = ch as Int
+        if (c == 9 || c == 10 || c == 13) {
+            out += " "
+        } else {
+            out += String.valueOf(ch)
+        }
+    }
+    return out
+}
+
+String modelBool(Bool b) {
+    if (b) {
+        return "true"
+    }
+    return "false"
+}
+
+// Serializa o classificador em texto determinístico. Matrizes usam a mesma
+// codificação de Gru.saveJson (linhas separadas por ';', colunas por ',').
+String serializeIntentModel(IntentClassifier c) {
+    var payload = ""
+    payload += modelLine("format", "kofmind-intent-model")
+    payload += modelLine("version", "1")
+    payload += modelLine("embDim", String.valueOf(c.embDim))
+    payload += modelLine("hidden", String.valueOf(c.hidden))
+    payload += modelLine("seed", String.valueOf(c.seed))
+    payload += modelLine("minCount", String.valueOf(c.minCount))
+    payload += modelLine("maxSubs", String.valueOf(c.maxSubs))
+    payload += modelLine("gruTrain", modelBool(c.gruTrain))
+    for (var l in c.labels) {
+        payload += modelLine("label", modelSafeField(l))
+    }
+    for (var t in c.vocab.terms) {
+        payload += modelLine("vocab", modelSafeField(t))
+    }
+    payload += modelLine("embedding", matJson(c.embedding))
+    payload += modelLine("wOut", matJson(c.wOut))
+    payload += modelLine("bOut", vecJson(c.bOut))
+    payload += modelLine("gru_wz", matJson(c.gru.wz))
+    payload += modelLine("gru_wr", matJson(c.gru.wr))
+    payload += modelLine("gru_whn", matJson(c.gru.whn))
+    payload += modelLine("gru_uz", matJson(c.gru.uz))
+    payload += modelLine("gru_ur", matJson(c.gru.ur))
+    payload += modelLine("gru_uhn", matJson(c.gru.uhn))
+    payload += modelLine("gru_bx", vecJson(c.gru.bx))
+    payload += modelLine("gru_bz", vecJson(c.gru.bz))
+    payload += modelLine("gru_br", vecJson(c.gru.br))
+    payload += modelLine("gru_bxn", vecJson(c.gru.bxn))
+    payload += modelLine("gru_bhn", vecJson(c.gru.bhn))
+    return payload
+}
+
+List<List<Double>> parseModelMatrix(String raw, Int rows, Int cols) {
+    var out: List<List<Double>> = listOf()
+    if (rows <= 0 || cols <= 0) {
+        return out
+    }
+    if (raw == null || raw.length() == 0) {
+        return out
+    }
+    var rowParts = raw.split(";")
+    if (rowParts.length != rows) {
+        return out
+    }
+    for (var rp in rowParts) {
+        var nums = rp.split(",")
+        if (nums.length != cols) {
+            return listOf()
+        }
+        var row: List<Double> = listOf()
+        for (var n in nums) {
+            row.add(math.parseDoubleOrDefault(n.trim(), 0.0))
+        }
+        out.add(row)
+    }
+    return out
+}
+
+List<Double> parseModelVector(String raw, Int expected) {
+    var out: List<Double> = listOf()
+    if (expected <= 0) {
+        return out
+    }
+    if (raw == null || raw.length() == 0) {
+        return out
+    }
+    var nums = raw.split(",")
+    if (nums.length != expected) {
+        return out
+    }
+    for (var n in nums) {
+        out.add(math.parseDoubleOrDefault(n.trim(), 0.0))
+    }
+    return out
+}
+
+Bool modelMatrixOk(List<List<Double>> m, Int rows, Int cols) {
+    if (m == null || m.size() != rows) {
+        return false
+    }
+    for (var r in m) {
+        if (r == null || r.size() != cols) {
+            return false
+        }
+    }
+    return true
+}
+
+Bool modelVectorOk(List<Double> v, Int expected) {
+    return v != null && v.size() == expected
+}
+
+String modelSigningKey() {
+    var envKey = config.env("KOFMIND_MODEL_SIGNING_KEY")
+    if (envKey != null && envKey.trim().length() >= 16) {
+        return envKey.trim()
+    }
+    var home = config.env("KOFMIND_HOME")
+    var keyPath = ""
+    if (home != null && home.trim().length() > 0) {
+        keyPath = home.trim() + "/model-signing.key"
+    } else {
+        var user = config.env("HOME")
+        if (user != null && user.length() > 0) {
+            keyPath = user + "/.kofmind/model-signing.key"
+        }
+    }
+    if (keyPath.length() == 0) {
+        return ""
+    }
+    var f = File(keyPath)
+    if (f.exists() == false || f.isSymlink() || Path(keyPath).isSymlink() || Path(keyPath).isFile() == false) {
+        return ""
+    }
+    if (f.size() <= 0 || f.size() > 4096) {
+        return ""
+    }
+    var raw = f.readText()
+    if (raw == null) {
+        return ""
+    }
+    var key = raw.trim()
+    if (key.length() < 16) {
+        return ""
+    }
+    return key
+}
+
+Bool modelRequireSignature() {
+    var raw = config.env("KOFMIND_MODEL_REQUIRE_HMAC")
+    return raw != null && (raw.trim() == "1" || raw.trim().toLowerCase() == "true" || raw.trim().toLowerCase() == "yes")
+}
+
+// Carrega e valida um modelo salvo (checksum SHA-256 sempre; assinatura
+// HMAC-SHA256 quando há chave configurada ou exigência explícita). Retorna
+// null para ausente, corrompido, assinatura inválida ou symlink — nunca
+// executa o arquivo.
+IntentClassifier? loadIntentModelWithKey(String path, String signingKey, Bool requireSignature) {
+    if (path == null || path.trim().length() == 0) {
+        return null
+    }
+    var f = File(path)
+    if (f.exists() == false || f.isSymlink() || Path(path).isSymlink() || Path(path).isFile() == false) {
+        return null
+    }
+    if (f.size() <= 0 || f.size() > 67108864) {
+        return null
+    }
+    var raw = f.readText()
+    if (raw == null) {
+        return null
+    }
+    var lines = raw.split("\n")
+    var payload = ""
+    var checksum = ""
+    var signature = ""
+    var seenMeta = false
+    var metaBad = false
+    for (var line in lines) {
+        if (line.trim().length() == 0) {
+            continue
+        }
+        if (line.startsWith("checksum\t")) {
+            seenMeta = true
+            if (checksum.length() > 0) {
+                metaBad = true
+                break
+            }
+            checksum = line.substring(9).trim()
+            continue
+        }
+        if (line.startsWith("hmac\t")) {
+            seenMeta = true
+            if (signature.length() > 0) {
+                metaBad = true
+                break
+            }
+            signature = line.substring(5).trim()
+            continue
+        }
+        if (seenMeta) {
+            metaBad = true
+            break
+        }
+        if (payload.length() > 0) {
+            payload += "\n"
+        }
+        payload += line
+    }
+    var payloadCanonical = payload + "\n"
+    if (metaBad || checksum.length() == 0 || security.constantTimeEquals(crypto.sha256(payloadCanonical), checksum) == false) {
+        return null
+    }
+    var key = ""
+    if (signingKey != null) {
+        key = signingKey.trim()
+    }
+    if (requireSignature && key.length() < 16) {
+        return null
+    }
+    if (key.length() >= 16) {
+        if (signature.length() == 0) {
+            return null
+        }
+        var expected = crypto.hmacSha256(key, payloadCanonical)
+        if (security.constantTimeEquals(expected, signature) == false) {
+            return null
+        }
+    }
+    var format = ""
+    var version = 0
+    var embDim = 0
+    var hidden = 0
+    var seed = 0
+    var minCount = 1
+    var maxSubs = 2000
+    var gruTrain = true
+    var labels: List<String> = listOf()
+    var vocabTerms: List<String> = listOf()
+    var embeddingRaw = ""
+    var wOutRaw = ""
+    var bOutRaw = ""
+    var wzRaw = ""
+    var wrRaw = ""
+    var whnRaw = ""
+    var uzRaw = ""
+    var urRaw = ""
+    var uhnRaw = ""
+    var bxRaw = ""
+    var bzRaw = ""
+    var brRaw = ""
+    var bxnRaw = ""
+    var bhnRaw = ""
+    for (var line in payload.split("\n")) {
+        var tab = line.indexOf("\t")
+        if (tab <= 0) {
+            continue
+        }
+        var key2 = line.substring(0, tab)
+        var value = line.substring(tab + 1)
+        if (key2 == "format") {
+            format = value
+        } else if (key2 == "version") {
+            version = math.parseIntOrDefault(value.trim(), 0)
+        } else if (key2 == "embDim") {
+            embDim = math.parseIntOrDefault(value.trim(), 0)
+        } else if (key2 == "hidden") {
+            hidden = math.parseIntOrDefault(value.trim(), 0)
+        } else if (key2 == "seed") {
+            seed = math.parseIntOrDefault(value.trim(), 0)
+        } else if (key2 == "minCount") {
+            minCount = math.parseIntOrDefault(value.trim(), 1)
+        } else if (key2 == "maxSubs") {
+            maxSubs = math.parseIntOrDefault(value.trim(), 2000)
+        } else if (key2 == "gruTrain") {
+            gruTrain = value.trim() == "true"
+        } else if (key2 == "label") {
+            labels.add(value)
+        } else if (key2 == "vocab") {
+            vocabTerms.add(value)
+        } else if (key2 == "embedding") {
+            embeddingRaw = value
+        } else if (key2 == "wOut") {
+            wOutRaw = value
+        } else if (key2 == "bOut") {
+            bOutRaw = value
+        } else if (key2 == "gru_wz") {
+            wzRaw = value
+        } else if (key2 == "gru_wr") {
+            wrRaw = value
+        } else if (key2 == "gru_whn") {
+            whnRaw = value
+        } else if (key2 == "gru_uz") {
+            uzRaw = value
+        } else if (key2 == "gru_ur") {
+            urRaw = value
+        } else if (key2 == "gru_uhn") {
+            uhnRaw = value
+        } else if (key2 == "gru_bx") {
+            bxRaw = value
+        } else if (key2 == "gru_bz") {
+            bzRaw = value
+        } else if (key2 == "gru_br") {
+            brRaw = value
+        } else if (key2 == "gru_bxn") {
+            bxnRaw = value
+        } else if (key2 == "gru_bhn") {
+            bhnRaw = value
+        }
+    }
+    if (format != "kofmind-intent-model" || version != 1) {
+        return null
+    }
+    if (embDim <= 0 || hidden <= 0 || labels.size() == 0 || vocabTerms.size() < 2) {
+        return null
+    }
+    var vocabSize = vocabTerms.size()
+    var labelCount = labels.size()
+    var embedding = parseModelMatrix(embeddingRaw, vocabSize, embDim)
+    var wOut = parseModelMatrix(wOutRaw, labelCount, hidden)
+    var bOut = parseModelVector(bOutRaw, labelCount)
+    var wz = parseModelMatrix(wzRaw, hidden, embDim)
+    var wr = parseModelMatrix(wrRaw, hidden, embDim)
+    var whn = parseModelMatrix(whnRaw, hidden, embDim)
+    var uz = parseModelMatrix(uzRaw, hidden, hidden)
+    var ur = parseModelMatrix(urRaw, hidden, hidden)
+    var uhn = parseModelMatrix(uhnRaw, hidden, hidden)
+    var bx = parseModelVector(bxRaw, hidden)
+    var bz = parseModelVector(bzRaw, hidden)
+    var br = parseModelVector(brRaw, hidden)
+    var bxn = parseModelVector(bxnRaw, hidden)
+    var bhn = parseModelVector(bhnRaw, hidden)
+    if (modelMatrixOk(embedding, vocabSize, embDim) == false
+        || modelMatrixOk(wOut, labelCount, hidden) == false || modelVectorOk(bOut, labelCount) == false
+        || modelMatrixOk(wz, hidden, embDim) == false || modelMatrixOk(wr, hidden, embDim) == false
+        || modelMatrixOk(whn, hidden, embDim) == false || modelMatrixOk(uz, hidden, hidden) == false
+        || modelMatrixOk(ur, hidden, hidden) == false || modelMatrixOk(uhn, hidden, hidden) == false
+        || modelVectorOk(bx, hidden) == false || modelVectorOk(bz, hidden) == false
+        || modelVectorOk(br, hidden) == false || modelVectorOk(bxn, hidden) == false
+        || modelVectorOk(bhn, hidden) == false) {
+        return null
+    }
+    var c = IntentClassifier(embDim, hidden, seed)
+    var v = Vocab()
+    v.terms = listOf()
+    v.index = mapOf()
+    v.counts = mapOf()
+    var vi = 0
+    while (vi < vocabTerms.size()) {
+        var term = vocabTerms[vi]
+        v.index.put(term, vi)
+        v.terms.add(term)
+        vi = vi + 1
+    }
+    c.vocab = v
+    c.labels = labels
+    c.embedding = embedding
+    c.wOut = wOut
+    c.bOut = bOut
+    c.minCount = minCount
+    c.maxSubs = maxSubs
+    c.gruTrain = gruTrain
+    c.gru = Gru(embDim, hidden, seed + 1)
+    c.gru.wz = wz
+    c.gru.wr = wr
+    c.gru.whn = whn
+    c.gru.uz = uz
+    c.gru.ur = ur
+    c.gru.uhn = uhn
+    c.gru.bx = bx
+    c.gru.bz = bz
+    c.gru.br = br
+    c.gru.bxn = bxn
+    c.gru.bhn = bhn
+    return c
+}
+
+IntentClassifier? loadIntentModel(String path) {
+    return loadIntentModelWithKey(path, modelSigningKey(), modelRequireSignature())
+}
+
+// Grava o modelo com checksum e, quando houver chave, HMAC-SHA256 (formato
+// versionado v1 + linha hmac opcional; arquivos legados sem hmac continuam
+// válidos somente quando não há chave/exigência de assinatura).
+Bool saveIntentModelWithKey(IntentClassifier c, String path, String signingKey, Bool requireSignature) {
+    if (c == null || path == null || path.trim().length() == 0) {
+        return false
+    }
+    var key = ""
+    if (signingKey != null) {
+        key = signingKey.trim()
+    }
+    if (requireSignature && key.length() < 16) {
+        return false
+    }
+    var payload = serializeIntentModel(c)
+    var content = payload + "checksum\t" + crypto.sha256(payload) + "\n"
+    if (key.length() >= 16) {
+        content += "hmac\t" + crypto.hmacSha256(key, payload) + "\n"
+    }
+    var slash = path.lastIndexOf("/")
+    if (slash > 0) {
+        Directory(path.substring(0, slash)).createDirectories()
+    }
+    return File(path).writeText(content)
+}
+
+Bool saveIntentModel(IntentClassifier c, String path) {
+    return saveIntentModelWithKey(c, path, modelSigningKey(), modelRequireSignature())
+}
+
+// Promoção guiada por holdout: só atualiza latest.version quando o candidato
+// não regride em relação ao baseline (F1/acc holdout). Em regressão preserva a
+// versão atual (rollback automático de promoção) e retorna false.
+Bool promoteModelVersionIfNotRegressed(String dir, Int candidateVersion, Double baselineHoldout, Double candidateHoldout) {
+    if (candidateVersion < 1 || baselineHoldout < 0.0 || candidateHoldout < 0.0) {
+        return false
+    }
+    if (candidateHoldout + 0.0000001 < baselineHoldout) {
+        return false
+    }
+    return setLatestModelVersion(dir, candidateVersion)
+}
+
+String modelVersionPath(String dir, Int version) {
+    return dir + "/intent-v" + String.valueOf(version) + ".kfm"
+}
+
+Bool saveModelVersion(IntentClassifier c, String dir, Int version) {
+    if (version < 1) {
+        return false
+    }
+    return saveIntentModel(c, modelVersionPath(dir, version))
+}
+
+IntentClassifier? loadModelVersion(String dir, Int version) {
+    if (version < 1) {
+        return null
+    }
+    return loadIntentModel(modelVersionPath(dir, version))
+}
+
+Bool setLatestModelVersion(String dir, Int version) {
+    if (version < 1) {
+        return false
+    }
+    Directory(dir).createDirectories()
+    return File(dir + "/latest.version").writeText(String.valueOf(version) + "\n")
+}
+
+IntentClassifier? loadLatestModel(String dir) {
+    var raw = File(dir + "/latest.version").readText()
+    if (raw == null || raw.trim().length() == 0) {
+        return null
+    }
+    var v = math.parseIntOrDefault(raw.trim(), 0)
+    return loadModelVersion(dir, v)
+}
+
+test "modelo: serializa, valida checksum e preserva predições", "unit" {
+    var dir = "/tmp/kofmind-model-test-" + String.valueOf(time.now())
+    var data: List<Example> = listOf()
+    data.add(Example("oi", "greeting"))
+    data.add(Example("ola", "greeting"))
+    data.add(Example("tchau", "farewell"))
+    data.add(Example("adeus", "farewell"))
+    data.add(Example("calcule 2 mais 2", "act"))
+    var c = IntentClassifier(8, 8, 42)
+    c.prepare(data)
+    var e = 0
+    while (e < 15) {
+        c.trainEpoch(data, 0.08)
+        e = e + 1
+    }
+    assert(saveModelVersion(c, dir, 1), "salvou v1")
+    var loaded = loadModelVersion(dir, 1)
+    if (loaded == null) {
+        assert(false, "deveria carregar v1")
+        return
+    }
+    var p1 = c.forward("oi")
+    var p2 = loaded.forward("oi")
+    assert(p1.label == p2.label, "mesmo rótulo")
+    var diff = p1.confidence - p2.confidence
+    if (diff < 0.0) { diff = -diff }
+    assert(diff < 0.000001, "mesma confiança")
+    assert(loaded.paramCount() == c.paramCount(), "mesmos parâmetros")
+    // Nova versão não altera v1; rollback explícito carrega a versão antiga.
+    assert(saveModelVersion(c, dir, 2), "salvou v2")
+    assert(setLatestModelVersion(dir, 1), "apontou latest=1")
+    var latest = loadLatestModel(dir)
+    assert(latest != null && latest.labels.size() == 3, "carregou latest")
+    // Checksum inválido e versão desconhecida são rejeitados.
+    var path = modelVersionPath(dir, 1)
+    var raw = File(path).readText()
+    if (raw != null) {
+        File(path).writeText(raw + "adulterado\n")
+    }
+    assert(loadModelVersion(dir, 1) == null, "checksum rejeita adulteração")
+    assert(loadModelVersion(dir, 99) == null, "versão ausente")
+    assert(saveIntentModel(c, dir + "/symlink-test.kfm"), "arquivo valido")
+}
+
+
+test "modelo: HMAC-SHA256 rejeita adulteracao/chave errada e preserva legado", "unit" {
+    var dir = "/tmp/kofmind-model-hmac-" + String.valueOf(time.now())
+    var data: List<Example> = listOf()
+    data.add(Example("oi", "greeting"))
+    data.add(Example("ola", "greeting"))
+    data.add(Example("tchau", "farewell"))
+    data.add(Example("adeus", "farewell"))
+    var c = IntentClassifier(8, 8, 7)
+    c.prepare(data)
+    var e = 0
+    while (e < 5) {
+        c.trainEpoch(data, 0.08)
+        e = e + 1
+    }
+    var key = "chave-de-teste-hmac-1234567890"
+    var key2 = "outra-chave-hmac-0987654321"
+    // Vetor conhecido confirma o primitivo crypto.hmacSha256.
+    assert(crypto.hmacSha256("key", "The quick brown fox jumps over the lazy dog") == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8", "HMAC vetor RFC")
+    var signedPath = dir + "/signed.kfm"
+    assert(saveIntentModelWithKey(c, signedPath, key, true), "salvou assinado")
+    // Assinatura presente no arquivo e verificacao com chave correta.
+    var signedRaw = File(signedPath).readText()
+    var sr = ""
+    if (signedRaw != null) {
+        sr = signedRaw
+    }
+    assert(sr.contains("hmac\t"), "linha hmac presente")
+    var loaded = loadIntentModelWithKey(signedPath, key, true)
+    assert(loaded != null, "carrega com chave correta")
+    assert(loadIntentModelWithKey(signedPath, key2, true) == null, "chave errada rejeita")
+    assert(loadIntentModelWithKey(signedPath, "", true) == null, "exigencia sem chave rejeita")
+    // Adulteracao de payload invalida checksum e HMAC.
+    File(signedPath).writeText(sr.replace("hidden\t", "hidden\t "))
+    assert(loadIntentModelWithKey(signedPath, key, true) == null, "adulterado rejeitado")
+    // Arquivo legado (somente checksum) continua aceito quando nao ha exigencia.
+    var legacyPath = dir + "/legacy.kfm"
+    assert(saveIntentModelWithKey(c, legacyPath, "", false), "salvou legado")
+    assert(loadIntentModelWithKey(legacyPath, "", false) != null, "legado aceito sem chave")
+    assert(loadIntentModelWithKey(legacyPath, key, false) == null, "legado recusado com chave configurada")
+    // Promocao por holdout: regressao nao altera latest; melhora promove.
+    assert(setLatestModelVersion(dir, 1), "latest=1")
+    assert(promoteModelVersionIfNotRegressed(dir, 2, 0.90, 0.85) == false, "regressao nao promove")
+    var latestRaw = File(dir + "/latest.version").readText()
+    var lr = ""
+    if (latestRaw != null) {
+        lr = latestRaw.trim()
+    }
+    assert(lr == "1", "latest preservado em regressao")
+    assert(promoteModelVersionIfNotRegressed(dir, 2, 0.90, 0.91), "melhora promove")
+    var latestRaw2 = File(dir + "/latest.version").readText()
+    var lr2 = ""
+    if (latestRaw2 != null) {
+        lr2 = latestRaw2.trim()
+    }
+    assert(lr2 == "2", "latest atualizado")
+    shell.runWith(listOf("rm", "-rf", dir), "/tmp", mapOf())
+}

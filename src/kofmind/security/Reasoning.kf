@@ -1046,7 +1046,7 @@ List<String> secRCitations(SecurityKnowledgeBase kb, String query, Int limit) {
     var out: List<String> = listOf()
     var hits = kb.search(query, "", limit)
     for (var h in hits) {
-        out.add("[kb:" + h.chunk.docId + "#" + h.chunk.section + "] " + h.chunk.sources + " (" + h.chunk.sourceUrls + ")")
+        out.add(secKbCitation(h))
     }
     return out
 }
@@ -1087,8 +1087,14 @@ String secRReviewText(SecurityReasoningResult r) {
 String secRReport(String title, SecurityReasoningResult r) {
     var out = "# " + title + "\n\n"
     out += "- Status: " + r.status + "\n- Confianca: " + String.valueOf(math.roundTo(r.confidence, 2)) + "\n"
-    out += "- Estado da evidencia: " + secREvidenceState(r) + " (estimativa para investigacao; nunca CONFIRMED automatico)\n\n"
-    out += "## Sumario\n\n" + r.summary + "\n\n"
+    out += "- Estado da evidencia: " + secREvidenceState(r) + " (estimativa para investigacao; nunca CONFIRMED automatico)\n"
+    out += "- Confianca da analise: " + String.valueOf(secRAnalysisConfidence(r))
+        + "; probabilidade heuristica da hipotese: " + String.valueOf(secRHypothesisProbability(r))
+        + "; impacto potencial: " + secRImpactLevel(r) + "\n"
+    if (secRAbstained(r)) {
+        out += "- Abstencao: " + secRAbstentionReason(r) + "\n"
+    }
+    out += "\n## Sumario\n\n" + r.summary + "\n\n"
     out += secRReviewText(r) + "\n"
     out += "## Observacoes\n\n"
     for (var o in r.observations) {
@@ -1097,6 +1103,16 @@ String secRReport(String title, SecurityReasoningResult r) {
     out += "\n## Hipoteses e limitacoes\n\n"
     for (var h in r.hypotheses) {
         out += "- " + h + "\n"
+    }
+    out += "\n## Evidencias favoraveis, contrarias e alternativas benignas\n\n"
+    for (var fav in secRFavorableEvidence(r)) {
+        out += "- Favoravel: " + fav + "\n"
+    }
+    for (var con in secRContraryEvidence(r)) {
+        out += "- Contraria/limitacao: " + con + "\n"
+    }
+    for (var ben in secRBenignAlternatives(r)) {
+        out += "- Alternativa benigna: " + ben + "\n"
     }
     out += "\n## Testes sugeridos (validacao controlada)\n\n"
     var ti = 0

@@ -11,15 +11,22 @@ class ShellTool implements MindTool {
     String workspace
     List<String> allowedRead
     List<String> allowedExec
+    List<String> blockedInterpreters
     List<String> forbidden
     Int maxOutputChars
+    Int timeoutMs
 
     constructor(String workspace) {
         this.workspace = workspace
         this.allowedRead = listOf("ls", "pwd", "cat", "head", "tail", "wc", "grep", "rg", "find", "echo", "stat", "file", "du")
-        this.allowedExec = listOf("kof", "mvn", "gradle", "npm", "pnpm", "yarn", "cargo", "go", "python3", "node", "javac", "java", "bash", "sh", "make")
+        // Intérpretes genéricos (shell/python/node/java) não integram a
+        // allowlist padrão: executariam comandos arbitrários mesmo sob grant
+        // exec. Build tools continuam disponíveis; kof é usado pelo CodeTool.
+        this.allowedExec = listOf("kof", "mvn", "gradle", "npm", "pnpm", "yarn", "cargo", "go", "make")
+        this.blockedInterpreters = listOf("sh", "bash", "zsh", "dash", "ksh", "python", "python3", "node", "nodejs", "ruby", "perl", "php", "java", "javac", "jshell", "lua", "awk", "sed", "timeout")
         this.forbidden = listOf("rm", "rmdir", "mkfs", "dd", "shutdown", "reboot", "kill", "pkill", "chmod", "chown", "sudo", "su")
         this.maxOutputChars = 8000
+        this.timeoutMs = 30000
         Directory(workspace).createDirectories()
     }
 
@@ -35,6 +42,9 @@ class ShellTool implements MindTool {
     String classify(String cmd) {
         if (this.forbidden.contains(cmd)) {
             return "destructive"
+        }
+        if (this.blockedInterpreters.contains(cmd)) {
+            return "denied"
         }
         if (this.allowedRead.contains(cmd)) {
             return "read"
@@ -60,6 +70,142 @@ class ShellTool implements MindTool {
             return this.workspace
         }
         return this.workspace + "/" + cwd
+    }
+
+    Bool deniedBuildToken(List<String> denied, List<String> tokens) {
+        for (var t in tokens) {
+            var low = t.toLowerCase()
+            for (var d in denied) {
+                if (low == d || low.startsWith(d + ":") || low.startsWith(d + "=")) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    Bool hasDangerousGlobalFlag(List<String> tokens) {
+        for (var t in tokens) {
+            var low = t.toLowerCase()
+            if (low == "--prefix" || low.startsWith("--prefix=") || low == "--global" || low == "-g"
+                || low == "--registry" || low.startsWith("--registry=") || low == "--proxy"
+                || low.startsWith("--proxy=") || low == "--https-proxy" || low.startsWith("--https-proxy=")
+                || low == "--cwd" || low == "-c" || low == "--directory") {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Política por ferramenta/subcomando: grant exec não é autorização
+    // irrestrita. Instalação/publicação/deploy/execução arbitrária de scripts
+    // são recusadas; operações de build/teste permitidas rodam no sandbox.
+    String buildPolicyError(String cmd, List<String> args) {
+        if (hasDangerousGlobalFlag(args)) {
+            return "flag/argumento fora da política de build"
+        }
+        var c = cmd.toLowerCase()
+        var sub = ""
+        var rest: List<String> = listOf()
+        for (var a in args) {
+            if (a.startsWith("-")) {
+                continue
+            }
+            if (sub.length() == 0) {
+                sub = a.toLowerCase()
+            } else {
+                rest.add(a.toLowerCase())
+            }
+        }
+        if (c == "npm" || c == "pnpm" || c == "yarn") {
+            if (args.size() == 1 && (args.get(0) == "--version" || args.get(0) == "-v" || args.get(0) == "--help" || args.get(0) == "version")) {
+                return ""
+            }
+            if (sub.length() == 0 || sub == "--version" || sub == "version") {
+                return ""
+            }
+            var allowed = listOf("test", "t", "start", "run", "run-script", "ls", "list", "pack", "prefix", "help")
+            if (allowed.contains(sub) == false) {
+                return "subcomando " + c + " '" + sub + "' não permitido (instalar/publicar/executar script fora da política)"
+            }
+            if (sub == "run" || sub == "run-script") {
+                if (rest.size == 0) {
+                    return "npm run exige nome de script permitido"
+                }
+                var script = rest.get(0)
+                var safeScripts = listOf("build", "test", "lint", "typecheck", "check", "compile", "format")
+                if (safeScripts.contains(script) == false) {
+                    return "script npm '" + script + "' fora da allowlist de build"
+                }
+            }
+            return ""
+        }
+        if (c == "go") {
+            var allowedGo = listOf("build", "test", "vet", "list", "version", "env", "fmt", "clean")
+            if (sub == "mod") {
+                if (rest.size == 1 && rest.get(0) == "verify") {
+                    return ""
+                }
+                return "go mod somente 'verify' é permitido na política de build"
+            }
+            if (allowedGo.contains(sub) == false) {
+                return "subcomando go '" + sub + "' não permitido (get/install/run/generate bloqueados)"
+            }
+            return ""
+        }
+        if (c == "cargo") {
+            var allowedCargo = listOf("build", "test", "check", "clippy", "fmt", "metadata", "version", "tree")
+            if (allowedCargo.contains(sub) == false) {
+                return "subcomando cargo '" + sub + "' não permitido (install/publish/run bloqueados)"
+            }
+            return ""
+        }
+        if (c == "make") {
+            var targets = rest
+            var targets2: List<String> = listOf()
+            for (var a in args) {
+                if (a.startsWith("-")) {
+                    continue
+                }
+                targets2.add(a.toLowerCase())
+            }
+            var denied = listOf("install", "deploy", "publish", "release", "upload", "push", "clean", "distclean", "mrproper", "uninstall")
+            if (deniedBuildToken(denied, targets2)) {
+                return "target make destrutivo/instalador fora da política"
+            }
+            return ""
+        }
+        if (c == "mvn" || c == "gradle" || c == "gradlew") {
+            var allowedBuild = listOf("test", "package", "verify", "compile", "clean", "check", "assemble", "build", "validate", "resources", "test-compile", "install?")
+            var deniedBuild = listOf("deploy", "publish", "release", "upload", "install")
+            if (deniedBuildToken(deniedBuild, rest) || deniedBuildToken(deniedBuild, args)) {
+                return "fase " + c + " de deploy/publish/install bloqueada pela política"
+            }
+            if (sub.length() == 0) {
+                return "informe uma fase de build/teste permitida"
+            }
+            // mvn/gradle podem ter flags antes da fase; se sub não veio de args,
+            // procura qualquer fase conhecida.
+            var picked = ""
+            for (var a in args) {
+                var low = a.toLowerCase()
+                if (allowedBuild.contains(low)) {
+                    picked = low
+                    break
+                }
+            }
+            if (picked.length() == 0 && allowedBuild.contains(sub) == false) {
+                return "fase " + c + " '" + sub + "' fora da allowlist de build"
+            }
+            return ""
+        }
+        if (c == "kof") {
+            if (sub == "check" || sub == "test" || sub == "version") {
+                return ""
+            }
+            return "subcomando kof '" + sub + "' não permitido no shell (use CodeTool)"
+        }
+        return ""
     }
 
     ToolResult run(Map<String, String> params) {
@@ -104,17 +250,36 @@ class ShellTool implements MindTool {
                 program = configured
             }
         }
-        var argv = listOf(program)
+        var argList: List<String> = listOf()
         if (argsRaw != null && argsRaw.trim().length() > 0) {
-            argv = appendArgs(argv, argsRaw.trim())
+            argList = appendArgs(listOf(), argsRaw.trim())
         }
-        var res = shell.runWith(argv, this.fullCwd(cwd), mapOf())
-        var out = "exit=" + String.valueOf(res.exitCode) + "\nSTDOUT:\n" + res.stdout + "\nSTDERR:\n" + res.stderr
+        var policyErr = this.buildPolicyError(clean, argList)
+        if (policyErr.length() > 0) {
+            return toolFail("shell: politica de execucao recusou: " + policyErr)
+        }
+        var argv = listOf(program)
+        for (var ar in argList) {
+            argv.add(ar)
+        }
+        // Isolamento obrigatório: namespaces bwrap + prlimit + timeout.
+        // Sem sandbox disponível a execução é bloqueada (fail-closed).
+        var run = runSandboxed(argv, this.workspace, this.fullCwd(cwd), this.timeoutMs, listOf())
+        if (run.ok == false) {
+            return ToolResult(false, "", run.error)
+        }
+        var out = "exit=" + String.valueOf(run.exitCode) + "\nSTDOUT:\n" + run.stdout + "\nSTDERR:\n" + run.stderr
         out = clampOutput(out, this.maxOutputChars)
-        if (res.exitCode == 0) {
+        if (run.exitCode == 124) {
+            return ToolResult(false, out, "timeout apos " + String.valueOf(this.timeoutMs / 1000) + "s")
+        }
+        if (run.exitCode == 0) {
             return toolOk(out)
         }
-        return ToolResult(false, out, "exit " + String.valueOf(res.exitCode))
+        if (run.exitCode == 125 || run.exitCode == 126 || run.exitCode == 127) {
+            return ToolResult(false, out, "sandbox/execucao bloqueada (exit " + String.valueOf(run.exitCode) + ")")
+        }
+        return ToolResult(false, out, "exit " + String.valueOf(run.exitCode))
     }
 
     // separa args por espaço (argv direto; sem aspas, para não inventar parser)

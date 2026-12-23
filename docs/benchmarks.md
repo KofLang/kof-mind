@@ -233,3 +233,16 @@ Medido por `bench/AgenticBench.kf` (JVM, repo local, 93 arquivos .kf):
 
 Resultado: 9/9 PASS. O benchmark roda como teste (`AgenticBenchTest`), não
 como script solto — falha de qualquer tarefa falha a suíte.
+
+## Evolução 23/12/2026 — persistência/versionamento do modelo neural
+
+Medido em JVM (`kof run` de script temporário, banco/dataset autorais):
+
+| operação | tempo | observação |
+|---|---|---|
+| treino `IntentClassifier` 24×32, 80 épocas | 8.965 ms | `data/train/intents-ptbr.jsonl` |
+| `saveIntentModel` v1 + checksum SHA-256 | 72 ms | gravação textual auditável |
+| `loadIntentModel` (checksum/shapes) | 47 ms | ~190× mais rápido que retreinar |
+| holdout autoral (20 frases inéditas) | 19/20 (95%) | idêntico no modelo treinado e no carregado |
+
+Ver `docs/ADVANCED_EVOLUTION_BENCHMARKS.md`, `docs/ADVANCED_EVOLUTION_AUDIT.md` e `docs/REMAINING_LIMITATIONS.md`. O modelo continua experimental; a persistência elimina retreino no boot quando configurado, não altera a natureza estatística do classificador.

@@ -69,7 +69,23 @@ sem caminhos/opções roda o `SecurityBenchmark`; para o `bench` do runtime use
 | `KOFMIND_TEST_ROOT` | Workspace usado nos testes de `ShellTool` (default `PWD` ou `/home/mel/kof-mind`) |
 | `KOF_RUNTIME_BIN` / `KOF_REAL_BIN` | Caminho explícito do launcher Kof 0.8.1 |
 | `KOF_MIND_DIR` | Caminho explícito do repositório Kof-Mind (se o wrapper for copiado) |
-| `KOFMIND_API_TOKEN` | Token opcional da API HTTP (`x-api-token`) |
+| `KOFMIND_API_TOKEN` | Token da API HTTP (`x-api-token`). Se ausente, o servidor gera e persiste `<KOFMIND_HOME>/api.token` (permissão 600) e exige o header em todas as rotas, exceto `/health` e `/security/health`. Quando definido, `POST /security/token/rotate` grava um token novo em `api.token` + marker de transição; o valor antigo do ambiente continua aceito apenas durante `KOFMIND_API_TOKEN_GRACE_MS` (padrão 300000 ms) |
+| `KOFMIND_API_TOKEN_GRACE_MS` | Janela de transição do token anterior após rotação gerenciada por `KOFMIND_API_TOKEN` (padrão 300000 ms; faixa 60000–3600000) |
+| `KOFMIND_API_RATE_LIMIT` | Limite global de requisições autenticadas em janela deslizante de 60s (padrão 120; faixa 10–5000; HTTP 429) |
+| `KOFMIND_API_AUTH_FAIL_LIMIT` | Limite separado de falhas de autenticação em janela deslizante de 60s (padrão 20; faixa 5–500); falhas 401 não consomem a cota de requisições válidas |
+| `KOFMIND_API_MAX_BODY` | Limite de corpo das requisições HTTP (padrão 4.000.000 bytes; faixa 1.024–16.000.000; HTTP 413). Rotas com corpo exigem `Content-Length`; `Transfer-Encoding`/chunked é recusado antes da leitura (HTTP 400) |
+| `KOFMIND_API_TLS` | `1`/`true` habilita TLS opcional via `app.listenSecure` (PEM de certificado + chave PKCS#8). O runtime Kof 0.8.1 vincula `0.0.0.0` nesse modo; exige confirmação explícita e não faz fallback para plaintext |
+| `KOFMIND_API_TLS_CERT` / `KOFMIND_API_TLS_KEY` | Caminhos do certificado PEM e da chave PKCS#8 (`BEGIN PRIVATE KEY`), arquivos regulares ≤1 MiB sem symlink |
+| `KOFMIND_API_TLS_ACK_WILDCARD` | `1`/`true` confirma ciência de que `listenSecure` escuta em `0.0.0.0` (não apenas `127.0.0.1`); sem isso o servidor recusa TLS e encerra sem abrir listener |
+| `KOFMIND_APPROVAL_TTL_MS` | Validade das aprovações humanas one-shot (padrão 120000 ms; faixa 1000–3600000) |
+| `KOFMIND_REQUIRE_PREEMPTIVE_TIMEOUT` | `1`/`true` recusa ferramentas síncronas customizadas sem timeout preemptivo em vez de aplicar timeout pós-hoc |
+| `KOFMIND_SANDBOX_MEM_BYTES` | Limite de address-space para comandos shell (padrão 1 GiB; faixa 128 MiB–8 GiB) |
+| `KOFMIND_SANDBOX_CODE_MEM_BYTES` | Limite de address-space para o compilador JVM em `CodeTool` (padrão 2 GiB; faixa 512 MiB–8 GiB) |
+| `KOFMIND_SANDBOX_JAVA_OPTS` | Opções JVM passadas ao `CodeTool` no sandbox (padrão reduz metadados/classes/cache para caber em ~2 GiB) |
+| `KOFMIND_MODEL_SIGNING_KEY` | Chave (≥16 chars) para HMAC-SHA256 do `ModelStore`; se ausente, aceita fallback em `<KOFMIND_HOME>/model-signing.key` (≤4 KiB, sem symlink) |
+| `KOFMIND_MODEL_REQUIRE_HMAC` | `1`/`true` exige assinatura HMAC-SHA256 válida ao carregar modelos (fail-closed sem chave/assinatura) |
+| `KOFMIND_NEURAL=1` | Habilita a rede neural de intenções no boot (experimental) |
+| `KOFMIND_NEURAL_MODEL` | Caminho de modelo neural persistido (`kofmind-intent-model v1`); carrega se válido ou treina e grava |
 | `KOFMIND_PROJECT` | Projeto default alternativo para comandos com projeto |
 
 ---
@@ -320,10 +336,32 @@ GET  /security/evaluation                                          -> última av
 POST /security/benchmark                                           -> {"ok","result","report"} (cópia descartável)
 GET  /security/policy/history                                      -> {"ok","summary","history"}
 POST /security/policy/rollback {"version":<int>}                   -> restaura snapshot como nova versão
+POST /security/approval   {"category","operation_key","session"?,"description"?} -> aprovação humana one-shot vinculada à operação exata (10/min)
+POST /security/token/rotate                                         -> rotaciona token (lock atômico; transição com grace quando env gerenciado)
 ```
 
-Todos exigem `x-api-token` quando `KOFMIND_API_TOKEN` está definido. Campos
-aditivos em `/security/status`: `policy_brier`, `policy_eval_brier`,
+A API HTTP exige `x-api-token` em todas as rotas, exceto `/health` e
+`/security/health` (readiness). O token vem de `KOFMIND_API_TOKEN` ou é gerado
+e persistido em `<KOFMIND_HOME>/api.token` com permissão `600`; há rate limit
+global e por rota em janela deslizante de 60s (`KOFMIND_API_RATE_LIMIT`, padrão
+120/min), limite separado de falhas de autenticação
+(`KOFMIND_API_AUTH_FAIL_LIMIT`, padrão 20/min) e limite de corpo
+(`KOFMIND_API_MAX_BODY`, padrão 4 MB, HTTP 413). Rotas com corpo exigem
+`Content-Length`; `Transfer-Encoding: chunked` é recusado antes da leitura
+(HTTP 400) e `Content-Length` ausente retorna 411. `POST /security/token/rotate`
+funciona também com `KOFMIND_API_TOKEN` definido: grava o token novo em
+`api.token` e um marker de transição; o token antigo do ambiente só continua
+aceito no grace period configurável. TLS é opt-in (`KOFMIND_API_TLS=1` +
+`KOFMIND_API_TLS_CERT/KEY` + `KOFMIND_API_TLS_ACK_WILDCARD=1`) e, no runtime Kof
+0.8.1, vincula `0.0.0.0` (limitação explícita do intrinsic `listenSecure`).
+O auto-start do HEXRA gera, persiste e propaga o token automaticamente.
+
+`/chat` valida o corpo com decoder JSON estruturado (objeto raiz, schema
+`message` string obrigatório + `session` string opcional, rejeitando campos
+desconhecidos/tipos errados). O endpoint `POST /security/approval` permite ao
+operador autenticado (ou CLI `/aprovar <categoria> <operation_key>`) conceder
+aprovação humana one-shot vinculada à operação exata; o erro
+`APPROVAL_REQUIRED` informa a categoria e o `operation_key` determinístico. Campos aditivos em `/security/status`: `policy_brier`, `policy_eval_brier`,
 `eval_accuracy`, `eval_count`, `rollbacks`, `last_eval_f1`, `last_eval_brier`,
 `last_eval_kb_top1`, `last_eval_at`. `/security/analyze` com `context` também
 executa Secret Intelligence passivo e inclui achados estruturados/redigidos.
@@ -367,3 +405,177 @@ promove hipótese a `CONFIRMED` sem evidência reproduzida.
   `docs/LAB_TRAINING_PROGRESS.md`, `docs/TRAINING_DATASETS.md`; dataset em
   `data/security/lab_training_cases.jsonl`; runner em
   `scripts/lab_training/run_labs.py` (`LAB_SUDO_PASS` apenas no ambiente).
+
+---
+
+## Atualização 23/12/2026 — Universal Artifact Intelligence (Ciclo 4)
+
+### Comandos Kof-Mind
+
+```bash
+kof sec review [projeto] <arquivo|diretório|texto>... [--json]
+kof sec artifacts [projeto] <arquivo|diretório>... [--json]   # alias de review
+kof sec artifact-graph [projeto] [--json]
+kof sec artifact-eval [--json]
+```
+
+- `review`/`artifacts`: revisão passiva de artefatos já coletados; aceita
+  arquivos, diretórios ou texto, detecta formato, aplica limites e produz
+  relatório Markdown ou JSON redigido. Não executa código/consultas/rede e não
+  valida segredos.
+- `artifact-graph`: lê o grafo de correlação persistido do projeto em
+  `<home>/security/artifacts/<projeto>/graph.jsonl` (nós/arestas com evidência
+  redigida); projetos diferentes não compartilham grafo.
+- `artifact-eval`: roda o dataset sintético/autoral de revisão de artefatos
+  (13 casos; `dev`/`holdout`, redação, endpoints, correlações, limites) e
+  imprime métricas e detalhes por caso.
+
+### Rotas HTTP Kof-Mind
+
+```http
+POST /security/artifacts/review
+  {"project_id":"...","artifacts":[{"name":"app.js","kind":"js","content":"..."}]}
+  (também aceita name/content ou asset/text no topo; retorna JSON redigido)
+GET  /security/artifacts/graph?project=...
+```
+
+`kof sec eval --json` / `kof eval --json` agora incluem o bloco
+`artifact_review` (`cases`, `passed`, `indicator_metrics`, `secret_metrics`,
+`redaction_checks/ok`, `endpoint_*`, `correlation_*`, `limitation_*`,
+`cases_detail`), além de `reasoning` com `analysis_confidence`,
+`hypothesis_probability`, `impact_level`, `abstained`,
+`favorable_evidence`, `contrary_evidence`, `benign_alternatives` e
+`structured_findings[]`.
+
+### HEXRA Recon (opt-in)
+
+```bash
+hexra intelligence artifacts <arquivo|diretório>... --opt-in [--project hexra] [--json]
+hexra intelligence artifact-graph [--project hexra] [--json]
+```
+
+O envio de artefatos ao Kof-Mind local exige `--opt-in` (e `opt_in=true` no
+backend); sem isso o comando falha antes de ler/enviar. Somente arquivos
+regulares são aceitos (symlinks rejeitados), com limites locais de 25
+arquivos, 200.000 bytes por arquivo e 1.000.000 bytes totais. A saída mostra
+somente evidências redigidas e o grafo é isolado por `project_id`.
+
+Rotas novas no backend da GUI: `POST /api/intelligence/artifacts` (corpo
+`{"project_id","opt_in":true,"artifacts":[...]}`) e
+`GET /api/intelligence/artifact-graph?project=...`.
+
+---
+
+## Atualização 23/12/2026 — UX da CLI Kof-Mind (manual, aliases, completion e ajuda)
+
+- **Manual integrado**: `kof manual [topico]` / `kof help [topico]` com áreas
+  `overview`, `security`, `artifacts`, `secrets`, `reasoning`, `research`,
+  `learning`, `training`, `evaluation`, `benchmark`, `memory`, `reports`, `api`,
+  `legacy`, `examples`, `completion`, `env`. Também disponível via
+  `kof sec manual ...` e `kof sec help` (que mostra a visão geral organizada).
+  `--json` retorna `{ok:true,topic,manual}`.
+- **Ajuda contextual**: `kof <comando> --help` e `kof sec <comando> --help`
+  mapeiam o comando para o tópico de manual correspondente (ex.:
+  `kof sec review --help` → manual de artefatos).
+- **Aliases top-level**: `kof status|red|blue|purple|forensic|remediation|secrets|
+  review|artifacts|artifact-graph|artifact-eval|sequence|matrix|projects`
+  equivalem a `kof sec <comando> ...`; `kof man` é alias de `manual`;
+  `kof completions`/`autocomplete` é alias de `completion`.
+- **Sugestão de erros de digitação**: comando desconhecido próximo (ex.: `kof secu`)
+  imprime "Você quis dizer: kof sec" e código de saída 2; comandos de runtime
+  desconhecidos continuam passando ao runtime Kof.
+- **Exportar autocompletar**: `kof completion bash|zsh|fish` imprime o script
+  correspondente; os scripts em `scripts/kof-completion.*` foram atualizados com
+  comandos novos (`manual`, `review`, `artifacts`, `artifact-graph`,
+  `artifact-eval`, aliases), tópicos de manual, shells e flags (`--opt-in`,
+  `--asset`, `--provider`).
+
+Exemplos:
+```bash
+kof manual
+kof manual artifacts
+kof manual evaluation --json
+kof sec review --help
+kof review ./app.js --help
+kof completion bash > ~/.local/share/bash-completion/completions/kof
+kof status --json
+```
+
+### Atualização 23/12/2026 — `kof sec shinobi` (revisão passiva do Castle Map)
+
+O Kof-Mind não coleta diretamente do alvo. O HEXRA Recon SHINOBI MODE produz
+um digest/Castle Map passivo (fontes públicas terceiras/DNS recursivo público)
+e o Kof-Mind atua como assistente de revisão. Para revisar um export
+(`hexra shinobi export <id> -f json -o DIR`):
+
+```bash
+kof sec shinobi analyze <arquivo|json|texto> [--json]
+kof sec shinobi relations <arquivo|json|texto> [--json]
+kof sec shinobi history <arquivo|json|texto> [--json]
+kof sec shinobi report <arquivo|json|texto> [--json]
+kof manual shinobi
+```
+
+Também disponível como `kof shinobi ...` (atalho top-level). O resultado separa
+fatos observados, informações históricas, relações inferidas e hipóteses; nunca
+confirma vulnerabilidade automaticamente nem executa ação ativa. Os
+subcomandos usam os analistas **stateless** do ecossistema (`finding-reviewer`,
+`relationship-analyst`, `historical-analyst`, `report-analyst`), sem persistir
+hipóteses/estado nem auto-treinar (`autonomous:false`, `confirmed_vulnerability:false`). No fluxo
+integrado, prefira `hexra shinobi analyze <campaign-id>` (auto-inicia o
+Kof-Mind local e envia o digest da campanha persistida).
+
+---
+
+## Atualização 23/12/2026 — Analistas especializados do ecossistema (revisão passiva)
+
+O Kof-Mind ganhou analistas determinísticos especializados em revisar digests e
+relatórios exportados pelo HEXRA Recon (Attack Surface Graph, Evidence Engine,
+API/Identity/Cloud/Supply Chain/JS/Secrets/Vulnerability/Historical/
+Differential/WebMap/Attack Paths/Traffic). Eles são estritamente passivos:
+tratam o conteúdo como dado não confiável (prompt injection é apenas dado),
+não acessam o SQLite do HEXRA, não coletam, não testam credenciais, não
+executam artefatos, não confirmam vulnerabilidades (`confirmed_vulnerability:
+false`, `autonomous:false`) e não ajustam política, pesos ou memória
+automaticamente. A saída inclui observações, correlações, hipóteses, lacunas,
+recomendações, notas de confiança/limitações e versão Markdown (ou JSON).
+
+```bash
+# via namespace sec
+kof sec ecosystem <analista> <arquivo|json|texto|-> [--json]
+# atalhos equivalentes
+kof sec <analista> <arquivo|json|texto|-> [--json]
+kof ecosystem <analista> <arquivo|json|texto|-> [--json]
+kof <analista> <arquivo|json|texto|-> [--json]
+# stdin
+cat /tmp/digest.json | kof sec ecosystem historical-analyst -
+# manual
+kof manual analysts
+```
+
+Analistas disponíveis (`<analista>`; aliases reconhecidos em `secEcoCanonicalAnalyst`):
+
+| Analista | Foco |
+|---|---|
+| `finding-reviewer` | revisão de findings, falsos positivos, contradições e evidências; alerta para `validated:true` sem reprodução |
+| `relationship-analyst` | relações do Attack Surface Graph, inferidas vs confirmadas e proveniência/lacunas |
+| `api-analyst` | operações/parâmetros/contratos, autenticação incerta e inconsistências (REST/OpenAPI/GraphQL/SOAP/WebSocket etc.) |
+| `javascript-analyst` | rotas/chamadas/parâmetros/domínios/bibliotecas/source maps e referências sensíveis sem valores |
+| `vulnerability-analyst` | estágios tecnologia → versão → faixa compatível (hipótese) → exposição → validação; KEV/EPSS; abstenção sem versão/exposição |
+| `historical-analyst` | mudanças entre campanhas e distinção desaparecimento observado vs lacuna de cobertura |
+| `report-analyst` | estrutura de relatório técnico/executivo, limitações e apêndice de evidências |
+| `confidence-calibrator` | excesso de confiança, linguagem forte sem reprodução e recomendação de abstenção/rebaixamento para hipótese |
+
+Fluxo recomendado com o HEXRA:
+
+```bash
+hexra intelligence ecosystem <campaign-id> --json > /tmp/digest.json
+kof sec ecosystem finding-reviewer /tmp/digest.json --json
+kof sec ecosystem confidence-calibrator /tmp/digest.json
+kof manual analysts
+```
+
+Limitações: a revisão é determinística e qualitativa sobre o digest fornecido;
+não substitui benchmark independente nem validação humana; o Kof-Mind não lê
+diretamente o banco do HEXRA (exporte com `hexra intelligence ecosystem
+<campaign-id> --json`).

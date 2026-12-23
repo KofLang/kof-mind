@@ -1,0 +1,975 @@
+package kofmind.security
+
+// Parsers passivos para artefatos técnicos. Nenhum parser executa código do
+// conteúdo recebido; todos apenas extraem estrutura/valores como dados.
+
+Int secArtJsonHex(String h) {
+    if ((h == null || h.length() != 4)) {
+        return -1
+    }
+    return secRHex(h)
+}
+
+// Parser JSON/JSONC recursivo tolerante (comentários // e /* */, trailing
+// comma). Coleta folhas com caminho completo (ex.: services.auth.client_secret,
+// items[0].url), tipo e linha aproximada. Possui limite de nós para entradas
+// maliciosas; nunca lança exceção para JSON malformado (marca error).
+class SecArtJsonParser {
+    String s
+    Int n
+    List<SecArtifactKv> out
+    String error
+    Bool truncated
+    Int maxNodes
+    Int maxDepth
+    Int depth
+    Int countPos
+    Int countLine
+
+    constructor(String raw) {
+        this.s = raw
+        this.n = raw.length()
+        this.out = listOf()
+        this.error = ""
+        this.truncated = false
+        this.maxNodes = 12000
+        this.maxDepth = 64
+        this.depth = 0
+        this.countPos = 0
+        this.countLine = 1
+    }
+
+    Int lineAt(Int pos) {
+        if ((pos < 0)) {
+            return 0
+        }
+        if ((pos < this.countPos)) {
+            this.countPos = 0
+            this.countLine = 1
+        }
+        while ((this.countPos < pos && this.countPos < this.n)) {
+            if ((this.s.charAt(this.countPos) == '\n')) {
+                this.countLine = this.countLine + 1
+            }
+            this.countPos = this.countPos + 1
+        }
+        return this.countLine
+    }
+
+    Int skipWs(Int i) {
+        while ((i < this.n)) {
+            var c = this.s.charAt(i)
+            if ((c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
+                i = i + 1
+                continue
+            }
+            if ((c == '/' && i + 1 < this.n)) {
+                var nx = this.s.charAt(i + 1)
+                if ((nx == '/')) {
+                    i = i + 2
+                    while ((i < this.n && this.s.charAt(i) != '\n')) {
+                        i = i + 1
+                    }
+                    continue
+                }
+                if ((nx == '*')) {
+                    i = i + 2
+                    while ((i + 1 < this.n)) {
+                        if ((this.s.charAt(i) == '*' && this.s.charAt(i + 1) == '/')) {
+                            i = i + 2
+                            break
+                        }
+                        i = i + 1
+                    }
+                    continue
+                }
+            }
+            break
+        }
+        return i
+    }
+
+    Int parseString(Int i) {
+        // i aponta para aspas de abertura; retorna índice após fechamento.
+        // Conteúdo decodificado fica em this.lastString.
+        this.lastString = ""
+        if ((i >= this.n || this.s.charAt(i) != '"')) {
+            this.error = "string esperada"
+            return i
+        }
+        i = i + 1
+        var acc = ""
+        while ((i < this.n)) {
+            var c = this.s.charAt(i)
+            if ((c == '\\')) {
+                if ((i + 1 >= this.n)) {
+                    this.error = "escape incompleto"
+                    return i
+                }
+                var nx = this.s.charAt(i + 1)
+                if ((nx == '"')) {
+                    acc += "\""
+                    i = i + 2
+                } else if (nx == '\\') {
+                    acc += "\\"
+                    i = i + 2
+                } else if (nx == '/') {
+                    acc += "/"
+                    i = i + 2
+                } else if (nx == 'b') {
+                    i = i + 2
+                } else if (nx == 'f') {
+                    i = i + 2
+                } else if (nx == 'n') {
+                    acc += "\n"
+                    i = i + 2
+                } else if (nx == 'r') {
+                    acc += "\n"
+                    i = i + 2
+                } else if (nx == 't') {
+                    acc += " "
+                    i = i + 2
+                } else if (nx == 'u' && i + 6 <= this.n) {
+                    var code = secArtJsonHex(this.s.substring(i + 2, i + 6))
+                    if ((code >= 32)) {
+                        acc += String.valueOf(code as Char)
+                    } else {
+                        acc += "?"
+                    }
+                    i = i + 6
+                } else {
+                    acc += String.valueOf(nx)
+                    i = i + 2
+                }
+            } else if (c == '"') {
+                this.lastString = acc
+                return i + 1
+            } else {
+                acc += String.valueOf(c)
+                i = i + 1
+            }
+        }
+        this.error = "string nao fechada"
+        this.lastString = acc
+        return i
+    }
+
+    String lastString
+
+    Int addLeaf(String path, String value, String valueType, Int pos) {
+        if ((this.out.size() >= this.maxNodes)) {
+            this.truncated = true
+            return 0
+        }
+        var leaf = path
+        var key = path
+        var dot = key.lastIndexOf(".")
+        if ((dot >= 0)) {
+            key = key.substring(dot + 1)
+        }
+        var br = key.indexOf("[")
+        if ((br >= 0)) {
+            key = key.substring(0, br)
+        }
+        if ((leaf.length() > 500)) {
+            leaf = leaf.substring(0, 500)
+        }
+        if ((key.length() > 120)) {
+            key = key.substring(0, 120)
+        }
+        if ((value.length() > 120000)) {
+            value = value.substring(0, 120000)
+        }
+        this.out.add(SecArtifactKv(leaf, key, value, valueType, this.lineAt(pos)))
+        return 1
+    }
+
+    Int parseLiteral(Int i, String path, String valueType, Int pos) {
+        var start = i
+        while ((i < this.n)) {
+            var c = this.s.charAt(i)
+            if ((c == ',' || c == '}' || c == ']' || c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
+                break
+            }
+            i = i + 1
+        }
+        var lit = this.s.substring(start, i)
+        if ((lit.length() == 0)) {
+            this.error = "valor esperado"
+            return i
+        }
+        if ((path.length() > 0)) {
+            this.addLeaf(path, lit, valueType, pos)
+        }
+        return i
+    }
+
+    Int parseValue(Int i, String path) {
+        i = this.skipWs(i)
+        if ((i >= this.n)) {
+            this.error = "fim inesperado"
+            return i
+        }
+        if ((this.depth >= this.maxDepth)) {
+            this.error = "profundidade maxima excedida"
+            this.truncated = true
+            return i
+        }
+        var ch = this.s.charAt(i)
+        if ((ch == '{')) {
+            this.depth = this.depth + 1
+            var objEnd = this.parseObject(i, path)
+            this.depth = this.depth - 1
+            return objEnd
+        }
+        if ((ch == '[')) {
+            this.depth = this.depth + 1
+            var arrEnd = this.parseArray(i, path)
+            this.depth = this.depth - 1
+            return arrEnd
+        }
+        if ((ch == '"')) {
+            var st = i
+            var end = this.parseString(i)
+            if ((path.length() > 0)) {
+                this.addLeaf(path, this.lastString, "string", st)
+            }
+            return end
+        }
+        if ((this.s.substring(i).toLowerCase().startsWith("true"))) {
+            return this.parseLiteral(i, path, "boolean", i)
+        }
+        if ((this.s.substring(i).toLowerCase().startsWith("false"))) {
+            return this.parseLiteral(i, path, "boolean", i)
+        }
+        if ((this.s.substring(i).toLowerCase().startsWith("null"))) {
+            return this.parseLiteral(i, path, "null", i)
+        }
+        return this.parseLiteral(i, path, "number", i)
+    }
+
+    Int parseObject(Int i, String prefix) {
+        i = i + 1
+        i = this.skipWs(i)
+        if ((i < this.n && this.s.charAt(i) == '}')) {
+            return i + 1
+        }
+        var guard = 0
+        while ((i < this.n && guard < this.maxNodes + 1000)) {
+            guard = guard + 1
+            i = this.skipWs(i)
+            if ((i < this.n && this.s.charAt(i) == '}')) {
+                return i + 1
+            }
+            if ((i >= this.n || this.s.charAt(i) != '"')) {
+                this.error = "chave de objeto esperada"
+                return i
+            }
+            var keyPos = i
+            i = this.parseString(i)
+            if ((this.error.length() > 0)) {
+                return i
+            }
+            var key = this.lastString
+            var full = key
+            if ((prefix.length() > 0)) {
+                full = prefix + "." + key
+            }
+            i = this.skipWs(i)
+            if ((i >= this.n || this.s.charAt(i) != ':')) {
+                this.error = "dois-pontos esperado"
+                return i
+            }
+            i = this.parseValue(i + 1, full)
+            if ((this.error.length() > 0)) {
+                return i
+            }
+            i = this.skipWs(i)
+            if ((i < this.n && this.s.charAt(i) == ',')) {
+                i = i + 1
+                continue
+            }
+            if ((i < this.n && this.s.charAt(i) == '}')) {
+                return i + 1
+            }
+            this.error = "fechamento de objeto esperado"
+            return i
+        }
+        if ((guard >= this.maxNodes + 1000)) {
+            this.truncated = true
+        }
+        return i
+    }
+
+    Int parseArray(Int i, String prefix) {
+        i = i + 1
+        i = this.skipWs(i)
+        if ((i < this.n && this.s.charAt(i) == ']')) {
+            return i + 1
+        }
+        var idx = 0
+        var guard = 0
+        while ((i < this.n && guard < this.maxNodes + 1000)) {
+            guard = guard + 1
+            i = this.skipWs(i)
+            if ((i < this.n && this.s.charAt(i) == ']')) {
+                return i + 1
+            }
+            var elemPath = prefix + "[" + String.valueOf(idx) + "]"
+            i = this.parseValue(i, elemPath)
+            if ((this.error.length() > 0)) {
+                return i
+            }
+            i = this.skipWs(i)
+            if ((i < this.n && this.s.charAt(i) == ',')) {
+                idx = idx + 1
+                i = i + 1
+                continue
+            }
+            if ((i < this.n && this.s.charAt(i) == ']')) {
+                return i + 1
+            }
+            this.error = "fechamento de array esperado"
+            return i
+        }
+        if ((guard >= this.maxNodes + 1000)) {
+            this.truncated = true
+        }
+        return i
+    }
+
+    List<SecArtifactKv> parse() {
+        if ((this.n == 0)) {
+            this.error = "vazio"
+            return this.out
+        }
+        var i = this.parseValue(0, "")
+        i = this.skipWs(i)
+        if ((this.error.length() == 0 && i < this.n)) {
+            this.error = "conteudo apos raiz JSON"
+        }
+        return this.out
+    }
+
+    Bool ok() {
+        return this.error.length() == 0
+    }
+}
+
+List<SecArtifactKv> secArtParseJsonLeaves(String raw) {
+    var p = SecArtJsonParser(raw)
+    return p.parse()
+}
+
+// ---- Helpers de parsing de linhas/configurações ----
+
+String secArtStripHashComment(String line) {
+    if ((line == null)) {
+        return ""
+    }
+    var quote = '\0'
+    var i = 0
+    while ((i < line.length())) {
+        var c = line.charAt(i)
+        if ((quote != '\0')) {
+            if ((c == '\\')) {
+                i = i + 2
+                continue
+            }
+            if ((c == quote)) {
+                quote = '\0'
+            }
+            i = i + 1
+            continue
+        }
+        if ((c == '"' || c == '\'')) {
+            quote = c
+            i = i + 1
+            continue
+        }
+        if ((c == '#' && (i == 0 || line.charAt(i - 1) == ' ' || line.charAt(i - 1) == '\t'))) {
+            return line.substring(0, i)
+        }
+        i = i + 1
+    }
+    return line
+}
+
+String secArtStripSlashComment(String line) {
+    if ((line == null)) {
+        return ""
+    }
+    var quote = '\0'
+    var i = 0
+    while ((i < line.length())) {
+        var c = line.charAt(i)
+        if ((quote != '\0')) {
+            if ((c == '\\')) {
+                i = i + 2
+                continue
+            }
+            if ((c == quote)) {
+                quote = '\0'
+            }
+            i = i + 1
+            continue
+        }
+        if ((c == '"' || c == '\'')) {
+            quote = c
+            i = i + 1
+            continue
+        }
+        if ((c == '/' && i + 1 < line.length())) {
+            var nx = line.charAt(i + 1)
+            if ((nx == '/' || nx == '#')) {
+                return line.substring(0, i)
+            }
+        }
+        i = i + 1
+    }
+    return line
+}
+
+String secArtSplitKeyValue(String line, String sep) {
+    // Retorna "chave\nvalor" (o primeiro separador fora de aspas) ou "".
+    if ((line == null)) {
+        return ""
+    }
+    var quote = '\0'
+    var i = 0
+    while ((i < line.length())) {
+        var c = line.charAt(i)
+        if ((quote != '\0')) {
+            if ((c == '\\')) {
+                i = i + 2
+                continue
+            }
+            if ((c == quote)) {
+                quote = '\0'
+            }
+            i = i + 1
+            continue
+        }
+        if ((c == '"' || c == '\'')) {
+            quote = c
+            i = i + 1
+            continue
+        }
+        if ((sep.length() == 1 && c == sep.charAt(0))) {
+            return line.substring(0, i).trim() + "\n" + line.substring(i + 1).trim()
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+Int secArtLeadingSpaces(String line) {
+    var i = 0
+    while ((i < line.length() && line.charAt(i) == ' ')) {
+        i = i + 1
+    }
+    return i
+}
+
+List<SecArtifactKv> secArtParseEnv(String raw) {
+    var out: List<SecArtifactKv> = listOf()
+    var lineNo = 0
+    for (var line in raw.split("\n")) {
+        lineNo = lineNo + 1
+        var t = secArtStripHashComment(line).trim()
+        if ((t.length() == 0)) {
+            continue
+        }
+        if ((t.startsWith("export "))) {
+            t = t.substring(7).trim()
+        }
+        var kv = secArtSplitKeyValue(t, "=")
+        if ((kv.length() == 0)) {
+            continue
+        }
+        var nl = kv.indexOf("\n")
+        var k = kv.substring(0, nl).trim()
+        var v = secArtUnquote(kv.substring(nl + 1).trim())
+        if ((k.length() > 0)) {
+            out.add(SecArtifactKv(k, secArtBaseName(k), v, "string", lineNo))
+        }
+    }
+    return out
+}
+
+List<SecArtifactKv> secArtParseIni(String raw) {
+    var out: List<SecArtifactKv> = listOf()
+    var section = ""
+    var lineNo = 0
+    for (var line in raw.split("\n")) {
+        lineNo = lineNo + 1
+        var t = secArtStripHashComment(secArtStripSlashComment(line)).trim()
+        if ((t.length() == 0)) {
+            continue
+        }
+        if ((t.startsWith(";"))) {
+            continue
+        }
+        if ((t.startsWith("[") && t.endsWith("]") && t.length() > 2)) {
+            section = t.substring(1, t.length() - 1).trim()
+            continue
+        }
+        var kv = secArtSplitKeyValue(t, "=")
+        if ((kv.length() == 0)) {
+            kv = secArtSplitKeyValue(t, ":")
+        }
+        if ((kv.length() == 0)) {
+            continue
+        }
+        var nl = kv.indexOf("\n")
+        var k = kv.substring(0, nl).trim()
+        var v = secArtUnquote(kv.substring(nl + 1).trim())
+        var full = k
+        if ((section.length() > 0)) {
+            full = section + "." + k
+        }
+        if ((k.length() > 0)) {
+            out.add(SecArtifactKv(full, secArtBaseName(k), v, "string", lineNo))
+        }
+    }
+    return out
+}
+
+List<SecArtifactKv> secArtParseToml(String raw) {
+    var out: List<SecArtifactKv> = listOf()
+    var section = ""
+    var lineNo = 0
+    for (var line in raw.split("\n")) {
+        lineNo = lineNo + 1
+        var t = secArtStripHashComment(line).trim()
+        if ((t.length() == 0)) {
+            continue
+        }
+        if ((t.startsWith("[") && t.endsWith("]"))) {
+            if ((t.startsWith("[[") && t.endsWith("]]") && t.length() > 4)) {
+                section = t.substring(2, t.length() - 2).trim()
+            } else if (t.length() > 2) {
+                section = t.substring(1, t.length() - 1).trim()
+            }
+            continue
+        }
+        var kv = secArtSplitKeyValue(t, "=")
+        if ((kv.length() == 0)) {
+            continue
+        }
+        var nl = kv.indexOf("\n")
+        var k = secArtUnquote(kv.substring(0, nl).trim())
+        var v = kv.substring(nl + 1).trim()
+        var full = k
+        if ((section.length() > 0)) {
+            full = section + "." + k
+        }
+        var vtype = "string"
+        if ((v.startsWith("[") || v.startsWith("{"))) {
+            vtype = "array/object"
+        } else if (v.startsWith("\"") || v.startsWith("'")) {
+            v = secArtUnquote(v)
+            vtype = "string"
+        } else {
+            vtype = "literal"
+        }
+        if ((k.length() > 0)) {
+            out.add(SecArtifactKv(full, secArtBaseName(k), v, vtype, lineNo))
+        }
+    }
+    return out
+}
+
+List<SecArtifactKv> secArtParseYaml(String raw) {
+    var out: List<SecArtifactKv> = listOf()
+    var indents: List<Int> = listOf()
+    var paths: List<String> = listOf()
+    var lineNo = 0
+    for (var line in raw.split("\n")) {
+        lineNo = lineNo + 1
+        var rawTrim = secArtStripHashComment(line)
+        var t = rawTrim.trim()
+        if ((t.length() == 0 || t == "---" || t == "...")) {
+            continue
+        }
+        var indent = secArtLeadingSpaces(rawTrim)
+        while ((indents.size() > 0 && indent <= indents[indents.size() - 1])) {
+            indents.remove(indents.size() - 1)
+            paths.remove(paths.size() - 1)
+        }
+        var parent = ""
+        if ((paths.size() > 0)) {
+            parent = paths[paths.size() - 1]
+        }
+        var isList = false
+        if ((t.startsWith("- "))) {
+            isList = true
+            t = t.substring(2).trim()
+        } else if (t == "-") {
+            continue
+        }
+        var colon = -1
+        var quote = '\0'
+        var ci = 0
+        while ((ci < t.length())) {
+            var c = t.charAt(ci)
+            if ((quote != '\0')) {
+                if ((c == '\\')) {
+                    ci = ci + 2
+                    continue
+                }
+                if ((c == quote)) {
+                    quote = '\0'
+                }
+                ci = ci + 1
+                continue
+            }
+            if ((c == '"' || c == '\'')) {
+                quote = c
+                ci = ci + 1
+                continue
+            }
+            if ((c == ':' && (ci + 1 >= t.length() || t.charAt(ci + 1) == ' '))) {
+                colon = ci
+                break
+            }
+            ci = ci + 1
+        }
+        if ((colon <= 0)) {
+            if ((isList && t.length() > 0)) {
+                var lp = parent
+                if ((lp.length() == 0)) {
+                    lp = "items"
+                }
+                var idx = 0
+                for (var ex in out) {
+                    if ((ex.path.startsWith(lp + "[]"))) {
+                        idx = idx + 1
+                    }
+                }
+                out.add(SecArtifactKv(lp + "[]", "item", secArtUnquote(t), "string", lineNo))
+            }
+            continue
+        }
+        var key = secArtUnquote(t.substring(0, colon).trim())
+        var valText = t.substring(colon + 1).trim()
+        var full = key
+        if ((parent.length() > 0)) {
+            full = parent + "." + key
+        }
+        if ((isList)) {
+            full = parent + "[]." + key
+        }
+        if ((valText.length() == 0)) {
+            indents.add(indent)
+            paths.add(full)
+            continue
+        }
+        if ((valText.startsWith("|") || valText.startsWith(">"))) {
+            indents.add(indent)
+            paths.add(full)
+            out.add(SecArtifactKv(full, key, "", "multiline-marker", lineNo))
+            continue
+        }
+        var vtype = "literal"
+        if ((valText.startsWith("\"") || valText.startsWith("'"))) {
+            vtype = "string"
+            valText = secArtUnquote(valText)
+        } else if (valText.startsWith("[") || valText.startsWith("{")) {
+            vtype = "array/object"
+        }
+        out.add(SecArtifactKv(full, key, valText, vtype, lineNo))
+    }
+    return out
+}
+
+List<SecArtifactKv> secArtParseHcl(String raw) {
+    var out: List<SecArtifactKv> = listOf()
+    var stack: List<String> = listOf()
+    var lineNo = 0
+    for (var line in raw.split("\n")) {
+        lineNo = lineNo + 1
+        var t = secArtStripHashComment(secArtStripSlashComment(line)).trim()
+        if ((t.length() == 0)) {
+            continue
+        }
+        if ((t.startsWith("}"))) {
+            if ((stack.size() > 0)) {
+                stack.remove(stack.size() - 1)
+            }
+            continue
+        }
+        var brace = t.indexOf("{")
+        if ((brace >= 0)) {
+            var head = t.substring(0, brace).trim()
+            var parts = head.split(" ")
+            var label = ""
+            for (var part in parts) {
+                var p = part.trim()
+                if ((p.length() > 0)) {
+                    p = secArtUnquote(p)
+                    if ((label.length() > 0)) {
+                        label = label + "."
+                    }
+                    label = label + p
+                }
+            }
+            if ((label.length() > 0)) {
+                stack.add(label)
+            }
+            if ((t.endsWith("{") == false)) {
+                // bloco de uma linha: registra o restante como texto
+            }
+            continue
+        }
+        var eq = secArtSplitKeyValue(t, "=")
+        if ((eq.length() == 0)) {
+            continue
+        }
+        var nl = eq.indexOf("\n")
+        var key = secArtUnquote(eq.substring(0, nl).trim())
+        var valText = eq.substring(nl + 1).trim()
+        var parent = ""
+        if ((stack.size() > 0)) {
+            parent = stack[stack.size() - 1]
+        }
+        var full = key
+        if ((parent.length() > 0)) {
+            full = parent + "." + key
+        }
+        var vtype = "literal"
+        if ((valText.startsWith("\""))) {
+            vtype = "string"
+            valText = secArtUnquote(valText)
+        } else if (valText.startsWith("[")) {
+            vtype = "array"
+        }
+        if ((key.length() > 0)) {
+            out.add(SecArtifactKv(full, secArtBaseName(key), valText, vtype, lineNo))
+        }
+    }
+    return out
+}
+
+List<SecArtifactKv> secArtParseXmlAttrs(String tag, String path, Int lineNo) {
+    var out: List<SecArtifactKv> = listOf()
+    var t = tag.trim()
+    if ((t.endsWith("/"))) {
+        t = t.substring(0, t.length() - 1).trim()
+    }
+    var i = 0
+    while ((i < t.length())) {
+        while ((i < t.length() && (t.charAt(i) == ' ' || t.charAt(i) == '\t' || t.charAt(i) == '\n' || t.charAt(i) == '\r' || t.charAt(i) == '/'))) {
+            i = i + 1
+        }
+        var name = ""
+        while ((i < t.length())) {
+            var c = t.charAt(i)
+            if ((c == '=' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '/')) {
+                break
+            }
+            name += String.valueOf(c)
+            i = i + 1
+        }
+        if ((name.length() == 0)) {
+            break
+        }
+        while ((i < t.length() && (t.charAt(i) == ' ' || t.charAt(i) == '\t'))) {
+            i = i + 1
+        }
+        var valText = ""
+        if ((i < t.length() && t.charAt(i) == '=')) {
+            i = i + 1
+            while ((i < t.length() && (t.charAt(i) == ' ' || t.charAt(i) == '\t'))) {
+                i = i + 1
+            }
+            if ((i < t.length())) {
+                var q = t.charAt(i)
+                if ((q == '"' || q == '\'')) {
+                    i = i + 1
+                    while ((i < t.length() && t.charAt(i) != q)) {
+                        valText += String.valueOf(t.charAt(i))
+                        i = i + 1
+                    }
+                    if ((i < t.length())) {
+                        i = i + 1
+                    }
+                } else {
+                    while ((i < t.length() && t.charAt(i) != ' ' && t.charAt(i) != '\t' && t.charAt(i) != '\n' && t.charAt(i) != '\r')) {
+                        valText += String.valueOf(t.charAt(i))
+                        i = i + 1
+                    }
+                }
+            }
+        }
+        var full = path + "@" + name
+        if ((path.length() == 0)) {
+            full = "@" + name
+        }
+        out.add(SecArtifactKv(full, name.toLowerCase(), valText, "string", lineNo))
+    }
+    return out
+}
+
+class SecArtXmlResult {
+    List<SecArtifactKv> leaves
+    List<String> comments
+    String error
+    Bool hasDoctype
+    Bool hasExternalEntity
+
+    constructor() {
+        this.leaves = listOf()
+        this.comments = listOf()
+        this.error = ""
+        this.hasDoctype = false
+        this.hasExternalEntity = false
+    }
+}
+
+SecArtXmlResult secArtParseXml(String raw) {
+    var res = SecArtXmlResult()
+    var s = raw
+    var n = s.length()
+    var stack: List<String> = listOf()
+    var i = 0
+    var line = 1
+    while ((i < n)) {
+        if ((s.charAt(i) == '<')) {
+            if ((i + 3 < n && s.substring(i, i + 4) == "<!--")) {
+                var end = s.indexOf("-->", i + 4)
+                if ((end < 0)) {
+                    res.error = "comentario XML nao fechado"
+                    return res
+                }
+                var c = s.substring(i + 4, end)
+                res.comments.add(secSanitizeText(c, 500))
+                var ci = 0
+                while ((ci < c.length())) {
+                    if ((c.charAt(ci) == '\n')) {
+                        line = line + 1
+                    }
+                    ci = ci + 1
+                }
+                i = end + 3
+                continue
+            }
+            var endTag = s.indexOf(">", i + 1)
+            if ((endTag < 0)) {
+                res.error = "tag XML nao fechada"
+                return res
+            }
+            var inside = s.substring(i + 1, endTag).trim()
+            var lowInside = inside.toLowerCase()
+            if ((lowInside.startsWith("!doctype"))) {
+                res.hasDoctype = true
+                if ((lowInside.contains("system") || lowInside.contains("public"))) {
+                    res.hasExternalEntity = true
+                }
+            } else if (inside.startsWith("?") || inside.startsWith("!")) {
+                // processamento/instrucao: ignora
+            } else if (inside.startsWith("/")) {
+                if ((stack.size() > 0)) {
+                    stack.remove(stack.size() - 1)
+                }
+            } else {
+                var selfClose = inside.endsWith("/")
+                var body = inside
+                if ((selfClose)) {
+                    body = inside.substring(0, inside.length() - 1).trim()
+                }
+                var space = body.indexOf(" ")
+                var tab = body.indexOf("\t")
+                var sep = space
+                if ((sep < 0 || (tab >= 0 && tab < sep))) {
+                    sep = tab
+                }
+                var nlPos = body.indexOf("\n")
+                if ((sep < 0 || (nlPos >= 0 && nlPos < sep))) {
+                    sep = nlPos
+                }
+                var tagName = body
+                var attrText = ""
+                if ((sep >= 0)) {
+                    tagName = body.substring(0, sep).trim()
+                    attrText = body.substring(sep + 1).trim()
+                }
+                var parent = ""
+                if ((stack.size() > 0)) {
+                    parent = secJoin(stack, ".")
+                }
+                var full = tagName
+                if ((parent.length() > 0)) {
+                    full = parent + "." + tagName
+                }
+                var attrs = secArtParseXmlAttrs(attrText, full, line)
+                for (var a in attrs) {
+                    res.leaves.add(a)
+                }
+                if ((selfClose == false)) {
+                    stack.add(tagName)
+                }
+            }
+            i = endTag + 1
+            // texto simples entre tags (antes do próximo '<')
+            if ((i < n && s.charAt(i) != '<')) {
+                var nextLt = s.indexOf("<", i)
+                var text = s
+                if ((nextLt >= 0)) {
+                    text = s.substring(i, nextLt)
+                } else {
+                    if ((i < n)) {
+                        text = s.substring(i)
+                    }
+                }
+                var txt = text.trim()
+                if ((txt.length() > 0 && stack.size() > 0)) {
+                    var path = secJoin(stack, ".")
+                    res.leaves.add(SecArtifactKv(path, stack[stack.size() - 1].toLowerCase(), txt, "string", line))
+                }
+                if ((nextLt >= 0)) {
+                    i = nextLt
+                } else {
+                    i = n
+                }
+            }
+            continue
+        }
+        if ((s.charAt(i) == '\n')) {
+            line = line + 1
+        }
+        i = i + 1
+    }
+    if ((stack.size() > 0 && res.error.length() == 0)) {
+        res.error = "tag XML possivelmente nao fechada"
+    }
+    return res
+}
+
+List<SecArtifactKv> secArtParseConfig(String format, String raw) {
+    if ((format == "json" || format == "jsonc" || format == "package-json" || format == "package-lock")) {
+        return secArtParseJsonLeaves(raw)
+    }
+    if ((format == "env")) {
+        return secArtParseEnv(raw)
+    }
+    if ((format == "ini" || format == "properties")) {
+        return secArtParseIni(raw)
+    }
+    if ((format == "toml" || format == "pyproject")) {
+        return secArtParseToml(raw)
+    }
+    if ((format == "yaml" || format == "k8s" || format == "openapi" || format == "compose")) {
+        if ((format == "openapi" && raw.trim().startsWith("{"))) {
+            return secArtParseJsonLeaves(raw)
+        }
+        return secArtParseYaml(raw)
+    }
+    if ((format == "hcl" || format == "terraform")) {
+        return secArtParseHcl(raw)
+    }
+    if ((format == "xml" || format == "svg")) {
+        return secArtParseXml(raw).leaves
+    }
+    return listOf()
+}

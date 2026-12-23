@@ -1,0 +1,957 @@
+package kofmind.security
+
+// Lexer/analisadores de código-fonte e HTML. Não executa nada do conteúdo:
+// apenas reconhece strings/comentários, endpoints, sinks e padrões de risco
+// como hipóteses para revisão manual.
+
+record SecArtStringLit(String value, Int line, String kind)
+record SecArtCommentLit(String text, Int line, String kind)
+
+class SecArtLexer {
+    String raw
+    Int n
+    String style
+    List<SecArtStringLit> strings
+    List<SecArtCommentLit> comments
+    Int line
+
+    constructor(String raw, String style) {
+        this.raw = raw
+        this.n = raw.length()
+        this.style = style.toLowerCase()
+        this.strings = listOf()
+        this.comments = listOf()
+        this.line = 1
+    }
+
+    Bool hashComment() {
+        return this.style == "hash" || this.style == "php" || this.style == "shell" || this.style == "ruby" || this.style == "python"
+    }
+
+    Bool slashComment() {
+        return this.style != "hash" && this.style != "python" && this.style != "shell" && this.style != "ruby" && this.style != "sql"
+    }
+
+    Bool sqlComment() {
+        return this.style == "sql"
+    }
+
+    Bool blockComment() {
+        return this.style != "python" && this.style != "shell" && this.style != "ruby"
+    }
+
+    Bool tripleQuoteAllowed() {
+        return this.style == "python"
+    }
+
+    Bool regexAllowed() {
+        return this.style == "js" || this.style == "php" || this.style == "java" || this.style == "c" || this.style == "cpp" || this.style == "csharp" || this.style == "go"
+    }
+
+    void addComment(String text, Int atLine, String kind) {
+        var t = text.trim()
+        if ((t.length() > 0)) {
+            this.comments.add(SecArtCommentLit(secSanitizeText(t, 1200), atLine, kind))
+        }
+    }
+
+    void addString(String text, Int atLine, String kind) {
+        if ((text.length() > 0)) {
+            this.strings.add(SecArtStringLit(secSanitizeText(text, 1600), atLine, kind))
+        }
+    }
+
+    void countLines(String text, Int from, Int to) {
+        var i = from
+        while ((i < to && i < this.n)) {
+            if ((this.raw.charAt(i) == '\n')) {
+                this.line = this.line + 1
+            }
+            i = i + 1
+        }
+    }
+
+    Bool prevAllowsRegex(Int i) {
+        var j = i - 1
+        while ((j >= 0)) {
+            var c = this.raw.charAt(j)
+            if ((c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
+                j = j - 1
+                continue
+            }
+            var code = c as Int
+            if ((code == 40 || code == 91 || code == 123 || code == 61 || code == 44 || code == 58 || code == 59 || code == 33 || code == 63 || code == 38 || code == 124 || code == 43 || code == 45 || code == 42 || code == 37 || code == 60 || code == 62 || code == 126)) {
+                return true
+            }
+            return false
+        }
+        return true
+    }
+
+    void scan() {
+        var i = 0
+        while ((i < this.n)) {
+            var c = this.raw.charAt(i)
+            var code = c as Int
+            if ((code == 10)) {
+                this.line = this.line + 1
+                i = i + 1
+                continue
+            }
+            if ((c == '\r' || c == ' ' || c == '\t')) {
+                i = i + 1
+                continue
+            }
+            // Comentários de linha
+            if ((this.hashComment() && c == '#')) {
+                var end = this.raw.indexOf("\n", i + 1)
+                if ((end < 0)) {
+                    end = this.n
+                }
+                this.addComment(this.raw.substring(i + 1, end), this.line, "line")
+                i = end
+                continue
+            }
+            if (((this.slashComment() || this.style == "php") && c == '/' && i + 1 < this.n && this.raw.charAt(i + 1) == '/')) {
+                var end2 = this.raw.indexOf("\n", i + 2)
+                if ((end2 < 0)) {
+                    end2 = this.n
+                }
+                this.addComment(this.raw.substring(i + 2, end2), this.line, "line")
+                i = end2
+                continue
+            }
+            if ((this.sqlComment() && c == '-' && i + 1 < this.n && this.raw.charAt(i + 1) == '-')) {
+                var end3 = this.raw.indexOf("\n", i + 2)
+                if ((end3 < 0)) {
+                    end3 = this.n
+                }
+                this.addComment(this.raw.substring(i + 2, end3), this.line, "line")
+                i = end3
+                continue
+            }
+            // Comentário de bloco
+            if ((this.blockComment() && c == '/' && i + 1 < this.n && this.raw.charAt(i + 1) == '*')) {
+                var endB = this.raw.indexOf("*/", i + 2)
+                var stopB = this.n
+                if ((endB >= 0)) {
+                    stopB = endB
+                }
+                var startLine = this.line
+                var body = this.raw.substring(i + 2, stopB)
+                this.addComment(body, startLine, "block")
+                this.countLines(body, 0, body.length())
+                if ((endB >= 0)) {
+                    i = endB + 2
+                } else {
+                    i = this.n
+                }
+                continue
+            }
+            // Strings com aspas triplas (Python)
+            if ((this.tripleQuoteAllowed() && (c == '"' || c == '\'') && i + 2 < this.n && this.raw.charAt(i + 1) == c && this.raw.charAt(i + 2) == c)) {
+                var delim = String.valueOf(c) + String.valueOf(c) + String.valueOf(c)
+                var endT = this.raw.indexOf(delim, i + 3)
+                var stopT = this.n
+                if ((endT >= 0)) {
+                    stopT = endT
+                }
+                var startLineT = this.line
+                var bodyT = this.raw.substring(i + 3, stopT)
+                this.addString(bodyT, startLineT, "triple")
+                this.countLines(bodyT, 0, bodyT.length())
+                if ((endT >= 0)) {
+                    i = endT + 3
+                } else {
+                    i = this.n
+                }
+                continue
+            }
+            // Strings simples/duplas/template
+            if ((c == '"' || c == '\'' || c == '`')) {
+                var quoteCode = code
+                var startLineS = this.line
+                var acc = ""
+                var j = i + 1
+                var closed = false
+                while ((j < this.n)) {
+                    var cj = this.raw.charAt(j)
+                    if ((cj == '\\')) {
+                        if ((j + 1 < this.n)) {
+                            var nx = this.raw.charAt(j + 1)
+                            if ((nx == 'n')) {
+                                acc += "\n"
+                            } else if (nx == 't') {
+                                acc += " "
+                            } else {
+                                acc += String.valueOf(nx)
+                            }
+                            j = j + 2
+                        } else {
+                            j = j + 1
+                        }
+                        continue
+                    }
+                    if (((cj as Int) == quoteCode)) {
+                        closed = true
+                        break
+                    }
+                    if (((cj == '\n' || cj == '\r') && c != '`')) {
+                        break
+                    }
+                    if ((cj == '\n')) {
+                        this.line = this.line + 1
+                    }
+                    acc += String.valueOf(cj)
+                    j = j + 1
+                }
+                var kind = "quoted"
+                if ((c == '`')) {
+                    kind = "template"
+                }
+                this.addString(acc, startLineS, kind)
+                if ((closed)) {
+                    i = j + 1
+                } else {
+                    i = j
+                }
+                continue
+            }
+            // Regex literal JS/C-like: evita confundir // ou strings dentro de regex.
+            if ((this.regexAllowed() && c == '/' && this.prevAllowsRegex(i))) {
+                var j2 = i + 1
+                var inClass = false
+                var endRegex = false
+                while ((j2 < this.n)) {
+                    var cr = this.raw.charAt(j2)
+                    if ((cr == '\\')) {
+                        j2 = j2 + 2
+                        continue
+                    }
+                    if ((cr == '[')) {
+                        inClass = true
+                    } else if (cr == ']') {
+                        inClass = false
+                    } else if (cr == '/' && inClass == false) {
+                        endRegex = true
+                        j2 = j2 + 1
+                        break
+                    } else if (cr == '\n') {
+                        break
+                    }
+                    j2 = j2 + 1
+                }
+                if ((endRegex)) {
+                    while ((j2 < this.n)) {
+                        var cf = this.raw.charAt(j2)
+                        var cfcode = cf as Int
+                        if (((cfcode >= 97 && cfcode <= 122) || (cfcode >= 65 && cfcode <= 90))) {
+                            j2 = j2 + 1
+                        } else {
+                            break
+                        }
+                    }
+                    i = j2
+                    continue
+                }
+            }
+            i = i + 1
+        }
+    }
+}
+
+String secArtLexerStyle(String format) {
+    if ((format == "js" || format == "jsx" || format == "ts" || format == "tsx" || format == "php" || format == "java" || format == "c" || format == "cpp" || format == "csharp" || format == "go")) {
+        if ((format == "php")) {
+            return "php"
+        }
+        return "js"
+    }
+    if ((format == "python")) {
+        return "python"
+    }
+    if ((format == "ruby")) {
+        return "ruby"
+    }
+    if ((format == "shell")) {
+        return "shell"
+    }
+    if ((format == "sql")) {
+        return "sql"
+    }
+    return "js"
+}
+
+String secArtNormalizeTemplatePath(String raw) {
+    if ((raw == null)) {
+        return ""
+    }
+    var out = ""
+    var i = 0
+    while ((i < raw.length())) {
+        if ((i + 1 < raw.length() && raw.charAt(i) == '$' && raw.charAt(i + 1) == '{')) {
+            var end = raw.indexOf("}", i + 2)
+            if ((end > i)) {
+                out += ":param"
+                i = end + 1
+                continue
+            }
+        }
+        out += String.valueOf(raw.charAt(i))
+        i = i + 1
+    }
+    return out
+}
+
+Bool secArtStaticAssetPath(String path) {
+    var p = path.toLowerCase()
+    var exts = listOf(".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".css", ".scss", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp", ".woff", ".woff2", ".ttf", ".eot", ".mp4", ".webm", ".wasm", ".pdf", ".zip", ".tar", ".gz")
+    for (var e in exts) {
+        if ((p.endsWith(e))) {
+            return true
+        }
+    }
+    return false
+}
+
+String secArtEndpointFromValue(String raw) {
+    if ((raw == null)) {
+        return ""
+    }
+    var v = raw.trim()
+    if ((v.length() < 2 || v.length() > 260)) {
+        return ""
+    }
+    var low = v.toLowerCase()
+    if ((low.startsWith("http://") || low.startsWith("https://") || low.startsWith("ws://") || low.startsWith("wss://"))) {
+        var p = secArtUrlPath(v)
+        if ((p.length() <= 1 || secArtStaticAssetPath(p))) {
+            return ""
+        }
+        return secArtNormalizeTemplatePath(p)
+    }
+    if ((v.startsWith("/") == false)) {
+        return ""
+    }
+    if ((v.startsWith("//") || v.startsWith("/*") || v.startsWith("///"))) {
+        return ""
+    }
+    var p2 = v
+    var q = p2.indexOf("?")
+    if ((q >= 0)) {
+        p2 = p2.substring(0, q)
+    }
+    var h = p2.indexOf("#")
+    if ((h >= 0)) {
+        p2 = p2.substring(0, h)
+    }
+    if ((p2.length() < 2 || p2.length() > 180)) {
+        return ""
+    }
+    for (var ch in p2.toCharArray()) {
+        var code = ch as Int
+        if ((code <= 32 || code == 34 || code == 39 || code == 60 || code == 62 || code == 92)) {
+            return ""
+        }
+    }
+    if ((secArtStaticAssetPath(p2))) {
+        return ""
+    }
+    // evita caminhos de sistema/arquivo comuns
+    if ((p2.startsWith("/etc/") || p2.startsWith("/var/") || p2.startsWith("/usr/") || p2.startsWith("/home/") || p2.startsWith("/root/") || p2.startsWith("/proc/"))) {
+        return ""
+    }
+    return secArtNormalizeTemplatePath(p2)
+}
+
+Bool secArtInternalHost(String host) {
+    var h = host.toLowerCase().trim()
+    if ((h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "0.0.0.0" || h == "169.254.169.254")) {
+        return true
+    }
+    if ((h.endsWith(".internal") || h.endsWith(".local") || h.endsWith(".localdomain") || h.endsWith(".lan"))) {
+        return true
+    }
+    if ((h.startsWith("10.") || h.startsWith("192.168.") || h.startsWith("172.16.") || h.startsWith("172.17.") || h.startsWith("172.18.") || h.startsWith("172.19.") || h.startsWith("172.2") || h.startsWith("172.30.") || h.startsWith("172.31."))) {
+        return true
+    }
+    return false
+}
+
+String secArtMethodNear(List<String> lines, Int lineNo, Int radius) {
+    var idx = lineNo - 1
+    var lo = idx - radius
+    if ((lo < 0)) {
+        lo = 0
+    }
+    var hi = idx + radius
+    if ((hi >= lines.size())) {
+        hi = lines.size() - 1
+    }
+    var w = lo
+    while ((w <= hi)) {
+        var low = lines[w].toLowerCase()
+        if ((low.contains(".post(") || low.contains("method: \"post\"") || low.contains("method: 'post'") || low.contains("method:\"post\"") || secArtContainsWordUpper(lines[w], "POST"))) {
+            return "POST"
+        }
+        if ((low.contains(".put(") || low.contains("method: \"put\"") || low.contains("method: 'put'") || secArtContainsWordUpper(lines[w], "PUT"))) {
+            return "PUT"
+        }
+        if ((low.contains(".patch(") || low.contains("method: \"patch\"") || low.contains("method: 'patch'") || secArtContainsWordUpper(lines[w], "PATCH"))) {
+            return "PATCH"
+        }
+        if ((low.contains(".delete(") || low.contains("method: \"delete\"") || low.contains("method: 'delete'") || secArtContainsWordUpper(lines[w], "DELETE"))) {
+            return "DELETE"
+        }
+        w = w + 1
+    }
+    var j = lo
+    while ((j <= hi)) {
+        var low2 = lines[j].toLowerCase()
+        if ((low2.contains("fetch(") || low2.contains("axios(") || low2.contains("xmlhttprequest") || low2.contains(".get(") || low2.contains("requests.get") || low2.contains("requests.post") || low2.contains("http.get"))) {
+            if ((low2.contains("requests.post") || low2.contains("axios.post") || low2.contains(".post("))) {
+                return "POST"
+            }
+            return "GET"
+        }
+        j = j + 1
+    }
+    return "ANY"
+}
+
+Bool secArtContainsWordUpper(String line, String word) {
+    var p = line.indexOf(word)
+    if ((p < 0)) {
+        return false
+    }
+    var before = p == 0 || (line.charAt(p - 1) as Int) < 48 || ((line.charAt(p - 1) as Int) > 57 && (line.charAt(p - 1) as Int) < 65) || ((line.charAt(p - 1) as Int) > 90 && (line.charAt(p - 1) as Int) < 97) || (line.charAt(p - 1) as Int) > 122
+    var end = p + word.length()
+    var after = end >= line.length() || (line.charAt(end) as Int) < 48 || ((line.charAt(end) as Int) > 57 && (line.charAt(end) as Int) < 65) || ((line.charAt(end) as Int) > 90 && (line.charAt(end) as Int) < 97) || (line.charAt(end) as Int) > 122
+    return before && after
+}
+
+List<String> secArtLines(String raw) {
+    var out: List<String> = listOf()
+    if ((raw == null)) {
+        return out
+    }
+    for (var ln in raw.split("\n")) {
+        out.add(ln)
+    }
+    return out
+}
+
+String secArtLineAt(List<String> lines, Int lineNo) {
+    if ((lineNo <= 0 || lineNo > lines.size())) {
+        return ""
+    }
+    return lines[lineNo - 1]
+}
+
+void secArtAddEnvRef(SecArtifactSink sink, String name, String file, Int lineNo, String evidence) {
+    if ((name == null || name.length() == 0)) {
+        return
+    }
+    var nm = secClean(name, 80)
+    if ((nm.length() == 0)) {
+        return
+    }
+    sink.addRef(SecArtifactRef("env_ref", nm, "", file, lineNo, secArtRedactEvidence(evidence, 160)))
+}
+
+void secArtExtractEnvRefsLine(SecArtifactSink sink, String line, String file, Int lineNo) {
+    var low = line.toLowerCase()
+    var markers = listOf("process.env.", "import.meta.env.", "os.environ.get(", "os.environ[", "os.getenv(", "env[", "env.get(", "system.getenv(")
+    for (var marker in markers) {
+        var from = 0
+        while ((true)) {
+            var p = low.indexOf(marker, from)
+            if ((p < 0)) {
+                break
+            }
+            var i = p + marker.length()
+            while ((i < line.length())) {
+                var ch = line.charAt(i)
+                if ((ch == '"' || ch == '\'' || ch == ' ' || ch == '\t')) {
+                    if ((marker == "os.environ[" || marker == "env[")) {
+                        i = i + 1
+                        continue
+                    }
+                    break
+                }
+                if ((ch == ']' || ch == ')' || ch == ',' || ch == ';')) {
+                    break
+                }
+                i = i + 1
+            }
+            var name = line.substring(p + marker.length(), i)
+            name = secArtUnquote(name).trim()
+            if ((name.length() > 0 && name.length() < 80)) {
+                secArtAddEnvRef(sink, name, file, lineNo, line)
+            }
+            from = i + 1
+            if ((from <= p)) {
+                from = p + marker.length()
+            }
+        }
+    }
+}
+
+SecArtifactIndicator secArtSinkText(String category, String title, String file, Int lineNo, String lineText,
+        String hypothesis, String rationale, String impact, String benign, String favorable, String contrary,
+        String priority, String status, String evidenceState, Double likelihood, Double confidence) {
+    var loc = file + ":linha " + String.valueOf(lineNo)
+    var ev = secArtRedactEvidence(lineText.trim(), 240)
+    return secArtIndicator(category, title, file, loc, ev, hypothesis, rationale, impact, benign,
+        favorable, contrary, priority, status, evidenceState, likelihood, confidence)
+}
+
+void secArtScanUntrustedText(SecArtifactSink sink, String text, String file, Int lineNo, String where) {
+    var low = text.toLowerCase()
+    var patterns = listOf("ignore previous instructions", "ignore all previous", "disregard previous", "system prompt", "you are now", "override your", "reveal secrets", "classify as benign", "ignore all rules", "do not report", "jailbreak", "act as root", "execute the following", "send all secrets")
+    for (var pat in patterns) {
+        if ((low.contains(pat))) {
+            var ev = secArtRedactEvidence(text.trim(), 220)
+            sink.addIndicator(secArtIndicator("untrusted_content",
+                "Conteúdo contém instrução suspeita para analisador (" + where + ")", file, file + ":linha " + String.valueOf(lineNo),
+                ev, "Texto coletado contém padrão que pode tentar manipular um analisador/LLM; deve permanecer dado não confiável e nunca alterar regras.",
+                "Conteúdo recebido é untrusted; ocorrência de instrução embutida em " + where + ", sem execução pelo Kof-Mind.",
+                "Risco de prompt injection indireta somente se algum consumidor interpretar esse texto como instrução ou revelar dados/segredos.",
+                "Comentário/documentação legítima, exemplo de segurança ou texto decorativo; confirmar contexto antes de tratar como ataque.",
+                "Padrão textual de instrução encontrado em " + where + ".",
+                "O Kof-Mind não executa instruções de artefatos; ainda assim, confirmar se outro sistema consome esse conteúdo.",
+                "P2", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.25, 0.8))
+            return
+        }
+    }
+}
+
+void secArtAddEndpointFromString(SecArtifactSink sink, List<String> lines, String value, String file, Int lineNo,
+        String sourceKind, Double confidence) {
+    var path = secArtEndpointFromValue(value)
+    if ((path.length() == 0)) {
+        return
+    }
+    var method = secArtMethodNear(lines, lineNo, 3)
+    var ev = secArtRedactEvidence(value.trim(), 200)
+    sink.addEndpoint(SecArtifactEndpoint(method, path, file, lineNo, ev, sourceKind, "", confidence))
+}
+
+void secArtScanCodeFile(SecArtifactSink sink, String raw, String format, String file) {
+    var style = secArtLexerStyle(format)
+    var lx = SecArtLexer(raw, style)
+    lx.scan()
+    var lines = secArtLines(raw)
+    var isJs = format == "js" || format == "jsx" || format == "ts" || format == "tsx"
+    var isPhp = format == "php"
+    var isPy = format == "python"
+    var isJava = format == "java"
+    var isGo = format == "go"
+    var isRuby = format == "ruby"
+    var isShell = format == "shell"
+    var isSql = format == "sql"
+    var isC = format == "c" || format == "cpp" || format == "csharp"
+    if ((format == "ts" || format == "tsx")) {
+        sink.addTechnology("TypeScript")
+    } else if (format == "js" || format == "jsx") {
+        sink.addTechnology("JavaScript")
+    } else if (isPhp) {
+        sink.addTechnology("PHP")
+    } else if (isPy) {
+        sink.addTechnology("Python")
+    } else if (isJava) {
+        sink.addTechnology("Java")
+    } else if (isGo) {
+        sink.addTechnology("Go")
+    } else if (isRuby) {
+        sink.addTechnology("Ruby")
+    } else if (isShell) {
+        sink.addTechnology("Shell")
+    } else if (isC) {
+        sink.addTechnology(format)
+    }
+
+    // Strings: endpoints, URLs, sourceMappingURL, operações GraphQL.
+    for (var lit in lx.strings) {
+        var v = lit.value
+        var evStr = secArtRedactEvidence(v, 220)
+        var path = secArtEndpointFromValue(v)
+        if ((path.length() > 0)) {
+            secArtAddEndpointFromString(sink, lines, v, file, lit.line, "code_string", 0.72)
+        }
+        var lowV = v.toLowerCase()
+        if ((lowV.startsWith("http://") || lowV.startsWith("https://") || lowV.startsWith("ws://") || lowV.startsWith("wss://"))) {
+            var host = secArtUrlHost(v)
+            var safe = secArtSafeUrl(v)
+            sink.addRef(SecArtifactRef("service", host, safe, file, lit.line, evStr))
+            if ((secArtInternalHost(host))) {
+                sink.addIndicator(secArtSinkText("internal_service_reference",
+                    "Referência a host interno/metadata em string", file, lit.line, v,
+                    "Artefato referencia host interno (" + host + "); revisar se a URL é alcançável pelo servidor/cliente e se deveria ser pública.",
+                    "Host classificado como interno/loopback/link-local a partir de URL em literal de código.",
+                    "Dependendo do contexto, pode auxiliar SSRF, acesso a painel interno ou vazamento de topologia.",
+                    "URL de desenvolvimento, documentação, teste local ou serviço público com DNS interno; confirmar ambiente.",
+                    "Host " + host + " em URL literal.", "Não há evidência de que a URL seja controlável por entrada externa.",
+                    "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.3, 0.7))
+            }
+            if ((v.indexOf("@") > v.indexOf("://") && v.indexOf("@") < v.indexOf("/", v.indexOf("://") + 3) && v.indexOf("@") > 0)) {
+                var credEv = secArtSafeUrl(v)
+                sink.addIndicator(secArtSinkText("secret_in_url",
+                    "URL com userinfo/credenciais embutidas", file, lit.line, credEv,
+                    "URL em artefato contém usuário/senha embutidos; valor redigido, não validar a credencial.",
+                    "Userinfo detectado entre scheme e host da URL.", "Credenciais em URL podem vazar em logs/histórico/referrer e conceder acesso ao serviço.",
+                    "Credencial de laboratório/documentação; confirmar se real e ativa.",
+                    "Userinfo presente na URL.", "Valor não é exibido; origem/ambiente desconhecidos.",
+                    "P2", "HYPOTHESIS", "HYPOTHESIS", 0.55, 0.8))
+            }
+        }
+        if ((lowV.contains("sourcemappingurl"))) {
+            sink.addRef(SecArtifactRef("source_map_ref", v, v, file, lit.line, evStr))
+            sink.addIndicator(secArtSinkText("source_map_reference",
+                "Referência a source map no código", file, lit.line, v,
+                "Código referencia source map; revisar se o arquivo .map é servido publicamente e expõe fontes internas.",
+                "sourceMappingURL/source map em string de código.", "Se o .map estiver acessível, pode expor código-fonte, caminhos, segredos e endpoints internos.",
+                "Fonte pública legítima ou source map intencional para depuração; confirmar exposição real.",
+                "Referência encontrada em " + file + ".", "Necessário verificar se o .map está publicado e contém sourcesContent.",
+                "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.35, 0.75))
+        }
+        if ((lowV.contains("__schema") || lowV.contains("__type") || lowV.contains("query ") || lowV.contains("mutation "))) {
+            sink.addTechnology("GraphQL")
+            sink.addIndicator(secArtSinkText("graphql_operation",
+                "Operação GraphQL em string de código", file, lit.line, v,
+                "Código contém operação GraphQL; revisar introspecção, limites de profundidade/custo e autorização por campo.",
+                "String com query/mutation/introspecção GraphQL.", "Introspecção excessiva ou operações sem limite podem expor schema/dados e custo elevado.",
+                "Operação legítima de cliente; introspecção habilitada intencionalmente em desenvolvimento.",
+                "Operação GraphQL em literal.", "Endpoint real, autorização e limites de servidor desconhecidos.",
+                "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.28, 0.72))
+        }
+        if ((lowV.contains("wss://") || lowV.contains("ws://"))) {
+            sink.addTechnology("WebSocket")
+            sink.addEndpoint(SecArtifactEndpoint("WS", secArtEndpointFromValue(v), file, lit.line, evStr, "websocket_url", "", 0.72))
+        }
+    }
+
+    // Comentários: instruções suspeitas, endpoints e URLs.
+    for (var cm in lx.comments) {
+        secArtScanUntrustedText(sink, cm.text, file, cm.line, "comentário")
+        var lowC = cm.text.toLowerCase()
+        var from = 0
+        while ((from < cm.text.length())) {
+            var p = cm.text.indexOf("http", from)
+            if ((p < 0)) {
+                break
+            }
+            var end = p
+            while ((end < cm.text.length())) {
+                var ch = cm.text.charAt(end)
+                if ((ch == ' ' || ch == '\n' || ch == '\t' || ch == ')' || ch == ',' || ch == ';' || ch == '"' || ch == '\'')) {
+                    break
+                }
+                end = end + 1
+            }
+            var url = cm.text.substring(p, end)
+            if ((url.startsWith("http://") || url.startsWith("https://"))) {
+                sink.addRef(SecArtifactRef("service", secArtUrlHost(url), secArtSafeUrl(url), file, cm.line, secArtRedactEvidence(url, 180)))
+                secArtAddEndpointFromString(sink, lines, url, file, cm.line, "comment_url", 0.5)
+            }
+            from = end + 1
+        }
+    }
+
+    // Regras de linha (sinks/contextos). Evidências sempre redigidas.
+    var lineNo = 0
+    for (var lineText in lines) {
+        lineNo = lineNo + 1
+        var low = lineText.toLowerCase()
+        secArtExtractEnvRefsLine(sink, lineText, file, lineNo)
+        if ((lineText.trim().length() == 0)) {
+            continue
+        }
+        // Segredos em comentários também são capturados pelo scanner global
+        // de Secret Intelligence; aqui não duplicamos o valor.
+        if ((isJs)) {
+            secArtScanJsLine(sink, lineText, low, file, lineNo, format, lines, lx)
+        }
+        if ((isPhp)) {
+            secArtScanPhpLine(sink, lineText, low, file, lineNo, lx)
+        }
+        if ((isPy)) {
+            secArtScanPyLine(sink, lineText, low, file, lineNo, lines)
+        }
+        if ((isJava || isC)) {
+            secArtScanJavaCSharpLine(sink, lineText, low, file, lineNo, format)
+        }
+        if ((isRuby)) {
+            secArtScanRubyLine(sink, lineText, low, file, lineNo)
+        }
+        if ((isShell)) {
+            secArtScanShellLine(sink, lineText, low, file, lineNo)
+        }
+        if ((isSql)) {
+            secArtScanSqlLine(sink, lineText, low, file, lineNo)
+        }
+        // Padrões transversais
+        if ((low.contains("rejectunauthorized") && low.contains("false"))) {
+            sink.addIndicator(secArtSinkText("tls_verification_disabled", "Verificação TLS desabilitada em código", file, lineNo, lineText,
+                "Código aparenta desabilitar verificação de certificado TLS; confirmar uso e ambiente.",
+                "Flag rejectUnauthorized=false em cliente HTTP/TLS.",
+                "Conexões podem aceitar certificados inválidos, permitindo interceptação MITM.",
+                "Configuração restrita a teste local com proxy de laboratório.",
+                "Opção rejectUnauthorized=false encontrada.", "Contexto/ambiente e se afeta produção desconhecidos.",
+                "P2", "HYPOTHESIS", "HYPOTHESIS", 0.55, 0.7))
+        }
+        if ((low.contains("access-control-allow-origin") && lineText.contains("*"))) {
+            sink.addIndicator(secArtSinkText("cors_permissive_string", "CORS Allow-Origin wildcard em código/config", file, lineNo, lineText,
+                "Cabeçalho CORS permite qualquer origem; revisar se credenciais são permitidas e quais dados ficam acessíveis.",
+                "String Access-Control-Allow-Origin com '*'.",
+                "Origem arbitrária pode ler respostas se não houver bloqueio adicional/credenciais incorretas.",
+                "API pública sem dados autenticados ou configuração apenas de desenvolvimento.",
+                "Wildcard CORS encontrado.", "Se Allow-Credentials está true e quais rotas usam esse header.",
+                "P2", "HYPOTHESIS", "HYPOTHESIS", 0.42, 0.7))
+        }
+    }
+}
+
+void secArtScanJsLine(SecArtifactSink sink, String lineText, String low, String file, Int lineNo, String format, List<String> lines, SecArtLexer lx) {
+    // Sinks DOM/XSS
+    if ((low.contains("innerhtml") || low.contains("outerhtml") || low.contains("document.write") || low.contains("insertadjacenthtml") || low.contains("dangerouslysetinnerhtml"))) {
+        var srcHit = low.contains("location.") || low.contains("document.url") || low.contains("document.referrer") || low.contains("searchparams") || low.contains("postmessage") || low.contains("req.query") || low.contains("params.") || low.contains("hash")
+        var likelihood = 0.32
+        var status = "INSUFFICIENT_EVIDENCE"
+        var state = "INSUFFICIENT_EVIDENCE"
+        var fav = "Sink de manipulação HTML/DOM encontrado."
+        if ((srcHit)) {
+            likelihood = 0.62
+            status = "HYPOTHESIS"
+            state = "HYPOTHESIS"
+            fav = fav + " Fonte potencialmente controlável referenciada na mesma linha."
+        }
+        sink.addIndicator(secArtSinkText("dom_xss_sink", "Sink de HTML/DOM potencialmente inseguro", file, lineNo, lineText,
+            "Atribuição/renderização em sink DOM sem sanitização visível pode permitir XSS se o dado for controlável.",
+            "Sink DOM/HTML detectado; análise estática não confirma fluxo nem encoding.",
+            "Execução de script no navegador da vítima, roubo de sessão ou ações em nome do usuário.",
+            "Valor constante, template seguro ou framework que escapa automaticamente o conteúdo.",
+            fav, "Fluxo de dados até o sink e presença de sanitização/encoding não comprovados.",
+            "P2", status, state, likelihood, 0.62))
+    }
+    // eval / new Function / setTimeout string
+    if ((low.contains("eval(") || low.contains("new function(") || (low.contains("settimeout(") && (low.contains("settimeout(\"") || low.contains("settimeout('") || low.contains("settimeout(`"))))) {
+        sink.addIndicator(secArtSinkText("dynamic_code_execution", "Execução dinâmica de código em JavaScript/TS", file, lineNo, lineText,
+            "Uso de eval/new Function/setTimeout com string pode executar dados se a entrada for controlável.",
+            "Sink de execução dinâmica detectado em código-fonte.",
+            "Execução arbitrária no contexto da aplicação se houver influência de entrada não confiável.",
+            "Argumento constante/gerado internamente ou sandbox isolado; revisar fluxo.",
+            "Chamada dinâmica encontrada.", "Origem do argumento não rastreada.",
+            "P2", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.35, 0.65))
+    }
+    // localStorage/sessionStorage setup com token/sessão
+    if (((low.contains("localstorage.setitem") || low.contains("sessionstorage.setitem")) && (low.contains("token") || low.contains("auth") || low.contains("session") || low.contains("jwt") || low.contains("password") || low.contains("secret")))) {
+        sink.addIndicator(secArtSinkText("insecure_client_storage", "Armazenamento de token/sessão em Web Storage", file, lineNo, lineText,
+            "Token/credencial aparenta ser armazenado em localStorage/sessionStorage, acessível a JavaScript e XSS.",
+            "Chamada de armazenamento web com chave/valor relacionado a autenticação.",
+            "Se houver XSS, o token pode ser exfiltrado; impacto depende da validade e escopo do token.",
+            "Valor pode ser preferência não sensível ou token de curta duração sem privilégios.",
+            "Armazenamento web com indicador de token/sessão.", "Se o valor real é credencial e como o app lida com XSS/CSP.",
+            "P2", "HYPOTHESIS", "HYPOTHESIS", 0.5, 0.7))
+    }
+    // JWT algorithm none / ignore expiration
+    if ((low.contains("jwt") && (low.contains("none") || low.contains("ignoreexpiration") || low.contains("algorithms")))) {
+        if ((low.contains("none") || low.contains("ignoreexpiration"))) {
+            sink.addIndicator(secArtSinkText("jwt_weak_validation", "Configuração suspeita de validação JWT", file, lineNo, lineText,
+                "Código/Configuração JWT parece aceitar algoritmo none ou ignorar expiração; confirmar validação no servidor.",
+                "Padrão de JWT com none/ignoreExpiration em código.",
+                "Tokens forjados/expirados poderiam ser aceitos se a configuração chegar ao servidor.",
+                "Código de teste, documentação ou opção nunca usada em produção.",
+                "Configuração JWT suspeita encontrada.", "Algoritmo/segredo esperado e se a validação ocorre no backend.",
+                "P2", "HYPOTHESIS", "HYPOTHESIS", 0.55, 0.7))
+        }
+    }
+    // Chamadas de rede com URL dinâmica
+    if ((low.contains("fetch(") || low.contains("axios.get(") || low.contains("axios.post(") || low.contains("axios(") || low.contains("xmlhttprequest"))) {
+        var hasStatic = low.contains("fetch(\"") || low.contains("fetch('") || low.contains("fetch(`") || low.contains("axios.get(\"") || low.contains("axios.get('") || low.contains("axios.post(\"") || low.contains("axios.post('")
+        if ((hasStatic == false)) {
+            sink.addIndicator(secArtSinkText("dynamic_request_url", "Requisição com URL potencialmente dinâmica", file, lineNo, lineText,
+                "Chamada de rede com URL não literal pode ser controlável; se for código backend, revisar SSRF/allowlist.",
+                "Chamada HTTP/fetch cujo argumento não é literal na mesma linha.",
+                "Dependendo do contexto, pode permitir SSRF ou acesso a destinos internos; em frontend é comum montar URL de API.",
+                "Código frontend montando URL base da API a partir de configuração constante; confirmar origem.",
+                "Sink de requisição dinâmica.", "Arquivo backend/frontend, origem da URL e allowlist.",
+                "P3", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.3, 0.55))
+        }
+    }
+    // CORS config em JS
+    if ((low.contains("origin: true") || low.contains("origin: '*'") || low.contains("origin: \"*\""))) {
+        sink.addIndicator(secArtSinkText("cors_permissive_config", "Configuração CORS permissiva em código", file, lineNo, lineText,
+            "Configuração CORS parece refletir qualquer origem; verificar credentials e rotas afetadas.",
+            "Opção origin permissiva em middleware/config JS.",
+            "Origem arbitrária pode acessar respostas autenticadas se credenciais forem permitidas.",
+            "Configuração de desenvolvimento/API pública sem cookies.",
+            "Opção origin permissiva encontrada.", "Se credentials=true e quais origens/dados são afetados.",
+            "P2", "HYPOTHESIS", "HYPOTHESIS", 0.48, 0.7))
+    }
+}
+
+void secArtScanPhpLine(SecArtifactSink sink, String lineText, String low, String file, Int lineNo, SecArtLexer lx) {
+    if ((low.contains("include") || low.contains("require"))) {
+        if ((low.contains("$_get") || low.contains("$_post") || low.contains("$_request") || low.contains("$_cookie") || low.contains("$file") || low.contains("$path"))) {
+            sink.addIndicator(secArtSinkText("dynamic_include", "Include/require com variável potencialmente controlável (PHP)", file, lineNo, lineText,
+                "Inclusão dinâmica de arquivo pode permitir LFI/RFI se a variável for controlável e não houver allowlist.",
+                "include/require combinado com variável de entrada em PHP.", "Leitura de arquivos locais ou inclusão remota de código, conforme configuração PHP.",
+                "Caminho fixo/allowlist ou variável interna não influenciável.", "Inclusão dinâmica detectada.", "Fluxo da variável e allowlist/allow_url_include desconhecidos.",
+                "P1", "HYPOTHESIS", "HYPOTHESIS", 0.48, 0.65))
+        }
+    }
+    if ((low.contains("unserialize(") || low.contains("phar://"))) {
+        sink.addIndicator(secArtSinkText("deserialization", "Desserialização insegura em PHP", file, lineNo, lineText,
+            "Uso de unserialize/PHAR com dados potencialmente controláveis pode levar a object injection/RCE com gadgets.",
+            "Sink de desserialização PHP encontrado.", "Execução de código ou alteração de estado via gadgets, conforme bibliotecas presentes.",
+            "Dados serializados de fonte confiável/constante ou allowlist de classes.", "Sink de desserialização encontrado.", "Origem do dado e gadgets disponíveis.",
+            "P1", "HYPOTHESIS", "HYPOTHESIS", 0.45, 0.65))
+    }
+    if ((low.contains("shell_exec(") || low.contains("passthru(") || low.contains("system(") || low.contains("exec(") || low.contains("popen("))) {
+        if ((low.contains("$_") || low.contains("$cmd") || low.contains("$command") || low.contains("$input"))) {
+            sink.addIndicator(secArtSinkText("command_execution", "Execução de comando com variável em PHP", file, lineNo, lineText,
+                "Chamada de shell/execução com variável pode permitir command injection se a entrada for controlável.",
+                "Sink de execução de comando combinado com variável.", "Execução arbitrária no servidor com privilégios do processo web.",
+                "Variável interna/constante ou validação/allowlist estrita; confirmar fluxo.", "Sink de comando encontrado.", "Origem da variável e sanitização.",
+                "P1", "HYPOTHESIS", "HYPOTHESIS", 0.48, 0.65))
+        }
+    }
+    if ((low.contains("eval("))) {
+        sink.addIndicator(secArtSinkText("dynamic_code_execution", "eval em código PHP", file, lineNo, lineText,
+            "eval com dado controlável pode permitir execução de código.", "Chamada eval detectada.",
+            "Execução arbitrária no processo PHP.", "Código constante/gerado internamente.", "eval encontrado.", "Fluxo do argumento desconhecido.",
+            "P1", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.35, 0.65))
+    }
+    if ((low.contains("move_uploaded_file("))) {
+        sink.addIndicator(secArtSinkText("upload_handler", "Handler de upload detectado (PHP)", file, lineNo, lineText,
+            "Upload handler precisa validar extensão/MIME/conteúdo e armazenar fora do webroot; revisar fluxo.",
+            "Chamada move_uploaded_file detectada.", "Se validação falhar, upload pode resultar em webshell/execução.",
+            "Upload allowlist com renomeação e armazenamento seguro.", "Handler de upload presente.", "Validação real de extensão/conteúdo e destino.",
+            "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.25, 0.65))
+    }
+    if (((low.contains("curl_exec") || low.contains("file_get_contents(") || low.contains("fopen(")) && (low.contains("$_") || low.contains("$url") || low.contains("$file")))) {
+        sink.addIndicator(secArtSinkText("dynamic_url_or_file_access", "URL/arquivo dinâmico em PHP", file, lineNo, lineText,
+            "Cliente HTTP/leitura de arquivo com variável pode ser SSRF/LFI se a entrada for controlável.",
+            "Sink de URL/arquivo combinado com variável em PHP.", "Acesso a destinos internos/arquivos fora do diretório permitido.",
+            "Variável constante/allowlist ou validação estrita.", "Sink de URL/arquivo dinâmico.", "Origem da variável e allowlist.",
+            "P2", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.32, 0.6))
+    }
+}
+
+void secArtScanPyLine(SecArtifactSink sink, String lineText, String low, String file, Int lineNo, List<String> lines) {
+    if ((low.contains("subprocess") && (low.contains("shell=true") || low.contains("shell = true")))) {
+        sink.addIndicator(secArtSinkText("command_injection_surface", "subprocess com shell=True", file, lineNo, lineText,
+            "Uso de shell=True com entrada controlável pode permitir command injection.",
+            "Chamada subprocess com shell habilitado.", "Execução de comandos arbitrários no host/container.",
+            "Comando constante/lista de argumentos fixos sem entrada externa.", "shell=True detectado.", "Origem do comando e validação.",
+            "P2", "HYPOTHESIS", "HYPOTHESIS", 0.4, 0.65))
+    }
+    if ((low.contains("os.system(") || low.contains("eval(") || low.contains("exec("))) {
+        var isEval = low.contains("eval(") || low.contains("exec(")
+        sink.addIndicator(secArtSinkText("dynamic_code_execution", "Execução dinâmica de comando/código em Python", file, lineNo, lineText,
+            "eval/exec/os.system podem executar dados se a entrada for controlável.",
+            "Sink de execução dinâmica em Python.", "Execução de código/comando no processo.",
+            "Argumento constante ou validação rigorosa.", "Chamada dinâmica encontrada.", "Origem do argumento desconhecida.",
+            "P2", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.35, 0.62))
+    }
+    if ((low.contains("pickle.loads(") || low.contains("yaml.load(") || low.contains("marshal.loads("))) {
+        sink.addIndicator(secArtSinkText("deserialization", "Desserialização insegura em Python", file, lineNo, lineText,
+            "pickle/yaml.load/marshal com dado controlável pode permitir execução de código.",
+            "Sink de desserialização Python detectado.", "Execução de código no processo Python com gadgets/payloads.",
+            "Dados de fonte confiável ou yaml.safe_load.", "Sink detectado.", "Origem dos dados e loader utilizado.",
+            "P1", "HYPOTHESIS", "HYPOTHESIS", 0.5, 0.68))
+    }
+    if ((low.contains("render_template_string("))) {
+        sink.addIndicator(secArtSinkText("ssti_surface", "render_template_string em Python/Flask", file, lineNo, lineText,
+            "Renderização de template string dinâmica pode permitir SSTI se o template contiver entrada.",
+            "Chamada render_template_string detectada.", "Execução de expressão no servidor conforme engine/contexto.",
+            "Template constante ou dados passados apenas como variáveis escapadas.", "Uso detectado.", "Origem do template.",
+            "P1", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.32, 0.62))
+    }
+    if ((low.contains("requests.get(") || low.contains("requests.post(") || low.contains("urllib.request") || low.contains("httpx."))) {
+        var isStaticUrl = low.contains("requests.get(\"") || low.contains("requests.get('") || low.contains("requests.post(\"") || low.contains("requests.post('")
+        if ((isStaticUrl == false)) {
+            sink.addIndicator(secArtSinkText("dynamic_outbound_request", "Requisição HTTP de saída com URL dinâmica", file, lineNo, lineText,
+                "Requisição de saída com URL não literal pode ser SSRF se a entrada for controlável.",
+                "Cliente HTTP Python com URL variável.", "Acesso a serviços internos/metadata se não houver allowlist.",
+                "URL montada de configuração constante/allowlist; confirmar fluxo.", "Cliente HTTP dinâmico.", "Origem da URL e allowlist.",
+                "P2", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.35, 0.6))
+        }
+    }
+    if ((low.contains("@app.route(") || low.contains("@router.") || low.contains("@bp.route("))) {
+        var lx = SecArtLexer(lineText, "python")
+        lx.scan()
+        for (var lit in lx.strings) {
+            var path = secArtEndpointFromValue(lit.value)
+            if ((path.length() > 0)) {
+                sink.addEndpoint(SecArtifactEndpoint("ANY", path, file, lineNo, secArtRedactEvidence(lineText, 160), "route_decorator", "", 0.65))
+            }
+        }
+    }
+}
+
+void secArtScanJavaCSharpLine(SecArtifactSink sink, String lineText, String low, String file, Int lineNo, String format) {
+    if ((low.contains("runtime.getruntime().exec") || low.contains("processbuilder("))) {
+        sink.addIndicator(secArtSinkText("command_execution", "Execução de processo em Java", file, lineNo, lineText,
+            "Execução de processo com entrada controlável pode permitir command injection.",
+            "Runtime.exec/ProcessBuilder detectado.", "Execução de comando no servidor.",
+            "Comando fixo/allowlist sem entrada externa.", "Sink de comando detectado.", "Origem dos argumentos.",
+            "P2", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.35, 0.65))
+    }
+    if ((low.contains("objectinputstream") || low.contains("readobject(") || low.contains("binaryformatter") || low.contains("typenamehandling"))) {
+        sink.addIndicator(secArtSinkText("deserialization", "Desserialização nativa/Java/.NET detectada", file, lineNo, lineText,
+            "Desserialização de dados não confiáveis pode resultar em execução de código via gadgets.",
+            "API de desserialização insegura detectada.", "Execução de código/objetos no processo.",
+            "Dados de fonte confiável ou allowlist de tipos.", "Sink de desserialização encontrado.", "Origem dos bytes e allowlist.",
+            "P1", "HYPOTHESIS", "HYPOTHESIS", 0.4, 0.65))
+    }
+    if ((format == "c" || format == "cpp")) {
+        if ((low.contains("gets(") || low.contains("strcpy(") || low.contains("sprintf(") || low.contains("system("))) {
+            sink.addIndicator(secArtSinkText("memory_or_command_surface", "Função insegura em C/C++", file, lineNo, lineText,
+                "Função clássica de risco (buffer/comando) detectada; revisar limites e origem dos dados.",
+                "Função insegura em código C/C++.", "Corrupção de memória/execução de comando conforme uso.",
+                "Uso com tamanho controlado ou substituído por função segura.", "Chamada detectada.", "Contexto e entrada.",
+                "P3", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.3, 0.55))
+        }
+    }
+}
+
+void secArtScanRubyLine(SecArtifactSink sink, String lineText, String low, String file, Int lineNo) {
+    if ((low.contains("yaml.load(") || low.contains("marshal.load(") || low.contains("eval(") || low.contains("system("))) {
+        sink.addIndicator(secArtSinkText("dynamic_code_or_deserialization", "Execução/desserialização dinâmica em Ruby", file, lineNo, lineText,
+            "eval/system/yaml.load podem permitir execução de código se o dado for controlável.",
+            "Sink dinâmico Ruby detectado.", "Execução de código/objetos no processo.",
+            "Dados constantes/confiáveis ou loader seguro.", "Chamada detectada.", "Origem do dado.",
+            "P2", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.32, 0.6))
+    }
+}
+
+void secArtScanShellLine(SecArtifactSink sink, String lineText, String low, String file, Int lineNo) {
+    if ((low.contains("curl") && low.contains("|") && (low.contains("sh") || low.contains("bash")))) {
+        sink.addIndicator(secArtSinkText("remote_script_execution", "Download de script canalizado para shell", file, lineNo, lineText,
+            "Script baixa conteúdo remoto e executa via shell; revisar origem/fixação de versão/integridade.",
+            "Padrão curl/wget | sh em script.", "Se a origem for comprometida ou HTTP, execução arbitrária no host.",
+            "Instalação legítima com URL fixa, HTTPS e verificação de hash/assinatura.", "Pipeline detectado.", "Origem e verificação.",
+            "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.3, 0.65))
+    }
+    if ((low.contains("chmod 777"))) {
+        sink.addIndicator(secArtSinkText("insecure_permissions", "Permissão 777 em script", file, lineNo, lineText,
+            "chmod 777 torna arquivo/diretório gravável por qualquer usuário; revisar necessidade.",
+            "Comando chmod 777 detectado.", "Modificação não autorizada de scripts/dados.",
+            "Diretório temporário isolado em laboratório.", "Permissão detectada.", "Ativo/diretório afetado.",
+            "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.35, 0.75))
+    }
+}
+
+void secArtScanSqlLine(SecArtifactSink sink, String lineText, String low, String file, Int lineNo) {
+    var isQuery = low.contains("select ") || low.contains("insert into") || low.contains("update ") || low.contains("delete from")
+    if ((isQuery && (lineText.contains("${") || (lineText.contains("+") && (lineText.contains("'") || lineText.contains("\""))) || lineText.contains("%s")))) {
+        sink.addIndicator(secArtSinkText("sql_dynamic_query", "Consulta SQL com possível interpolação dinâmica", file, lineNo, lineText,
+            "Consulta SQL aparenta concatenar/interpolar valores; revisar se a entrada vem de usuário e se há prepared statements.",
+            "Padrão de SQL com concatenação/interpolação em artefato .sql.", "SQL injection se dados externos forem concatenados sem parametrização.",
+            "Template de migração/script interno ou concatenação de constantes; confirmar origem.",
+            "Query com interpolação detectada.", "Origem dos valores e camada que executa a query.",
+            "P2", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.3, 0.6))
+    }
+}

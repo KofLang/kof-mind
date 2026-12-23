@@ -32,6 +32,24 @@ _kof() {
     'lab:Comandos do laboratorio'
     'test:Suite de testes'
     'help:Ajuda da CLI simplificada'
+    'manual:Manual integrado por topicos'
+    'shinobi:Revisao passiva de Shinobi/Castle Map'
+    'analysts:Analistas especializados passivos (finding/relationship/API/JS/vuln/history/report/calibration)'
+    'completion:Exporta autocompletar bash/zsh/fish'
+    'status:Status do motor'
+    'red:RED_TEAM'
+    'blue:BLUE_TEAM'
+    'purple:PURPLE_TEAM'
+    'forensic:FORENSICS'
+    'remediation:Hardening e reteste'
+    'secrets:Secret Intelligence passivo'
+    'review:Revisao universal de artefatos'
+    'artifacts:Revisao universal de artefatos'
+    'artifact-graph:Grafo de artefatos do projeto'
+    'artifact-eval:Avaliacao de artefatos'
+    'sequence:Sequencia de requisicoes'
+    'matrix:Matriz de autorizacao'
+    'projects:Projetos persistidos'
     'version:Versao do runtime Kof'
   )
   sec_commands=(
@@ -54,10 +72,17 @@ _kof() {
     'projects:Projetos com estado persistido'
     'eval:Avaliacao'
     'benchmark:SecurityBenchmark'
+    'manual:Manual por area'
+    'review:Revisao universal de artefatos'
+    'artifacts:Revisao universal de artefatos'
+    'artifact-graph:Grafo de artefatos'
+    'artifact-eval:Avaliacao de artefatos'
     'help:Ajuda'
   )
   lab_commands=(status recon red blue purple forensic remediation help)
   formats=(text json md)
+  manual_topics=(overview security artifacts analysts shinobi secrets reasoning research learning training evaluation benchmark memory reports api legacy examples completion env)
+  shells=(bash zsh fish)
 
   _arguments -C \
     '--json[Saida JSON]' \
@@ -78,6 +103,8 @@ _kof() {
             _describe 'sec command' sec_commands
           elif [[ $words[2] == policy && $CURRENT -eq 3 ]]; then
             _values 'policy action' history rollback
+          elif [[ $words[2] == manual && $CURRENT -eq 4 ]]; then
+            _values 'manual topic' $manual_topics
           else
             _values 'project' $(_kof_mind_projects)
             _files
@@ -89,6 +116,12 @@ _kof() {
           else
             _values 'project' $(_kof_mind_projects)
           fi
+          ;;
+        manual|man)
+          _values 'manual topic' $manual_topics
+          ;;
+        completion|completions|autocomplete)
+          _values 'shell' $shells
           ;;
         ask|jwt|research|secrets|sequence|matrix)
           _files

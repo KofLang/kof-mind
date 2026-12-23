@@ -1,5 +1,6 @@
 package kofmind.security
 
+import kof.shell
 import kofmind.security.Support
 
 // Manifesto de autorização por projeto (kof.md §3.2). Toda ferramenta de
@@ -47,15 +48,43 @@ String secManifestPath(String home, String projectId) {
     return home + "/security/labs/" + projectId + ".json"
 }
 
+// Caminho explícito de manifesto só é aceito dentro de <home>/security/labs,
+// sem traversal nem symlink. Evita que a API HTTP (/security/analyze) ou a CLI
+// leiam arquivos arbitrários do filesystem via campo "manifest".
+Bool secManifestExplicitAllowed(String home, String explicitPath) {
+    if (explicitPath == null || explicitPath.trim().length() == 0) {
+        return false
+    }
+    var raw = explicitPath.trim()
+    if (raw.contains("..")) {
+        return false
+    }
+    var norm = secNormalizePath(raw)
+    var base = secNormalizePath(home + "/security/labs")
+    if (norm.length() == 0 || base.length() == 0) {
+        return false
+    }
+    if (norm != base && norm.startsWith(base + "/") == false) {
+        return false
+    }
+    if (norm == base) {
+        return false
+    }
+    return true
+}
+
 LabManifest? secLoadManifest(String home, String projectId, String explicitPath) {
     var candidates: List<String> = listOf()
     if (explicitPath != null && explicitPath.trim().length() > 0) {
+        if (secManifestExplicitAllowed(home, explicitPath) == false) {
+            return null
+        }
         candidates.add(explicitPath.trim())
     }
     candidates.add(secManifestPath(home, projectId))
     candidates.add("labs/" + projectId + "/lab.manifest.json")
     for (var p in candidates) {
-        var raw = secReadFile(p)
+        var raw = secReadFileBounded(p, 1048576)
         if (raw.length() > 0) {
             var m = secParseManifest(raw)
             if (m.id.length() > 0) {
@@ -335,4 +364,25 @@ test "manifesto: parsing e validacao", "unit" {
     assert(secPathAuthorized(m, "/etc/passwd") == false, "fora")
     assert(secEndpointAuthorized(m, "http://127.0.0.1:18080/api/health") == true, "endpoint")
     assert(secEndpointAuthorized(m, "http://127.0.0.1:9999/api/health") == false, "endpoint fora")
+}
+
+test "manifesto: caminho explicito restrito a security/labs e sem traversal", "unit" {
+    var home = "/tmp/kofmind-manifest-test-" + String.valueOf(time.now())
+    Directory(home + "/security/labs").createDirectories()
+    var validRaw = "{\"id\":\"ok\",\"owner\":\"lab\",\"repository\":\"labs/x\",\"authorized_dirs\":\"app\",\"authorized_endpoints\":\"http://127.0.0.1/*\",\"allowed_operations\":\"recon\",\"expires_at\":\"2099-12-31\"}"
+    var good = home + "/security/labs/ok.json"
+    File(good).writeText(validRaw)
+    var mOpt = secLoadManifest(home, "proj", good)
+    if (mOpt == null) {
+        assert(false, "manifesto valido em labs deveria carregar")
+        return
+    }
+    assert(mOpt.id == "ok", "id carregado")
+    var outside = home + "/security/outside.json"
+    File(outside).writeText(validRaw)
+    assert(secLoadManifest(home, "proj", outside) == null, "fora de labs recusado")
+    var traversal = home + "/security/labs/../outside.json"
+    assert(secLoadManifest(home, "proj", traversal) == null, "traversal recusado")
+    assert(secManifestExplicitAllowed(home, "/etc/passwd") == false, "absoluto arbitrario recusado")
+    shell.runWith(listOf("rm", "-rf", home), "/tmp", mapOf())
 }

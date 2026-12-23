@@ -1,5 +1,6 @@
 package kofmind.tools
 
+import kof.shell
 import kofmind.core.*
 
 
@@ -34,6 +35,9 @@ class CodeTool implements MindTool {
     String resolve(String p) {
         var clean = p.trim()
         if (clean.startsWith("/") || clean.contains("..")) {
+            return ""
+        }
+        if (pathHasSymlink(this.root, clean)) {
             return ""
         }
         if (clean.length() > 0 && clean.contains("//") == false) {
@@ -119,29 +123,70 @@ String listKfFiles(String dir) {
 }
 
 // o compilador é um processo externo; nunca construímos string de comando,
-// passamos argv separado (process.run — sem shell)
+// passamos argv separado (kof.shell.runWith — sem shell) com cwd confinado e
+// timeout real quando o utilitário timeout está disponível.
+String stripJvmNotice(String s) {
+    if (s == null || s.length() == 0) {
+        return ""
+    }
+    var out = ""
+    for (var line in s.split("\n")) {
+        if (line.startsWith("Picked up JAVA_TOOL_OPTIONS:") || line.startsWith("Picked up _JAVA_OPTIONS:")) {
+            continue
+        }
+        if (out.length() > 0) {
+            out += "\n"
+        }
+        out += line
+    }
+    return out
+}
+
 ToolResult compileKof(String kofBin, String dir, String path, Bool runTests) {
     try {
+        var base: List<String> = listOf()
+        base.add(kofBin)
         if (runTests) {
-            var r = process.run(kofBin, "test", path, "--module-root", ".")
-            var out = "exit=" + String.valueOf(r.exitCode) + "\n" + r.stdout
-            if (r.stderr.length() > 0) {
-                out += "\nSTDERR:\n" + r.stderr
+            base.add("test")
+            base.add(path)
+            base.add("--module-root")
+            base.add(".")
+        } else {
+            // `kof check` aceita arquivo/dir (sem --module-root no runtime 0.8.1).
+            base.add("check")
+            base.add(path)
+        }
+        // Runtime Kof fora de /usr precisa de bind read-only explícito.
+        var extra: List<String> = listOf()
+        if (kofBin.startsWith("/")) {
+            var marker = "/.local/share/kof"
+            var idx = kofBin.indexOf(marker)
+            if (idx >= 0) {
+                extra.add(kofBin.substring(0, idx + marker.length()))
             }
-            if (r.exitCode == 0) {
-                return toolOk(out)
-            }
+        }
+        var extraEnv: List<String> = listOf("JAVA_TOOL_OPTIONS", sandboxCodeJavaOptions())
+        var run = runSandboxedMemoryEnv(base, dir, dir, 30000, extra, sandboxCodeMemBytes(), extraEnv)
+        if (run.ok == false) {
+            return ToolResult(false, "", run.error)
+        }
+        if (run.exitCode == 124) {
+            return ToolResult(false, "exit=124\ncompilador excedeu timeout de 30s", "timeout")
+        }
+        var out = "exit=" + String.valueOf(run.exitCode) + "\n" + stripJvmNotice(run.stdout)
+        if (run.stderr.length() > 0) {
+            out += "\nSTDERR:\n" + stripJvmNotice(run.stderr)
+        }
+        if (run.exitCode == 0) {
+            return toolOk(out)
+        }
+        if (run.exitCode == 125 || run.exitCode == 126 || run.exitCode == 127) {
+            return ToolResult(false, out, "sandbox/compilador indisponivel (exit " + String.valueOf(run.exitCode) + ")")
+        }
+        if (runTests) {
             return ToolResult(false, out, "testes falharam")
         }
-        var r2 = process.run(kofBin, "check", path, "--module-root", ".")
-        var out2 = "exit=" + String.valueOf(r2.exitCode) + "\n" + r2.stdout
-        if (r2.stderr.length() > 0) {
-            out2 += "\nSTDERR:\n" + r2.stderr
-        }
-        if (r2.exitCode == 0) {
-            return toolOk(out2)
-        }
-        return ToolResult(false, out2, "compilacao falhou")
+        return ToolResult(false, out, "compilacao falhou")
     } catch (String e) {
         return toolFail("compilador indisponivel: " + e)
     }
@@ -162,4 +207,17 @@ test "code recusa escape do workspace", "unit" {
     var tool = CodeTool("/tmp/km-code", "/home/mel/Kof4j/bin/kof")
     assert(tool.run(mapOf("action", "read", "path", "../etc/passwd")).ok == false, "escape")
     assert(tool.run(mapOf("action", "read", "path", "/etc/passwd")).ok == false, "absoluto")
+}
+
+test "code compila arquivo kf real dentro do sandbox", "sandboxcompile" {
+    var runtime = "/home/luna/.local/share/kof/current/bin/kof"
+    if (File(runtime).exists()) {
+        var tool = CodeTool("/tmp/km-code-compile", runtime)
+        var w = tool.run(mapOf("action", "create", "path", "ok.kf", "content", "String oi() { return \"oi\" }\n"))
+        assert(w.ok, "criou arquivo de compilacao")
+        var b = tool.run(mapOf("action", "build", "path", "ok.kf"))
+        assert(b.ok, "compilacao sandbox falhou")
+        var bad = tool.run(mapOf("action", "read", "path", "/etc/passwd"))
+        assert(bad.ok == false, "/etc deve permanecer fora do sandbox")
+    }
 }

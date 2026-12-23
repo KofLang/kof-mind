@@ -16,6 +16,9 @@ DialogueEngine citationEngine() {
     reg.register(WebSearchTool(WikipediaPtBrProvider()))
     var eng = DialogueEngine(store, reg, AuditLog(dir), "mel")
     eng.grant("network")
+    // Harness de rede: testa citações/provedor, não o fluxo de aprovação
+    // (aprovação one-shot de external é coberta em RuntimeTests/GuardTests).
+    eng.guardPolicy.requireApproval = false
     return eng
 }
 

@@ -1,0 +1,160 @@
+package kofmind.security
+
+// Dimensões explícitas de qualidade para o Reasoning Engine v2+:
+// - analysis_confianca: qualidade/força da interpretação (não é P(vulnerável))
+// - hypothesis_probability: score heurístico de merecer investigação (raw)
+// - impact_level: impacto potencial qualitativo derivado das classes citadas
+// - evidências favoráveis/contrárias e alternativas benignas explícitas
+// - abstenção quando não há evidência suficiente.
+
+Bool secRIsRiskStatus(String status) {
+    return status == "INVESTIGATION_REQUIRED" || status == "HYPOTHESIS" || status == "POTENTIAL_ISSUE" || status == "SUPPORTED_BY_EVIDENCE"
+}
+
+Double secRAnalysisConfidence(SecurityReasoningResult r) {
+    if (r == null) {
+        return 0.0
+    }
+    if (r.status == "INCONCLUSIVE") {
+        return 0.2
+    }
+    var c = 0.42
+    c = c + math.min(0.18, r.observations.size() * 0.025)
+    c = c + math.min(0.16, r.tests.size() * 0.03)
+    c = c + math.min(0.14, r.citations.size() * 0.035)
+    if (r.status == "OBSERVATION") {
+        c = 0.45 + math.min(0.12, r.observations.size() * 0.02)
+    }
+    if (r.hypotheses.size() == 0) {
+        c = c - 0.12
+    }
+    if (c > 0.9) {
+        c = 0.9
+    }
+    if (c < 0.1) {
+        c = 0.1
+    }
+    return math.roundTo(c, 3)
+}
+
+Double secRHypothesisProbability(SecurityReasoningResult r) {
+    if (r == null) {
+        return 0.0
+    }
+    if (secRIsRiskStatus(r.status)) {
+        return math.roundTo(math.min(0.9, r.confidence), 3)
+    }
+    return math.roundTo(math.min(0.2, r.confidence * 0.45), 3)
+}
+
+String secRImpactLevel(SecurityReasoningResult r) {
+    if (r == null || secRIsRiskStatus(r.status) == false) {
+        return "low"
+    }
+    var all = (secJoin(r.hypotheses, " ") + " " + secJoin(r.observations, " ")).toLowerCase()
+    var highWords = listOf("rce", "command injection", "sql injection", "ssrf", "admin", "autenticacao", "autorizacao", "bola", "idor", "bfla", "jwt", "secret", "credencial", "xxe", "ssti", "deserial", "prompt injection", "pickle", "metadata", "docker", "privileg")
+    for (var w in highWords) {
+        if (all.contains(w)) {
+            return "high"
+        }
+    }
+    return "medium"
+}
+
+List<String> secRFavorableEvidence(SecurityReasoningResult r) {
+    var out: List<String> = listOf()
+    if (r == null) {
+        return out
+    }
+    var i = 0
+    while (i < r.observations.size() && out.size() < 8) {
+        var o = r.observations[i]
+        if (o.length() > 0) {
+            out.add(secSanitizeText(o, 260))
+        }
+        i = i + 1
+    }
+    i = 0
+    while (i < r.hypotheses.size() && out.size() < 12) {
+        out.add(secSanitizeText(r.hypotheses[i], 260))
+        i = i + 1
+    }
+    return out
+}
+
+List<String> secRContraryEvidence(SecurityReasoningResult r) {
+    var out: List<String> = listOf()
+    if (r == null) {
+        return out
+    }
+    var all = (secJoin(r.observations, " ") + " " + secJoin(r.hypotheses, " ") + " " + secJoin(r.recommendations, " ")).toLowerCase()
+    if (r.status == "OBSERVATION") {
+        out.add("Nenhum sinal de risco convergente; comportamento pode ser legítimo.")
+    }
+    if (r.status == "INCONCLUSIVE") {
+        out.add("Dados insuficientes para formular hipótese.")
+    }
+    if (r.status == "INVESTIGATION_REQUIRED") {
+        out.add("Interpretação estática/contextual: não há confirmação de exploração nem reprodução controlada.")
+    }
+    if (all.contains("contradicao") || all.contains("conflito")) {
+        out.add("Há contradição/ambiguidade no contexto; coletar novamente antes de concluir.")
+    }
+    if (all.contains("nenhuma diferenca") || all.contains("sem diferenca")) {
+        out.add("Comparação não mostrou diferença significativa entre as respostas.")
+    }
+    if (out.size() == 0) {
+        out.add("Ausência de evidência contrária explícita; hipótese permanece não confirmada.")
+    }
+    return out
+}
+
+List<String> secRBenignAlternatives(SecurityReasoningResult r) {
+    var out: List<String> = listOf()
+    if (r == null) {
+        return out
+    }
+    var mode = r.mode.toLowerCase()
+    var all = (secJoin(r.observations, " ") + " " + secJoin(r.hypotheses, " ")).toLowerCase()
+    if (mode.contains("jwt")) {
+        out.add("Token de laboratório válido/assinado, expirado ou sem privilégios; confirmar emissor e validação real.")
+    } else if (mode.contains("diff")) {
+        out.add("Diferença esperada por papel/tenant autorizado, feature flag, localização ou dados de exemplo.")
+    } else if (mode.contains("sequence") || mode.contains("authorization")) {
+        out.add("Mudança de status esperada por login/logout, expiração de sessão ou papel legítimo; confirmar matriz de autorização.")
+    } else if (mode.contains("passive") || mode.contains("endpoint")) {
+        out.add("Comportamento documentado, resposta pública, validação server-side ausente na amostra ou configuração de desenvolvimento.")
+    } else {
+        out.add("Comportamento intencional/configuração de desenvolvimento; validar com evidência reproduzível.")
+    }
+    if (all.contains("cors")) {
+        out.add("Origem permitida intencionalmente para API pública sem credenciais.")
+    }
+    if (all.contains("cookie")) {
+        out.add("Atributos podem ser adicionados por proxy/camada não visível na amostra.")
+    }
+    if (all.contains("header") || all.contains("cabecalho")) {
+        out.add("Cabeçalhos podem ser definidos no proxy/CDN ou a resposta analisada não é HTML renderizado.")
+    }
+    return out
+}
+
+Bool secRAbstained(SecurityReasoningResult r) {
+    if (r == null) {
+        return true
+    }
+    return r.status == "INCONCLUSIVE" || r.status == "OBSERVATION"
+}
+
+String secRAbstentionReason(SecurityReasoningResult r) {
+    if (r == null) {
+        return "resultado ausente"
+    }
+    if (r.status == "INCONCLUSIVE") {
+        return "dados insuficientes ou entrada inválida"
+    }
+    if (r.status == "OBSERVATION") {
+        return "sem sinal de risco convergente; observação legítima/ambígua"
+    }
+    return ""
+}

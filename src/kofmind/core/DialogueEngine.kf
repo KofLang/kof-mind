@@ -939,7 +939,7 @@ class DialogueEngine {
         }
         var params = mapOf(paramName, cleaned)
         var r = this.tools.execute(toolName, params)
-        this.audit.logCall(toolName, r.ok, r.output + r.error)
+        this.audit.logCall(toolName, r.ok, secRedactSecretsInText(r.output + r.error))
         if (r.ok == false) {
             return compose(intentName, toolName, false, "A ferramenta " + toolName + " falhou: " + r.error)
         }
@@ -951,7 +951,7 @@ class DialogueEngine {
             return compose("act:filesystem", "filesystem", false, "Qual arquivo? Ex.: 'leia notas.txt'.")
         }
         var r = this.tools.execute("filesystem", mapOf("action", action, "path", path))
-        this.audit.logCall("filesystem", r.ok, r.output + r.error)
+        this.audit.logCall("filesystem", r.ok, secRedactSecretsInText(r.output + r.error))
         if (r.ok == false) {
             return compose("act:filesystem", "filesystem", false, "Não consegui: " + r.error)
         }
@@ -992,7 +992,7 @@ class DialogueEngine {
             return composeR("research", "", "A ferramenta de pesquisa não está registrada nesta sessão.", true)
         }
         var r = this.tools.execute("websearch", mapOf("query", query))
-        this.audit.logCall("websearch", r.ok, r.output + r.error)
+        this.audit.logCall("websearch", r.ok, secRedactSecretsInText(r.output + r.error))
         if (r.ok == false) {
             return compose("research", "websearch", false, "A pesquisa falhou: " + r.error)
         }
@@ -1090,7 +1090,7 @@ class DialogueEngine {
             return composeR("ask", "", "Não sei isso e não tenho busca configurada (estado: NEEDS_RESEARCH). Me ensine com 'aprenda que ...' ou me dê uma fonte.", true)
         }
         var r = this.tools.execute("websearch", mapOf("query", key))
-            this.audit.logCall("websearch", r.ok, r.output + r.error)
+            this.audit.logCall("websearch", r.ok, secRedactSecretsInText(r.output + r.error))
             if (r.ok == false) {
                 return composeR("ask", "websearch", "Não sei responder e a pesquisa falhou: " + r.error, true)
             }
@@ -1325,7 +1325,7 @@ class DialogueEngine {
             q = question
         }
         var r = this.tools.execute("websearch", mapOf("query", q))
-        this.audit.logCall("websearch", r.ok, r.output + r.error)
+        this.audit.logCall("websearch", r.ok, secRedactSecretsInText(r.output + r.error))
         if (r.ok) {
             autoLearnFromSearch(q, r.output)
         }

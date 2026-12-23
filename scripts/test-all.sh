@@ -2,13 +2,18 @@
 # Kof-Mind + HEXRA Recon — bateria unificada de testes/regressão.
 #
 # Uso:
-#   scripts/test-all.sh                 # tudo (inclui suíte Kof, CLI, eval, bench, Go, frontend, E2E, smoke)
-#   scripts/test-all.sh --skip-e2e      # sem Playwright E2E (ex.: sem Chromium)
-#   scripts/test-all.sh --quick         # sem suíte Kof completa (cobre CLI/eval/bench/Go/frontend)
-#   scripts/test-all.sh --skip-smoke    # sem smoke integrado HEXRA+Kof-Mind
+#   scripts/test-all.sh                         # tudo (stages independentes com timeout/log)
+#   scripts/test-all.sh --skip-e2e              # sem Playwright E2E
+#   scripts/test-all.sh --quick                 # sem suíte Kof completa (cobre CLI/eval/bench/Go/frontend)
+#   scripts/test-all.sh --skip-smoke            # sem smoke integrado HEXRA+Kof-Mind
+#   scripts/test-all.sh --stage cli --stage hexra-go  # executa apenas stages escolhidos
+#   scripts/test-all.sh --list                  # lista ids de stages
+#   TEST_ALL_STAGE_TIMEOUT=900 TEST_ALL_LOG_DIR=/tmp/logs scripts/test-all.sh
 #
 # Isola estado em diretório temporário (KOFMIND_HOME), desliga pesquisa externa
-# nos testes determinísticos e nunca toca no laboratório original.
+# nos testes determinísticos e nunca toca no laboratório original. Cada stage
+# roda com timeout próprio e log persistido em TEST_ALL_LOG_DIR (padrão:
+# <repo>/test-results/test-all-<timestamp>).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,19 +26,45 @@ RT_BIN="${KOF_RUNTIME_BIN:-$HOME/.local/share/kof/current/bin/kof}"
 SKIP_E2E=0
 QUICK=0
 SKIP_SMOKE=0
-for arg in "$@"; do
+SELECTED_STAGES=()
+STAGE_CATALOG=(
+  "kof-suite|Kof-Mind full test suite"
+  "kof-cli|Kof-Mind CLI integration tests"
+  "kof-eval|Kof-Mind evaluation regression gates"
+  "kof-benchmark|Kof-Mind SecurityBenchmark"
+  "kof-maintenance|State maintenance dry-run"
+  "hexra-go|HEXRA Go tests (./...)"
+  "hexra-vet|HEXRA Go vet (./...)"
+  "hexra-frontend|HEXRA frontend unit tests + typecheck + build"
+  "hexra-e2e|HEXRA GUI E2E (Playwright + real backend/labapp)"
+  "smoke|Integrated smoke: HEXRA recon auto-starts Kof-Mind"
+)
+while [ $# -gt 0 ]; do
+  arg="$1"
   case "$arg" in
     --skip-e2e) SKIP_E2E=1 ;;
     --quick) QUICK=1; SKIP_E2E="${SKIP_E2E:-0}" ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
+    --stage)
+      if [ $# -lt 2 ]; then echo "test-all: --stage exige um id" >&2; exit 2; fi
+      SELECTED_STAGES+=("$2")
+      shift ;;
+    --list)
+      for item in "${STAGE_CATALOG[@]}"; do
+        printf '%s\t%s\n' "${item%%|*}" "${item#*|}"
+      done
+      exit 0 ;;
     -h|--help)
-      sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
       exit 0 ;;
     *) echo "test-all: argumento desconhecido: $arg" >&2; exit 2 ;;
   esac
+  shift
 done
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/kofmind-test-all.XXXXXX")"
+LOG_DIR="${TEST_ALL_LOG_DIR:-$ROOT/test-results/test-all-$(date +%Y%m%d-%H%M%S)}"
+mkdir -p "$LOG_DIR"
 cleanup() {
   # encerra apenas processos iniciados por este script
   for pid in ${SMOKE_LAB_PID:-} ${SMOKE_EXTRA_PID:-}; do
@@ -47,40 +78,80 @@ trap cleanup EXIT
 PASS=0
 FAIL=0
 FAILED_NAMES=()
-run_step() {
-  local name="$1"; shift
-  echo
-  echo "==> $name"
-  if "$@"; then
-    PASS=$((PASS + 1))
-    echo "PASS step: $name"
-  else
-    FAIL=$((FAIL + 1))
-    FAILED_NAMES+=("$name")
-    echo "FAIL step: $name"
+stage_selected() {
+  local id="$1"
+  if [ ${#SELECTED_STAGES[@]} -eq 0 ]; then return 0; fi
+  for want in "${SELECTED_STAGES[@]}"; do
+    if [ "$want" = "$id" ]; then return 0; fi
+  done
+  return 1
+}
+stage_known() {
+  local id="$1" item
+  for item in "${STAGE_CATALOG[@]}"; do
+    if [ "${item%%|*}" = "$id" ]; then return 0; fi
+  done
+  return 1
+}
+for want in "${SELECTED_STAGES[@]}"; do
+  if ! stage_known "$want"; then
+    echo "test-all: stage desconhecido: $want (use --list)" >&2
+    exit 2
   fi
+done
+run_step() {
+  local id="$1" name="$2"; shift 2
+  if ! stage_selected "$id"; then
+    echo "SKIP stage: $id ($name) — não selecionado"
+    return 0
+  fi
+  local log="$LOG_DIR/${id}.log"
+  local tsec="${TEST_ALL_STAGE_TIMEOUT:-900}"
+  local t0 t1 dur rc
+  echo
+  echo "==> [$id] $name"
+  echo "    log: $log (timeout ${tsec}s)"
+  t0="$(date +%s)"
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 5s "${tsec}s" "$@" >"$log" 2>&1
+    rc=$?
+  else
+    "$@" >"$log" 2>&1
+    rc=$?
+  fi
+  t1="$(date +%s)"
+  dur=$((t1 - t0))
+  if [ "$rc" -eq 0 ]; then
+    PASS=$((PASS + 1))
+    echo "PASS step: $id ($name) (${dur}s)"
+    return 0
+  fi
+  FAIL=$((FAIL + 1))
+  FAILED_NAMES+=("$id ($name) rc=$rc")
+  echo "FAIL step: $id ($name) rc=$rc (${dur}s)"
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "     (timeout de stage ${tsec}s; aumente TEST_ALL_STAGE_TIMEOUT se necessário)"
+  fi
+  tail -40 "$log" || true
+  return 1
 }
 
 BASE_ENV=(PATH="$HOME/.local/go/bin:$ROOT/bin:$PATH" KOFMIND_RESEARCH=0 KOFMIND_DIALOGOS=0 KOFMIND_CORPUS=0 KOFMIND_BOOK=0 HEXRA_KOFMIND_AUTOSTART=0)
 
 if [ "$QUICK" -eq 0 ]; then
-  run_step "Kof-Mind full test suite (450+)" bash -c '
-    if ! env PATH="'"$ROOT"'/bin:$PATH" KOFMIND_RESEARCH=0 KOFMIND_DIALOGOS=0 KOFMIND_CORPUS=0 KOFMIND_BOOK=0 \
+  run_step kof-suite "Kof-Mind full test suite (450+)" bash -c '
+    env PATH="'"$ROOT"'/bin:$PATH" KOFMIND_RESEARCH=0 KOFMIND_DIALOGOS=0 KOFMIND_CORPUS=0 KOFMIND_BOOK=0 \
       KOFMIND_HOME="'"$TMP"'/kof-home" KOFMIND_TEST_ROOT="'"$ROOT"'" \
-      "'"$ROOT"'/bin/kof" test > "'"$TMP"'/kof-test.log" 2>&1; then
-      tail -30 "'"$TMP"'/kof-test.log"; exit 1
-    fi
+      "'"$ROOT"'/bin/kof" test
   '
 fi
 
-run_step "Kof-Mind CLI integration tests" bash -c '
-  if ! env PATH="'"$ROOT"'/bin:$PATH" KOFMIND_RESEARCH=0 KOFMIND_DIALOGOS=0 KOFMIND_CORPUS=0 KOFMIND_BOOK=0 \
-    "'"$ROOT"'/scripts/test-cli.sh" > "'"$TMP"'/cli-tests.log" 2>&1; then
-    tail -40 "'"$TMP"'/cli-tests.log"; exit 1
-  fi
+run_step kof-cli "Kof-Mind CLI integration tests" bash -c '
+  env PATH="'"$ROOT"'/bin:$PATH" KOFMIND_RESEARCH=0 KOFMIND_DIALOGOS=0 KOFMIND_CORPUS=0 KOFMIND_BOOK=0 \
+    "'"$ROOT"'/scripts/test-cli.sh"
 '
 
-run_step "Kof-Mind evaluation regression gates" bash -c '
+run_step kof-eval "Kof-Mind evaluation regression gates" bash -c '
   set -euo pipefail
   env PATH="'"$ROOT"'/bin:$PATH" KOFMIND_HOME="'"$TMP"'/eval-home" KOFMIND_RESEARCH=0 KOFMIND_DIALOGOS=0 KOFMIND_CORPUS=0 KOFMIND_BOOK=0 \
     "'"$ROOT"'/bin/kof" eval --json > "'"$TMP"'/eval.json"
@@ -97,6 +168,10 @@ assert l.get("lab_holdout", {}).get("after", {}).get("f1", 0) > l.get("lab_holdo
 assert s["cases"] >= 10 and s["f1"] >= 0.9 and s["redaction_ok"] == s["redaction_checks"], s
 assert m["passed"] == m["checks"], m
 assert d["comparison"]["regression"] is False, d["comparison"]
+ar = d["artifact_review"]
+assert ar["cases"] >= 10 and ar["passed"] == ar["cases"], ar
+assert ar["redaction_ok"] == ar["redaction_checks"] and ar["correlation_ok"] == ar["correlation_checks"], ar
+assert ar["endpoint_ok"] == ar["endpoint_checks"] and ar["limitation_ok"] == ar["limitation_checks"], ar
 cal = d["calibration"]
 assert cal["leakage_free"] is True and cal["fit_cases"] == 20 and cal["fit_exact"] == 20, cal
 assert cal["lab_holdout"]["cases"] == 14 and cal["lab_holdout"]["passed"] == 14, cal
@@ -106,21 +181,22 @@ print("eval gates OK", {"reasoning_f1": r["f1"], "kb_top1": kb["top1"], "learnin
 PY
 '
 
-run_step "Kof-Mind SecurityBenchmark (disposable copy)" bash -c '
+run_step kof-benchmark "Kof-Mind SecurityBenchmark (disposable copy)" bash -c '
   set -euo pipefail
   env PATH="'"$ROOT"'/bin:$PATH" KOFMIND_HOME="'"$TMP"'/bench-home" KOFMIND_RESEARCH=0 KOFMIND_DIALOGOS=0 KOFMIND_CORPUS=0 KOFMIND_BOOK=0 \
     timeout 240 "'"$ROOT"'/bin/kof" sec benchmark > "'"$TMP"'/benchmark.log" 2>&1
   grep -q "RESULTADO: PASS" "'"$TMP"'/benchmark.log"
   grep -q "Auto-treinamento:" "'"$TMP"'/benchmark.log"
   grep -q "Avaliacao:" "'"$TMP"'/benchmark.log"
+  grep -E "RESULTADO|Auto-treinamento|Avaliacao" "'"$TMP"'/benchmark.log"
 '
 
-run_step "State maintenance dry-run" bash -c '
+run_step kof-maintenance "State maintenance dry-run" bash -c '
   set -euo pipefail
   mkdir -p "'"$TMP"'/maint-home/security/self"
   seq 1 20 > "'"$TMP"'/maint-home/security/self/usage.jsonl"
   "'"$ROOT"'/scripts/maintenance.sh" --home "'"$TMP"'/maint-home" --max-lines 5 --tmp-root "'"$TMP"'/empty-tmp" --json > "'"$TMP"'/maint.json"
-  python3 -c "import json; d=json.load(open(\"'"$TMP"'/maint.json\")); assert d[\"mode\"]==\"dry-run\" and d[\"rotated\"]==1 and d[\"freed_lines\"]==15, d"
+  python3 -c "import json; d=json.load(open(\"'"$TMP"'/maint.json\")); assert d[\"mode\"]==\"dry-run\" and d[\"rotated\"]==1 and d[\"freed_lines\"]==15, d; print('maintenance dry-run OK', d)"
   test "$(wc -l < "'"$TMP"'/maint-home/security/self/usage.jsonl")" -eq 20
 '
 
@@ -129,13 +205,13 @@ if [ -d "$HEXRA_DIR" ]; then
     echo "FAIL: go toolchain não encontrado para testes HEXRA" >&2
     FAIL=$((FAIL + 1)); FAILED_NAMES+=("HEXRA go toolchain ausente")
   else
-    run_step "HEXRA Go tests (./...)" bash -c '
+    run_step hexra-go "HEXRA Go tests (./...)" bash -c '
       cd "'"$HEXRA_DIR"'" && env -u HEXRA_KOFMIND_AUTOSTART PATH="'"$(dirname "$GO_BIN")"':$PATH" "'"$GO_BIN"'" test ./... > "'"$TMP"'/hexra-go-test.log" 2>&1 || { tail -40 "'"$TMP"'/hexra-go-test.log"; exit 1; }
     '
-    run_step "HEXRA Go vet (./...)" bash -c '
+    run_step hexra-vet "HEXRA Go vet (./...)" bash -c '
       cd "'"$HEXRA_DIR"'" && env -u HEXRA_KOFMIND_AUTOSTART PATH="'"$(dirname "$GO_BIN")"':$PATH" "'"$GO_BIN"'" vet ./... > "'"$TMP"'/hexra-go-vet.log" 2>&1 || { tail -40 "'"$TMP"'/hexra-go-vet.log"; exit 1; }
     '
-    run_step "HEXRA frontend unit tests + typecheck + build" bash -c '
+    run_step hexra-frontend "HEXRA frontend unit tests + typecheck + build" bash -c '
       set -euo pipefail
       cd "'"$HEXRA_DIR"'/gui/frontend"
       npm test -- --run > "'"$TMP"'/hexra-frontend-test.log" 2>&1 || { tail -40 "'"$TMP"'/hexra-frontend-test.log"; exit 1; }
@@ -143,12 +219,12 @@ if [ -d "$HEXRA_DIR" ]; then
       npm run build > "'"$TMP"'/hexra-build.log" 2>&1 || { tail -40 "'"$TMP"'/hexra-build.log"; exit 1; }
     '
     if [ "$SKIP_E2E" -eq 0 ]; then
-      run_step "HEXRA GUI E2E (Playwright + real backend/labapp)" bash -c '
+      run_step hexra-e2e "HEXRA GUI E2E (Playwright + real backend/labapp)" bash -c '
         cd "'"$HEXRA_DIR"'" && env PATH="'"$(dirname "$GO_BIN")"':$PATH" HEXRA_KOFMIND_DIR="'"$ROOT"'" HEXRA_KOFMIND_HOME="'"$TMP"'/e2e-kofmind" GO_BIN="'"$GO_BIN"'" timeout 420 ./tests/e2e/run.sh > "'"$TMP"'/hexra-e2e.log" 2>&1 || { tail -60 "'"$TMP"'/hexra-e2e.log"; exit 1; }
       '
     fi
     if [ "$SKIP_SMOKE" -eq 0 ] && [ -n "$RT_BIN" ] && [ -x "$RT_BIN" ]; then
-      run_step "Integrated smoke: HEXRA recon auto-starts Kof-Mind" bash -c '
+      run_step smoke "Integrated smoke: HEXRA recon auto-starts Kof-Mind" bash -c '
         set -euo pipefail
         SMOKE_LAB_PID=""
         trap "kill $SMOKE_LAB_PID 2>/dev/null || true; wait $SMOKE_LAB_PID 2>/dev/null || true" EXIT
@@ -186,12 +262,17 @@ else
   echo "AVISO: HEXRA não encontrado em $HEXRA_DIR (defina HEXRA_DIR); etapas HEXRA ignoradas."
 fi
 
-echo
-echo "==================== TEST-ALL SUMMARY ===================="
-echo "PASS steps: $PASS"
-echo "FAIL steps: $FAIL"
+{
+  echo
+  echo "==================== TEST-ALL SUMMARY ===================="
+  echo "PASS steps: $PASS"
+  echo "FAIL steps: $FAIL"
+  if [ "$FAIL" -gt 0 ]; then
+    printf ' - %s\n' "${FAILED_NAMES[@]}"
+  fi
+  echo "Logs: $LOG_DIR"
+} | tee "$LOG_DIR/summary.txt"
 if [ "$FAIL" -gt 0 ]; then
-  printf ' - %s\n' "${FAILED_NAMES[@]}"
   exit 1
 fi
 echo "ALL STEPS PASSED"

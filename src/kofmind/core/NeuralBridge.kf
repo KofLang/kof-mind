@@ -68,6 +68,14 @@ NeuralIntentBridge trainBridge(String datasetPath) {
     return NeuralIntentBridge(mind.classifier, 0.55)
 }
 
+// Carrega modelo persistido (sem retreinar) ou treina e grava no caminho.
+// Reutiliza o mesmo pipeline determinístico de treino quando o arquivo não
+// existe ou está inválido (checksum/shape).
+NeuralIntentBridge loadOrTrainBridge(String datasetPath, String modelPath, Double threshold) {
+    var model = loadOrTrainIntentClassifier(datasetPath, modelPath, 24, 32, 80, 0.08, 2026)
+    return NeuralIntentBridge(model, threshold)
+}
+
 test "ponte: regras quando o modelo não está pronto", "unit" {
     var empty = IntentClassifier(8, 8, 1)
     var bridge = NeuralIntentBridge(empty, 0.55)

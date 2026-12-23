@@ -1,5 +1,7 @@
 package kofmind.bench
 
+import kofmind.bench.CoverageBench
+
 
 test "benchmark de cobertura: rubricas sem defeito", "unit" {
     var e = benchEng("km-cbench")

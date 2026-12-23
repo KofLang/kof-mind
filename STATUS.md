@@ -1,6 +1,6 @@
 # kof-mind — status, auditoria e evolução
 
-> branch `lab` · HEAD `322ec24` · atualizado 18/12/2026
+> branch `lab` · HEAD `e8f7f5b` · atualizado 23/12/2026
 > Todos os números abaixo foram medidos executando o código; nada foi inferido.
 
 ---
@@ -278,3 +278,25 @@ Missão pesquisa/recuperação (12/18)
   ver `docs/EVOLUTION_LOG.md` §9 e `docs/TRAINING_DATASETS.md`.
 - **Validação Kof**: `kof test` **461/461 PASS**; CLI **52 PASS**;
   `scripts/test-all.sh --quick --skip-e2e` **8/8 PASS**; benchmark PASS.
+
+---
+
+## Integração do PR security + reparo de imports (23/12/2026)
+
+- `a61535b` — merge de `origin/main` (PR lunalully: security intelligence,
+  `ab00c10`) no `lab`, mantendo fases 6/8/9 do lab e o pacote `security`
+  (16 arquivos em `src/kofmind/security/`, `src/securitytests/SecurityEngineTest.kf`,
+  `knowledge/`, `labs/disposable-vulnapp/`, `bin/kof`, `.github/workflows/ci.yml`).
+- `9d1419f`, `389d2a2`, `7eb4def`, `e8f7f5b` — imports por arquivo restaurados
+  (o PR trocou imports explícitos por wildcards e removia imports que o
+  `kof test` por arquivo exige):
+  - 15 arquivos de `src/kofmind/security/*.kf` ganharam `import kofmind.security.Support`
+    (helpers `sec*` vivem em `Support.kf`; faltavam desde o PR);
+  - `http/ApiSessionTest.kf` e `http/Main.kf` (+`HttpApi`), `tools/Git.kf`
+    (+`ToolSpec`), `tools/GitTests.kf` (+`GitTool`), `tools/AgentLoopTests.kf`
+    (+`AgentLoop`, `AgentPlan`, `Runtime`, `RepoFs`, `Git`, `Shell`), `tools/CodeIndex.kf`
+    + `EditorTests.kf` (+`Editor`), benchmarks e 44 arquivos do lab.
+- **Prova**: `kof check` em cada um dos **157 arquivos** de `src` — 0 erros;
+  `GitTests` 0/442, `AgentLoopTests` 0/442, `ApiSessionTest` 0/460,
+  `SecurityEngineTest` 0/450, `CoverageEngineTest`/`TranscriptFixes` 0/442.
+- `lab` sincronizado com `main` (`e8f7f5b` em ambos; push em `23/12`).

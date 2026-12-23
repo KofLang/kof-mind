@@ -21,7 +21,7 @@ FakeProvider eviProvider(String assertion) {
     return FakeProvider(hits)
 }
 
-test "integracao: contradicao no ciclo de aprendizagem e contada e marca disputa" {
+test "integracao: contradicao no ciclo de aprendizagem e contada e marca disputa", "unit" {
     var s = eviStore("km-evi1")
     var e = AutonomousLearningEngine(s, defaultProfile())
     e.useProvider(eviProvider("fotossintese converte luz solar em energia quimica"))
@@ -37,7 +37,7 @@ test "integracao: contradicao no ciclo de aprendizagem e contada e marca disputa
     assert(s.byKind("knowledge_dispute").size >= 1, "disputa registrada")
 }
 
-test "integracao: duplicata nao vira contradicao" {
+test "integracao: duplicata nao vira contradicao", "unit" {
     var s = eviStore("km-evi2")
     var e = AutonomousLearningEngine(s, defaultProfile())
     e.useProvider(eviProvider("a mitose gera duas celulas identicas"))

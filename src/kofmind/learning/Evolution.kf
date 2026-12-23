@@ -222,15 +222,15 @@ class KnowledgeEvolutionEngine {
     }
 }
 
-test "evolucao: mesma afirmacao e DUPLICATES" {
+test "evolucao: mesma afirmacao e DUPLICATES", "unit" {
     assert(classifyEvolution("a fotossintese usa luz solar", "a fotossintese usa luz solar") == "DUPLICATES", "duplicata")
 }
 
-test "evolucao: afirmacao negada no mesmo escopo e CONTRADICTS" {
+test "evolucao: afirmacao negada no mesmo escopo e CONTRADICTS", "unit" {
     assert(classifyEvolution("a fotossintese nao ocorre no escuro", "a fotossintese ocorre no escuro") == "CONTRADICTS", "conflito")
 }
 
-test "evolucao: versoes diferentes NAO sao contradicao (exemplo do pedido)" {
+test "evolucao: versoes diferentes NAO sao contradicao (exemplo do pedido)", "unit" {
     // "suporta Java 17" vs "suporta Java 21": escopos diferentes
     var v = analyzeConflict("a biblioteca suporta java 17", "a biblioteca suporta java 21")
     assert(v.conflict == false, "nao e contradicao")
@@ -239,22 +239,22 @@ test "evolucao: versoes diferentes NAO sao contradicao (exemplo do pedido)" {
     assert(classifyEvolution("a biblioteca suporta java 21", "a biblioteca suporta java 17") == "REPLACES", "replace")
 }
 
-test "evolucao: removida vs disponivel na mesma versao e INVALIDATES" {
+test "evolucao: removida vs disponivel na mesma versao e INVALIDATES", "unit" {
     var c = classifyEvolution("a funcionalidade foi removida na versao 2", "a funcionalidade continua disponivel na versao 2")
     println("EV-REMOV=" + c)
     assert(c == "INVALIDATES" || c == "CONTRADICTS", "conflito real")
 }
 
-test "evolucao: informacao a mais e EXTENDS" {
+test "evolucao: informacao a mais e EXTENDS", "unit" {
     var c = classifyEvolution("a fotossintese usa luz solar e agua e produz oxigenio", "a fotossintese usa luz solar e agua")
     assert(c == "EXTENDS", "extends")
 }
 
-test "evolucao: assunto diferente e UNRELATED" {
+test "evolucao: assunto diferente e UNRELATED", "unit" {
     assert(classifyEvolution("o rio nilo fica no egito", "a fotossintese usa luz solar") == "UNRELATED", "unrelated")
 }
 
-test "evolucao: engine classifica contra o store" {
+test "evolucao: engine classifica contra o store", "unit" {
     var s = MemoryStore("/tmp/km-ev1")
     Directory("/tmp/km-ev1").createDirectories()
     deleteIfExists("/tmp/km-ev1/memory.jsonl")

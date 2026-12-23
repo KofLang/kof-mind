@@ -126,7 +126,7 @@ Int countIndependentSources(List<String> urls, List<String> texts) {
     return n
 }
 
-test "independencia: subdominios do mesmo dominio contam uma" {
+test "independencia: subdominios do mesmo dominio contam uma", "unit" {
     var urls: List<String> = listOf("https://pt.wikipedia.org/a", "https://en.wikipedia.org/b")
     var texts: List<String> = listOf("texto a", "texto b")
     var n = countIndependentSources(urls, texts)
@@ -134,14 +134,14 @@ test "independencia: subdominios do mesmo dominio contam uma" {
     assert(n == 1, "mesmo dominio wikipedia conta uma")
 }
 
-test "independencia: dominios diferentes com textos diferentes sao independentes" {
+test "independencia: dominios diferentes com textos diferentes sao independentes", "unit" {
     var urls: List<String> = listOf("https://pt.wikipedia.org/a", "https://developer.mozilla.org/b")
     var texts: List<String> = listOf("a fotossintese usa luz solar", "javascript e uma linguagem")
     var n = countIndependentSources(urls, texts)
     assert(n == 2, "2 independentes")
 }
 
-test "independencia: conteudo copiado entre dominios diferentes conta uma" {
+test "independencia: conteudo copiado entre dominios diferentes conta uma", "unit" {
     var urls: List<String> = listOf("https://sitea.org/x", "https://siteb.org/y")
     var texts: List<String> = listOf("o gato preto e muito agil e dorme demais",
         "o gato preto e muito agil e dorme demais")
@@ -150,7 +150,7 @@ test "independencia: conteudo copiado entre dominios diferentes conta uma" {
     assert(n == 1, "copia conta uma")
 }
 
-test "independencia: domainOf e originOf" {
+test "independencia: domainOf e originOf", "unit" {
     assert(domainOf("https://www.rfc-editor.org/rfc/rfc9110") == "rfc-editor.org", "rfc")
     assert(domainOf("https://developer.mozilla.org/pt-BR/docs") == "mozilla.org", "mdn")
     assert(originOf("https://pt.wikipedia.org/a") == "wikipedia", "origem")

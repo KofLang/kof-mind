@@ -12,7 +12,7 @@ MemoryStore evStore(String d) {
     return s
 }
 
-test "versionamento: atualizacao grava historico e marca a antiga outdated" {
+test "versionamento: atualizacao grava historico e marca a antiga outdated", "unit" {
     var s = evStore("km-ver1")
     var ev = Evidence("e1", "a fotossintese usa luz solar", "fotossintese", "definicao",
         "https://a.org/1", "A", time.now(), "factual", 1.0, 0.9, "verified")
@@ -30,7 +30,7 @@ test "versionamento: atualizacao grava historico e marca a antiga outdated" {
     assert(h.text.contains("a fotossintese usa luz solar"), "conteudo antigo preservado")
 }
 
-test "versionamento: a antiga continua na memoria como outdated (nao apagada)" {
+test "versionamento: a antiga continua na memoria como outdated (nao apagada)", "unit" {
     var s = evStore("km-ver2")
     var ev = Evidence("e1", "a fotossintese usa luz solar", "fotossintese", "definicao",
         "https://a.org/1", "A", time.now(), "factual", 1.0, 0.9, "verified")

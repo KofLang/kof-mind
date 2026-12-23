@@ -1,0 +1,973 @@
+package kofmind.security
+
+// Modelos e helpers da camada Universal Artifact Intelligence.
+// Esta camada é estritamente passiva: recebe artefatos já coletados, analisa
+// como dado não confiável e nunca executa código, comandos, payloads ou
+// requisições de rede em nome do usuário.
+
+record SecArtifactInput(
+    String name,
+    String content,
+    String declaredKind
+)
+
+record SecArtifactKv(
+    String path,
+    String key,
+    String value,
+    String valueType,
+    Int line
+)
+
+record SecArtifactProfile(
+    String name,
+    String format,
+    String language,
+    Int bytes,
+    Int lines,
+    String status,
+    Bool truncated,
+    Bool parsed,
+    String limitation,
+    String sha256,
+    String technologies,
+    String declaredKind,
+    Int totalBytes
+)
+
+record SecArtifactEndpoint(
+    String method,
+    String path,
+    String file,
+    Int line,
+    String evidence,
+    String sourceKind,
+    String parameters,
+    Double confidence
+)
+
+record SecArtifactIndicator(
+    String id,
+    String category,
+    String title,
+    String file,
+    String location,
+    String evidence,
+    String favorableEvidence,
+    String contraryEvidence,
+    String hypothesis,
+    String rationale,
+    String potentialImpact,
+    String benignAlternative,
+    String missingInfo,
+    String manualValidation,
+    String recommendedTools,
+    String suggestedSyntax,
+    String priority,
+    String status,
+    String evidenceState,
+    Double likelihood,
+    Double analysisConfidence
+)
+
+record SecArtifactCorrelation(
+    String id,
+    String relation,
+    String sourceType,
+    String sourceName,
+    String sourceFile,
+    String targetType,
+    String targetName,
+    String targetFile,
+    String evidence,
+    String rationale,
+    Double confidence,
+    String status
+)
+
+record SecArtifactGraphNode(
+    String id,
+    String projectId,
+    String nodeType,
+    String name,
+    String file,
+    String evidence,
+    Double confidence
+)
+
+record SecArtifactGraphEdge(
+    String id,
+    String projectId,
+    String relation,
+    String sourceId,
+    String targetId,
+    String sourceFile,
+    String targetFile,
+    String evidence,
+    String rationale,
+    Double confidence
+)
+
+record SecArtifactDependency(
+    String name,
+    String version,
+    String constraint,
+    String manifestFile,
+    String kind,
+    String sourceKind
+)
+
+record SecArtifactRef(
+    String kind,
+    String name,
+    String value,
+    String file,
+    Int line,
+    String evidence
+)
+
+record SecArtifactCoverage(
+    Int inputCount,
+    Int analyzedCount,
+    Int partialCount,
+    Int skippedCount,
+    Bool limited,
+    Double coverageRatio,
+    List<String> limitations
+)
+
+record SecArtifactActiveCase(
+    String id,
+    String file,
+    String category,
+    String reason,
+    String status,
+    Double likelihood,
+    Double analysisConfidence,
+    String priority
+)
+
+record SecArtifactReviewResult(
+    String projectId,
+    String reviewId,
+    String timestamp,
+    String summary,
+    List<SecArtifactProfile> profiles,
+    List<SecArtifactEndpoint> endpoints,
+    List<SecSecretFinding> secrets,
+    List<SecArtifactIndicator> indicators,
+    List<SecurityStructuredFinding> structured,
+    List<SecArtifactCorrelation> correlations,
+    List<SecArtifactDependency> dependencies,
+    List<SecArtifactRef> references,
+    List<String> technologies,
+    List<String> citations,
+    SecArtifactCoverage coverage,
+    List<String> limitations,
+    List<SecArtifactActiveCase> activeQueue,
+    List<SecArtifactGraphNode> graphNodes,
+    List<SecArtifactGraphEdge> graphEdges,
+    String markdown,
+    String json
+)
+
+String secArtReplaceAll(String s, String find, String repl) {
+    if ((s == null || find == null || find.length() == 0)) {
+        return s
+    }
+    var out = ""
+    var from = 0
+    while ((from < s.length())) {
+        var p = s.indexOf(find, from)
+        if ((p < 0)) {
+            out += s.substring(from)
+            break
+        }
+        out += s.substring(from, p) + repl
+        from = p + find.length()
+    }
+    if ((from >= s.length() && out.length() == 0 && s.length() == 0)) {
+        return ""
+    }
+    return out
+}
+
+String secArtTrimWrapped(String value, String left, String right) {
+    if ((value == null)) {
+        return ""
+    }
+    var v = value.trim()
+    if ((v.length() >= left.length() + right.length() && v.startsWith(left) && v.endsWith(right))) {
+        return v.substring(left.length(), v.length() - right.length())
+    }
+    return v
+}
+
+String secArtUnquote(String value) {
+    if ((value == null)) {
+        return ""
+    }
+    var v = value.trim()
+    if ((v.length() >= 2)) {
+        var a = v.charAt(0)
+        var b = v.charAt(v.length() - 1)
+        if (((a == '"' && b == '"') || (a == '\'' && b == '\'') || (a == '`' && b == '`'))) {
+            return v.substring(1, v.length() - 1)
+        }
+    }
+    return v
+}
+
+String secArtExt(String name) {
+    if ((name == null)) {
+        return ""
+    }
+    var clean = name.trim()
+    var q = clean.indexOf("?")
+    if ((q >= 0)) {
+        clean = clean.substring(0, q)
+    }
+    var h = clean.indexOf("#")
+    if ((h >= 0)) {
+        clean = clean.substring(0, h)
+    }
+    var slash = clean.lastIndexOf("/")
+    var base = clean
+    if ((slash >= 0)) {
+        base = clean.substring(slash + 1)
+    }
+    var dot = base.lastIndexOf(".")
+    if ((dot < 0 || dot + 1 >= base.length())) {
+        return ""
+    }
+    return base.substring(dot + 1).toLowerCase()
+}
+
+String secArtBaseName(String name) {
+    if ((name == null)) {
+        return ""
+    }
+    var clean = name.trim()
+    var q = clean.indexOf("?")
+    if ((q >= 0)) {
+        clean = clean.substring(0, q)
+    }
+    var h = clean.indexOf("#")
+    if ((h >= 0)) {
+        clean = clean.substring(0, h)
+    }
+    var slash = clean.lastIndexOf("/")
+    if ((slash >= 0)) {
+        return clean.substring(slash + 1)
+    }
+    return clean
+}
+
+String secArtLowerBase(String name) {
+    return secArtBaseName(name).toLowerCase()
+}
+
+Bool secArtLooksBinary(String raw) {
+    if ((raw == null || raw.length() == 0)) {
+        return false
+    }
+    var n = raw.length()
+    if ((n > 4096)) {
+        n = 4096
+    }
+    var bad = 0
+    var i = 0
+    while ((i < n)) {
+        var code = raw.charAt(i) as Int
+        if ((code == 0)) {
+            return true
+        }
+        if ((code < 9 || (code > 13 && code < 32) || code == 127)) {
+            bad = bad + 1
+        }
+        i = i + 1
+    }
+    return bad * 100 / n > 8
+}
+
+Int secArtCountLines(String raw) {
+    if ((raw == null || raw.length() == 0)) {
+        return 0
+    }
+    var n = 1
+    for (var ch in raw.toCharArray()) {
+        if ((ch == '\n')) {
+            n = n + 1
+        }
+    }
+    return n
+}
+
+Int secArtEnvInt(String key, Int fallback, Int minValue, Int maxValue) {
+    var raw = config.env(key)
+    if ((raw == null || raw.trim().length() == 0)) {
+        return fallback
+    }
+    var n = math.parseIntOrDefault(raw.trim(), fallback)
+    if ((n < minValue)) {
+        n = minValue
+    }
+    if ((n > maxValue)) {
+        n = maxValue
+    }
+    return n
+}
+
+Bool secArtEnvFlag(String key, Bool fallback) {
+    var raw = config.env(key)
+    if ((raw == null || raw.trim().length() == 0)) {
+        return fallback
+    }
+    var v = raw.trim().toLowerCase()
+    if ((v == "1" || v == "true" || v == "yes" || v == "on")) {
+        return true
+    }
+    if ((v == "0" || v == "false" || v == "no" || v == "off")) {
+        return false
+    }
+    return fallback
+}
+
+Int secArtMaxFiles() {
+    return secArtEnvInt("KOFMIND_ARTIFACT_MAX_FILES", 25, 1, 200)
+}
+
+Int secArtMaxBytes() {
+    return secArtEnvInt("KOFMIND_ARTIFACT_MAX_BYTES", 200000, 256, 2000000)
+}
+
+Int secArtMaxTotalBytes() {
+    return secArtEnvInt("KOFMIND_ARTIFACT_MAX_TOTAL_BYTES", 1000000, 1024, 8000000)
+}
+
+Int secArtMaxDependencies() {
+    return secArtEnvInt("KOFMIND_ARTIFACT_MAX_DEPS", 200, 1, 2000)
+}
+
+String secArtSafeUrl(String url) {
+    if ((url == null)) {
+        return ""
+    }
+    var u = url.trim()
+    var scheme = u.indexOf("://")
+    var out = u
+    if ((scheme >= 0)) {
+        var authStart = scheme + 3
+        var slash = u.indexOf("/", authStart)
+        var authority = u.substring(authStart)
+        if ((slash >= 0)) {
+            authority = u.substring(authStart, slash)
+        }
+        var at = authority.indexOf("@")
+        if ((at >= 0)) {
+            out = u.substring(0, authStart) + "[REDACTED]@" + u.substring(authStart + at + 1)
+        }
+    }
+    var q = out.indexOf("?")
+    if ((q >= 0)) {
+        out = out.substring(0, q)
+    }
+    var hash = out.indexOf("#")
+    if ((hash >= 0)) {
+        out = out.substring(0, hash)
+    }
+    return out
+}
+
+String secArtUrlHost(String url) {
+    if ((url == null)) {
+        return ""
+    }
+    var u = url.trim()
+    var scheme = u.indexOf("://")
+    if ((scheme < 0)) {
+        return ""
+    }
+    var rest = u.substring(scheme + 3)
+    var slash = rest.indexOf("/")
+    var host = rest
+    if ((slash >= 0)) {
+        host = rest.substring(0, slash)
+    }
+    var at = host.indexOf("@")
+    if ((at >= 0)) {
+        host = host.substring(at + 1)
+    }
+    var colon = host.indexOf(":")
+    if ((colon >= 0)) {
+        host = host.substring(0, colon)
+    }
+    return host.toLowerCase()
+}
+
+String secArtUrlPath(String url) {
+    if ((url == null)) {
+        return ""
+    }
+    var u = url.trim()
+    var scheme = u.indexOf("://")
+    var rest = u
+    if ((scheme >= 0)) {
+        rest = u.substring(scheme + 3)
+    }
+    var slash = rest.indexOf("/")
+    if ((slash < 0)) {
+        return "/"
+    }
+    var p = rest.substring(slash)
+    var q = p.indexOf("?")
+    if ((q >= 0)) {
+        p = p.substring(0, q)
+    }
+    var h = p.indexOf("#")
+    if ((h >= 0)) {
+        p = p.substring(0, h)
+    }
+    return p
+}
+
+String secArtNormalizePath(String path) {
+    if ((path == null)) {
+        return ""
+    }
+    var p = path.trim()
+    var q = p.indexOf("?")
+    if ((q >= 0)) {
+        p = p.substring(0, q)
+    }
+    var h = p.indexOf("#")
+    if ((h >= 0)) {
+        p = p.substring(0, h)
+    }
+    if ((p.length() == 0)) {
+        return ""
+    }
+    if ((p.startsWith("/") == false && p.startsWith("http://") == false && p.startsWith("https://") == false)) {
+        p = "/" + p
+    }
+    return p
+}
+
+String secArtRedactEvidence(String raw, Int maxLen) {
+    if ((raw == null)) {
+        return ""
+    }
+    var red = secRedactSecretsInText(raw)
+    var out = secSanitizeText(red, maxLen)
+    return out
+}
+
+Bool secArtSensitiveKey(String key) {
+    var k = key.toLowerCase().trim()
+    if ((k.length() == 0)) {
+        return false
+    }
+    var keys = listOf("password", "passwd", "senha", "secret", "client_secret", "api_key", "apikey", "api-key",
+        "access_token", "refresh_token", "auth_token", "id_token", "private_key", "secret_key", "token",
+        "authorization", "x-api-key", "cookie", "set-cookie", "credential", "connection_string", "dsn",
+        "jwt_secret", "session_secret", "webhook_secret", "signing_key", "aws_secret_access_key",
+        "db_password", "smtp_password", "encryption_key", "master_key")
+    for (var want in keys) {
+        if ((k == want || k.endsWith("_" + want) || k.endsWith("-" + want) || k.contains(want))) {
+            return true
+        }
+    }
+    return false
+}
+
+Bool secArtPublicKeyPath(String path) {
+    var p = path.toLowerCase()
+    if ((p.contains("public_key") || p.contains("public-key") || p.contains("publickey"))) {
+        return true
+    }
+    if ((p.contains("certificate") && p.contains("private") == false)) {
+        return true
+    }
+    if ((p.endsWith("token_type") || p.endsWith("token_endpoint") || p.endsWith("jwks_uri") || p.endsWith("issuer"))) {
+        return true
+    }
+    return false
+}
+
+String secArtFormatLabel(String format) {
+    if ((format == "sourcemap")) {
+        return "source map (JSON)"
+    }
+    if ((format == "js" || format == "jsx" || format == "ts" || format == "tsx")) {
+        return "source code (" + format.toUpperCase() + ")"
+    }
+    if ((format == "json" || format == "jsonc")) {
+        return "structured JSON"
+    }
+    if ((format == "yaml" || format == "toml" || format == "ini" || format == "env" || format == "hcl" || format == "xml")) {
+        return "configuration (" + format.toUpperCase() + ")"
+    }
+    if ((format == "html" || format == "svg")) {
+        return "web markup (" + format.toUpperCase() + ")"
+    }
+    if ((format == "package-json" || format == "package-lock" || format == "requirements" || format == "pyproject" || format == "go-mod" || format == "go-sum" || format == "dockerfile" || format == "compose" || format == "k8s" || format == "terraform")) {
+        return "manifest/infrastructure (" + format + ")"
+    }
+    if ((format == "har")) {
+        return "HTTP archive (HAR)"
+    }
+    if ((format == "http")) {
+        return "HTTP message"
+    }
+    if ((format == "openapi")) {
+        return "OpenAPI/Swagger"
+    }
+    if ((format == "graphql")) {
+        return "GraphQL schema"
+    }
+    if ((format == "log" || format == "csv" || format == "markdown" || format == "text")) {
+        return "document/log/data (" + format + ")"
+    }
+    return format
+}
+
+String secArtDetectFormat(String name, String content, String declaredKind) {
+    var dk = declaredKind
+    if ((dk == null)) {
+        dk = ""
+    }
+    dk = dk.trim().toLowerCase()
+    if ((dk.length() > 0)) {
+        if ((dk == "sourcemap" || dk == "source-map" || dk == "map")) {
+            return "sourcemap"
+        }
+        if ((dk == "typescript" || dk == "ts")) {
+            return "ts"
+        }
+        if ((dk == "javascript" || dk == "js")) {
+            return "js"
+        }
+        if ((dk == "json")) {
+            return "json"
+        }
+        if ((dk == "html")) {
+            return "html"
+        }
+        if ((dk == "yaml" || dk == "yml")) {
+            return "yaml"
+        }
+        if ((dk == "xml")) {
+            return "xml"
+        }
+        if ((dk == "toml")) {
+            return "toml"
+        }
+        if ((dk == "ini" || dk == "env" || dk == "conf" || dk == "properties")) {
+            return "ini"
+        }
+        if ((dk == "har")) {
+            return "har"
+        }
+        if ((dk == "openapi" || dk == "swagger")) {
+            return "openapi"
+        }
+        if ((dk == "graphql" || dk == "gql")) {
+            return "graphql"
+        }
+    }
+    var base = secArtLowerBase(name)
+    var ext = secArtExt(name)
+    var trim = ""
+    if ((content != null)) {
+        trim = content.trim()
+    }
+    var lowHead = ""
+    if ((trim.length() > 0)) {
+        var headLen = trim.length()
+        if ((headLen > 600)) {
+            headLen = 600
+        }
+        lowHead = trim.substring(0, headLen).toLowerCase()
+    }
+    if ((base == "dockerfile" || base.startsWith("dockerfile.") || base.endsWith(".dockerfile"))) {
+        return "dockerfile"
+    }
+    if ((base == "package.json")) {
+        if ((trim.startsWith("{") && (trim.contains("\"lockfileVersion\"") || trim.contains("\"packages\"")))) {
+            return "package-lock"
+        }
+        return "package-json"
+    }
+    if ((base == "package-lock.json" || base == "npm-shrinkwrap.json" || base == "yarn.lock")) {
+        return "package-lock"
+    }
+    if ((base == "requirements.txt" || base.startsWith("requirements-") && base.endsWith(".txt"))) {
+        return "requirements"
+    }
+    if ((base == "pyproject.toml")) {
+        return "pyproject"
+    }
+    if ((base == "go.mod")) {
+        return "go-mod"
+    }
+    if ((base == "go.sum")) {
+        return "go-sum"
+    }
+    if ((base == "docker-compose.yml" || base == "docker-compose.yaml" || base == "compose.yml" || base == "compose.yaml")) {
+        return "compose"
+    }
+    if ((ext == "tf" || ext == "tfvars" || ext == "hcl")) {
+        return "terraform"
+    }
+    if ((base == ".env" || base.endsWith(".env") || base.startsWith(".env."))) {
+        return "env"
+    }
+    if ((ext == "har")) {
+        return "har"
+    }
+    if ((ext == "map")) {
+        return "sourcemap"
+    }
+    if ((ext == "js" || ext == "mjs" || ext == "cjs")) {
+        return "js"
+    }
+    if ((ext == "jsx")) {
+        return "jsx"
+    }
+    if ((ext == "ts" || ext == "mts" || ext == "cts")) {
+        return "ts"
+    }
+    if ((ext == "tsx")) {
+        return "tsx"
+    }
+    if ((ext == "php" || ext == "phtml")) {
+        return "php"
+    }
+    if ((ext == "py")) {
+        return "python"
+    }
+    if ((ext == "go")) {
+        return "go"
+    }
+    if ((ext == "java" || ext == "kt" || ext == "kts")) {
+        return "java"
+    }
+    if ((ext == "c" || ext == "h")) {
+        return "c"
+    }
+    if ((ext == "cpp" || ext == "cc" || ext == "cxx" || ext == "hpp" || ext == "hh")) {
+        return "cpp"
+    }
+    if ((ext == "cs")) {
+        return "csharp"
+    }
+    if ((ext == "rb")) {
+        return "ruby"
+    }
+    if ((ext == "sh" || ext == "bash" || ext == "zsh")) {
+        return "shell"
+    }
+    if ((ext == "sql")) {
+        return "sql"
+    }
+    if ((ext == "graphql" || ext == "gql")) {
+        return "graphql"
+    }
+    if ((ext == "html" || ext == "htm")) {
+        return "html"
+    }
+    if ((ext == "css" || ext == "scss" || ext == "sass" || ext == "less")) {
+        return "css"
+    }
+    if ((ext == "svg")) {
+        return "svg"
+    }
+    if ((ext == "xml" || ext == "pom")) {
+        return "xml"
+    }
+    if ((ext == "jsonc")) {
+        return "jsonc"
+    }
+    if ((ext == "json")) {
+        if ((trim.startsWith("{") && lowHead.length() > 0)) {
+            if ((lowHead.contains("\"openapi\"") || lowHead.contains("\"swagger\""))) {
+                return "openapi"
+            }
+            if ((lowHead.contains("\"sources\"") && lowHead.contains("\"mappings\""))) {
+                return "sourcemap"
+            }
+            if ((lowHead.contains("\"log\"") && lowHead.contains("\"entries\""))) {
+                return "har"
+            }
+        }
+        return "json"
+    }
+    if ((ext == "yaml" || ext == "yml")) {
+        if ((lowHead.contains("openapi:") || lowHead.contains("swagger:"))) {
+            return "openapi"
+        }
+        if ((lowHead.contains("apiversion:") && lowHead.contains("kind:"))) {
+            return "k8s"
+        }
+        return "yaml"
+    }
+    if ((ext == "toml")) {
+        return "toml"
+    }
+    if ((ext == "ini" || ext == "cfg" || ext == "conf" || ext == "properties")) {
+        return "ini"
+    }
+    if ((ext == "md" || ext == "markdown")) {
+        return "markdown"
+    }
+    if ((ext == "log")) {
+        return "log"
+    }
+    if ((ext == "csv")) {
+        return "csv"
+    }
+    if ((ext == "txt" || ext == "text")) {
+        return "text"
+    }
+    if ((ext == "http")) {
+        return "http"
+    }
+    if ((trim.startsWith("{") || trim.startsWith("["))) {
+        if ((lowHead.startsWith("{\"log\"") && lowHead.contains("\"entries\""))) {
+            return "har"
+        }
+        if ((lowHead.contains("\"openapi\"") || lowHead.contains("\"swagger\""))) {
+            return "openapi"
+        }
+        return "json"
+    }
+    if ((lowHead.contains("<!doctype html") || lowHead.contains("<html"))) {
+        return "html"
+    }
+    if ((lowHead.contains("<?xml") || lowHead.contains("<svg"))) {
+        if ((lowHead.contains("<svg"))) {
+            return "svg"
+        }
+        return "xml"
+    }
+    if ((lowHead.contains("http/1.") || lowHead.contains("get http/"))) {
+        return "http"
+    }
+    if ((lowHead.contains("query {") || lowHead.contains("type query") || lowHead.contains("mutation {"))) {
+        return "graphql"
+    }
+    if ((lowHead.contains("openapi:") || lowHead.contains("swagger:"))) {
+        return "openapi"
+    }
+    if ((lowHead.contains("apiversion:") && lowHead.contains("kind:"))) {
+        return "k8s"
+    }
+    return "unknown"
+}
+
+String secArtLanguageFor(String format) {
+    if ((format == "js" || format == "jsx" || format == "ts" || format == "tsx")) {
+        return "javascript"
+    }
+    if ((format == "php")) {
+        return "php"
+    }
+    if ((format == "python")) {
+        return "python"
+    }
+    if ((format == "go")) {
+        return "go"
+    }
+    if ((format == "java")) {
+        return "java"
+    }
+    if ((format == "c")) {
+        return "c"
+    }
+    if ((format == "cpp")) {
+        return "cpp"
+    }
+    if ((format == "csharp")) {
+        return "csharp"
+    }
+    if ((format == "ruby")) {
+        return "ruby"
+    }
+    if ((format == "shell")) {
+        return "shell"
+    }
+    if ((format == "sql")) {
+        return "sql"
+    }
+    if ((format == "html" || format == "svg")) {
+        return "html"
+    }
+    if ((format == "json" || format == "jsonc" || format == "sourcemap" || format == "har" || format == "package-json" || format == "package-lock")) {
+        return "json"
+    }
+    return "config/data"
+}
+
+String secArtFormatFamily(String format) {
+    if ((format == "js" || format == "jsx" || format == "ts" || format == "tsx" || format == "php" || format == "python" || format == "go" || format == "java" || format == "c" || format == "cpp" || format == "csharp" || format == "ruby" || format == "shell" || format == "sql")) {
+        return "code"
+    }
+    if ((format == "json" || format == "jsonc" || format == "package-json" || format == "package-lock" || format == "har" || format == "sourcemap" || format == "openapi" || format == "compose" || format == "k8s")) {
+        return "json"
+    }
+    if ((format == "yaml" || format == "toml" || format == "ini" || format == "env" || format == "hcl" || format == "terraform" || format == "xml" || format == "pyproject")) {
+        return "config"
+    }
+    if ((format == "html" || format == "svg")) {
+        return "web"
+    }
+    if ((format == "dockerfile" || format == "requirements" || format == "go-mod" || format == "go-sum")) {
+        return "manifest"
+    }
+    return "text"
+}
+
+Bool secArtSourceMapName(String name) {
+    var b = secArtLowerBase(name)
+    return b.endsWith(".map") || b.endsWith(".js.map") || b.endsWith(".css.map")
+}
+
+String secArtHashShort(String raw) {
+    if ((raw == null)) {
+        raw = ""
+    }
+    return crypto.sha256(raw).substring(0, 12)
+}
+
+
+String secArtMissingFor(String category) {
+    var c = category.toLowerCase()
+    if ((c.contains("secret") || c.contains("credential") || c.contains("token"))) {
+        return "Titularidade, serviço de origem, validade, escopo e se o valor é real ou fixture de laboratório."
+    }
+    if ((c.contains("dependency") || c.contains("supply"))) {
+        return "Versão efetivamente instalada no lockfile/ambiente, árvore de dependências e confirmação do advisory na fonte oficial."
+    }
+    if ((c.contains("xss") || c.contains("dom"))) {
+        return "Fluxo de dados até o sink (fonte controlável), contexto de rendering/encoding, presença de CSP e navegador/sessão alvo."
+    }
+    if ((c.contains("ssrf") || c.contains("request"))) {
+        return "Se a URL é controlável por entrada externa, allowlist/egresso do servidor, destino interno e resposta observável."
+    }
+    if ((c.contains("jwt") || c.contains("auth"))) {
+        return "Algoritmo/segredo esperado, validação no servidor, expiração, audiência e política de revogação."
+    }
+    if ((c.contains("source_map"))) {
+        return "Se o source map é intencionalmente público, quais fontes/segredos ele expõe e se o bundle de produção referencia o arquivo."
+    }
+    if ((c.contains("source map") || c.contains("sourcemap"))) {
+        return "Se o source map é intencionalmente público, quais fontes/segredos ele expõe e se o bundle de produção referencia o arquivo."
+    }
+    if ((c.contains("config") || c.contains("infra"))) {
+        return "Contexto de implantação (produção/lab), exposição da rede, permissões efetivas e controles compensatórios."
+    }
+    if ((c.contains("prompt") || c.contains("untrusted"))) {
+        return "Se o conteúdo é usado como instrução por algum consumidor e se há separação instruções × dados/allowlist de ferramentas."
+    }
+    if ((c.contains("form") || c.contains("graphql") || c.contains("websocket"))) {
+        return "Contrato real do endpoint, autenticação/autorização e se o artefato corresponde à versão implantada."
+    }
+    return "Evidência de execução reproduzível, contexto de implantação, controles existentes e confirmação com o proprietário."
+}
+
+String secArtValidationFor(String category) {
+    var c = category.toLowerCase()
+    if ((c.contains("secret") || c.contains("credential") || c.contains("token"))) {
+        return "Revisar localização e serviço de origem com o proprietário; se real, revogar/rotacionar e revisar logs. Nunca reutilizar o valor."
+    }
+    if ((c.contains("dependency"))) {
+        return "Confirmar versão instalada (lockfile/manifest), consultar advisory oficial/OSV/NVD e testar em cópia descartável."
+    }
+    if ((c.contains("source_map"))) {
+        return "Verificar se o source map deveria ser público, se referencia fontes internas e se há segredos; corrigir build/headers em laboratório."
+    }
+    if ((c.contains("config"))) {
+        return "Revisar o valor efetivo em produção, comparar com defaults seguros e validar mudança em ambiente descartável."
+    }
+    if ((c.contains("xss") || c.contains("dom"))) {
+        return "Rastrear fonte→sink, testar com marcador inofensivo em cópia descartável e confirmar encoding/CSP."
+    }
+    if ((c.contains("ssrf"))) {
+        return "Testar com destino loopback/serviço de laboratório controlado e verificar bloqueio de metadata/rede interna."
+    }
+    if ((c.contains("jwt") || c.contains("auth"))) {
+        return "Testar com token de laboratório, verificar assinatura/algoritmo/expiração/audiência no servidor e revogação."
+    }
+    if ((c.contains("prompt") || c.contains("untrusted"))) {
+        return "Confirmar se o texto é interpretado como instrução e se ferramentas/dados internos ficam expostos; validar com dados sintéticos."
+    }
+    return "Validar manualmente em cópia descartável com dados sintéticos, registrando evidência redigida e reprodução."
+}
+
+String secArtToolsFor(String category) {
+    var c = category.toLowerCase()
+    if ((c.contains("secret") || c.contains("credential"))) {
+        return "Revisão manual, cofre de segredos, scanner de segredos somente em cópia local autorizada (gitleaks --redact)."
+    }
+    if ((c.contains("dependency"))) {
+        return "npm audit / pip-audit / govulncheck ou consulta manual OSV/NVD; diff de manifests/lockfiles."
+    }
+    if ((c.contains("source_map"))) {
+        return "Inspeção local de source map, build de produção e headers do servidor."
+    }
+    if ((c.contains("jwt"))) {
+        return "Análise local de JWT e testes de laboratório com token descartável."
+    }
+    if ((c.contains("config") || c.contains("infra"))) {
+        return "Revisão estática de configuração, validação de schema/política e laboratório descartável."
+    }
+    return "Revisão manual do código/artefato, grep local e teste controlado em laboratório descartável."
+}
+
+String secArtSyntaxFor(String category) {
+    var c = category.toLowerCase()
+    if ((c.contains("secret") || c.contains("credential"))) {
+        return "Inspecionar a localização indicada e remover/rotacionar o valor; nunca imprimir o valor completo."
+    }
+    if ((c.contains("dependency"))) {
+        return "Revisar manifest/lockfile e consultar o advisory oficial pela versão exata antes de concluir."
+    }
+    if ((c.contains("source_map"))) {
+        return "Comparar bundle e .map; verificar se sourcesContent/sources internos são servidos em produção."
+    }
+    if ((c.contains("xss") || c.contains("dom"))) {
+        return "Identificar source controlável e sink; validar encoding/contexto em cópia descartável."
+    }
+    if ((c.contains("ssrf"))) {
+        return "Verificar allowlist de URL e egresso; testar somente destino loopback/laboratório."
+    }
+    if ((c.contains("config") || c.contains("infra"))) {
+        return "Comparar flags/defaults e validar política em ambiente descartável."
+    }
+    return "Reproduzir manualmente em ambiente autorizado e registrar evidência redigida."
+}
+
+SecArtifactIndicator secArtIndicator(String category, String title, String file, String location,
+        String evidence, String hypothesis, String rationale, String impact, String benign,
+        String favorable, String contrary, String priority, String status, String evidenceState,
+        Double likelihood, Double confidence) {
+    var idSeed = category + "|" + file + "|" + location + "|" + title + "|" + evidence
+    var id = "art-" + crypto.sha256(idSeed).substring(0, 10)
+    var p = priority
+    if ((p.length() == 0)) {
+        if ((likelihood >= 0.78 || category.contains("secret") || category.contains("known_vulnerable"))) {
+            p = "P1"
+        } else if (likelihood >= 0.5 || category.contains("config") || category.contains("source_map")) {
+            p = "P2"
+        } else {
+            p = "P3"
+        }
+    }
+    return SecArtifactIndicator(id, category, secSanitizeText(title, 180), file, location,
+        secSanitizeText(evidence, 500), secSanitizeText(favorable, 300), secSanitizeText(contrary, 300),
+        secSanitizeText(hypothesis, 600), secSanitizeText(rationale, 500), secSanitizeText(impact, 400),
+        secSanitizeText(benign, 400), secSanitizeText(secArtMissingFor(category), 400),
+        secSanitizeText(secArtValidationFor(category), 500), secSanitizeText(secArtToolsFor(category), 300),
+        secSanitizeText(secArtSyntaxFor(category), 400), p, status, evidenceState,
+        math.roundTo(likelihood, 3), math.roundTo(confidence, 3))
+}

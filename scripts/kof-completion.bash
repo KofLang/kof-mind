@@ -37,11 +37,11 @@ _kof_mind_complete() {
       ;;
   esac
   if [ "$COMP_CWORD" -eq 1 ]; then
-    COMPREPLY=( $(compgen -W "sec ask analyze diff jwt learn train research policy bench benchmark eval report lab test help version run build serve check --runtime" -- "$cur") )
+    COMPREPLY=( $(compgen -W "sec ask analyze diff jwt learn train research policy bench benchmark eval report lab test help manual analysts shinobi ecosystem finding-reviewer relationship-analyst api-analyst javascript-analyst vulnerability-analyst historical-analyst report-analyst confidence-calibrator man completion status red blue purple forensic remediation secrets review artifacts artifact artifact-graph artifact-eval sequence matrix projects version run build serve check --runtime" -- "$cur") )
     return 0
   fi
   if [ "${COMP_WORDS[1]}" = "sec" ] && [ "$COMP_CWORD" -eq 2 ]; then
-    COMPREPLY=( $(compgen -W "status recon red blue purple forensic remediation learn train research policy policy-history policy-rollback secrets sequence matrix projects eval benchmark help" -- "$cur") )
+    COMPREPLY=( $(compgen -W "status recon red blue purple forensic remediation learn train research policy policy-history policy-rollback secrets review artifacts artifact artifact-graph artifact-eval sequence matrix projects eval benchmark manual help" -- "$cur") )
     return 0
   fi
   if [ "${COMP_WORDS[1]}" = "sec" ] && [ "$COMP_CWORD" -eq 3 ] && [ "${COMP_WORDS[2]}" = "policy" ]; then
@@ -56,6 +56,18 @@ _kof_mind_complete() {
     COMPREPLY=( $(compgen -W "status recon red blue purple forensic remediation help" -- "$cur") )
     return 0
   fi
+  if [ "${COMP_WORDS[1]}" = "manual" ] && [ "$COMP_CWORD" -eq 2 ]; then
+    COMPREPLY=( $(compgen -W "overview security artifacts analysts shinobi ecosystem finding-reviewer relationship-analyst api-analyst javascript-analyst vulnerability-analyst historical-analyst report-analyst confidence-calibrator secrets reasoning research learning training evaluation benchmark memory reports api legacy examples completion env" -- "$cur") )
+    return 0
+  fi
+  if [ "${COMP_WORDS[1]}" = "sec" ] && [ "${COMP_WORDS[2]}" = "manual" ] && [ "$COMP_CWORD" -eq 3 ]; then
+    COMPREPLY=( $(compgen -W "overview security artifacts analysts shinobi ecosystem finding-reviewer relationship-analyst api-analyst javascript-analyst vulnerability-analyst historical-analyst report-analyst confidence-calibrator secrets reasoning research learning training evaluation benchmark memory reports api legacy examples completion env" -- "$cur") )
+    return 0
+  fi
+  if [ "${COMP_WORDS[1]}" = "completion" ] && [ "$COMP_CWORD" -eq 2 ]; then
+    COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
+    return 0
+  fi
   if [ "${COMP_WORDS[1]}" = "report" ] && [ "$COMP_CWORD" -eq 2 ]; then
     COMPREPLY=( $(compgen -W "technical executive" -- "$cur") )
     return 0
@@ -65,7 +77,7 @@ _kof_mind_complete() {
     return 0
   fi
   if [ "$cur" = "-" ] || [[ "$cur" == --* ]]; then
-    COMPREPLY=( $(compgen -W "--json --quiet --format --project" -- "$cur") )
+    COMPREPLY=( $(compgen -W "--json --quiet --format --project --opt-in --asset --provider" -- "$cur") )
   else
     COMPREPLY=( $(compgen -f -- "$cur") )
   fi

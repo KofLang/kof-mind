@@ -1,0 +1,34 @@
+# Auditoria de Evolução Avançada — Kof-Mind (23/12/2026)
+
+**Escopo:** `kof-mind` + integração com `HEXRA Recon` (working tree preservado, sem commits).  
+**Natureza:** hardening, precisão, persistência neural, memória, integração e testes. O Kof-Mind continua **assistente passivo de revisão**, não agente autônomo.
+
+## Achados e correções
+
+| # | Achado | Causa-raiz | Correção | Testes/validação |
+|---|---|---|---|---|
+| 1 | API HTTP aberta sem token por padrão | `authorized()` só exigia token se `KOFMIND_API_TOKEN` existisse | `ensureApiToken()` usa env ou gera token aleatório em `<KOFMIND_HOME>/api.token` com `chmod 600`; `ApiGuard` exige `x-api-token` em todas as rotas exceto `/health` e `/security/health`; HEXRA auto-start gera/persiste token 0600, injeta env, propaga `Engine.Token` e resolve token em processos seguintes | Testes unitários `ApiGuard`; smoke HTTP real (401/200); teste Go de auto-start verificando token/arquivo/permissão/env |
+| 2 | Sem limite de corpo/taxa | Sem middleware; `body()` ilimitado | `KOFMIND_API_RATE_LIMIT` (janela 60s, padrão 120, 10–5000; 429) e `KOFMIND_API_MAX_BODY` (padrão 4 MB, 1024–16M; checagem `Content-Length` + pós-leitura 413) | Testes de guard/limites; smoke HTTP com corpo >4 MB retornando 413 |
+| 3 | Parser JSON incompleto e confundível por chaves aninhadas | Busca textual de `"key":` e escapes parciais | `runtime/Json.kf` com varredura top-level respeitando objetos/strings/escapes, espaços ao redor de `:`, `\uXXXX` e surrogate pairs; `jsonStringField` para strings; `Support.secJsonField`/`HttpApi` delegam | Testes JSON (Unicode, escapes, aninhamento, ausente); smoke chat Unicode |
+| 4 | Memória consolidava duplicata de menor confiança; escrita JSONL sem atomicidade/lock | `consolidate` mantinha primeira ocorrência; `writeText` truncava no lugar | Mantém maior confiança (empate: mais recente) preservando origem/ID; `memAtomicWrite` (tmp + `mv -f`), lock `mkdir`/`rmdir` em append/save/forget/consolidate | Testes de consolidação (maior confiança posterior vence), recarga de escapes, ausência de tmp/lock, `forget` persistido |
+| 5 | Symlinks podiam escapar do workspace; ArtifactReview lia arquivo inteiro antes de truncar e podia abrir symlink; manifesto aceitava caminho arbitrário | Validação lexical; leitura direta; `secLoadManifest` aceitava `explicitPath` livre | `pathHasSymlink` componente a componente (FileSystem/RepoFs/CodeTool); `walkFiles` ignora symlink; `secReadFileBounded` valida arquivo regular/symlink/tamanho antes de ler; ArtifactReview ignora symlink/não-regular/>2 MB na coleta; manifesto explícito restrito a `<home>/security/labs` canônico sem `..`/symlink (≤1 MB) | Testes FileSystem symlink arquivo/diretório; ArtifactReview symlink/arquivo 3 MB; Manifesto fora de labs/traversal/symlink; smoke HTTP `manifest:/etc/passwd` recusado |
+| 6 | `ToolRuntime` anunciava timeout sem aplicar; ShellTool permitia intérpretes com `exec`; CodeTool sem timeout/cwd | Interface síncrona sem deadline; allowlist ampla; `process.run` direto | ShellTool bloqueia interpretes (`bash/sh/python3/node/java/javac` etc.) e usa `/usr/bin/timeout -k 1s` (padrão 30s); CodeTool usa `shell.runWith` com cwd/timeout 30s; ToolRuntime retorna `TIMEOUT` (real em processos/HTTP; pós-hoc em ferramentas síncronas customizadas) | Testes Shell classificação/timeout real; Runtime timeout `TIMEOUT` |
+| 7 | `kof sec shinobi` persistia estado/auto-treinava | Usava `analyzeContext` | Subcomandos usam `secEcoAnalyze` stateless (`finding-reviewer`, `relationship-analyst`, `historical-analyst`, `report-analyst`), leitura limitada 32 MB, resposta JSON com `autonomous:false`/`confirmed_vulnerability:false` | CLI validado com `KOFMIND_HOME` temporário (sem novos arquivos de estado) |
+| 8 | Modelo neural sempre retreinado no boot, sem persistência/versionamento/rollback | Sem camada de persistência | `ModelStore.kf`: formato textual `kofmind-intent-model v1` com dimensões/seed/vocabulário/labels/matrizes + checksum SHA-256, validação de shapes, rejeição de symlink/não-regular/dados após checksum; versões `saveModelVersion`/`loadModelVersion`, `latest.version`, `loadLatestModel`; boot usa `kofmind.neural.model`/`KOFMIND_NEURAL_MODEL` | Teste de roundtrip (rótulo/confiança/params), v1/v2, rollback, checksum adulterado, versão ausente |
+| 9 | Sondas de saúde do Kof-Mind no HEXRA usavam cliente HTTP padrão (proxy de ambiente possível) | `http.Client` direto | `localProbeClient` com `httpengine.NewTransport` (sem proxy, SSRF-safe com `AllowPrivate=true`, timeouts e pool) | Testes de `kofmind` PASS; race PASS |
+| 10 | Busca Wikipédia podia retornar 0 artigos de forma intermitente sob execução completa (resposta vazia/HTML transitória de política/limite) | Sem retry para corpo que não é JSON de busca válido | `WikipediaPtBrProvider.search` tenta uma vez novamente somente quando o corpo está vazio ou não contém `"search"`; resposta JSON válida com zero resultados não gera retry | `--tag network` 8/8 PASS (inclui provedor Wikipédia e citações) |
+
+## Verificação
+
+- Suíte canônica Kof-Mind `bin/kof test`: **480/480 PASS** (276,4 s) na rodada final, incluindo retry para resposta transitória da Wikipédia; `--tag network` 8/8 PASS. Log: `/tmp/opencode/validation/kof-canon-after5.log`.
+- Benchmarks e métricas comparativas: `docs/ADVANCED_EVOLUTION_BENCHMARKS.md` (versão Kof-Mind) e `../HEXRA TOOL/docs/ADVANCED_EVOLUTION_BENCHMARKS.md`.
+- Limitações honestas: `docs/REMAINING_LIMITATIONS.md`.
+
+---
+
+## Auditoria de Release 2.0.0 (23/12/2026)
+
+- **Achados:** ausência de isolamento de processo/FS para ferramentas (`ShellTool`/`CodeTool`); `ToolPolicy` sem aprovação humana obrigatória; `JsonValidator` inexistente nas rotas POST; token sem rotação e corrida de geração; rate limit apenas global; memória sem merge multi-processo/lease/fsync; `CodeTool` passava `--module-root` para `kof check` (flag inválida no runtime 0.8.1) e a JVM não cabia no limite de 1 GiB de address-space.
+- **Correções:** `Sandbox.kf` (`bwrap`+`prlimit`+`timeout`, fail-closed, sem rede/`/etc`), aprovação one-shot `exec`/`destructive`, `JsonValidator` recursivo em todas as POSTs, `POST /security/token/rotate` com lock/atomic write, rate limit por rota, memória com lease PID/stale recovery/merge/fsync, fix `CodeTool` + `runSandboxedMemory` (8 GiB para JVM). Teste real de compilação `.kf` no sandbox passou (`--tag sandboxcompile`).
+- **Validação:** `scripts/test-all.sh --skip-e2e` (suíte Kof completa, `test-cli.sh`, eval, benchmark, Go/frontend) e resultados consolidados em `../HEXRA TOOL/docs/VALIDATION_2.0.0.md`; verificação de foco `Json.kf` 6/6 e `CodeTool --tag sandboxcompile` PASS.
+- **Ressalvas mantidas:** sem TLS local; rate limit em memória; aprovação só cobre exec/destructive; sandbox exige Linux com utilitários; sem assinatura criptográfica de modelos; neurais experimentais.

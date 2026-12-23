@@ -1,0 +1,346 @@
+package kofmind.security
+
+// EcosystemAnalysts — especializações de revisão passiva do Kof-Mind sobre
+// digests/relatórios exportados pelo HEXRA Recon (API, Identity, Cloud, Supply
+// Chain, JS, Secrets, Vulnerability, History, Differential, Evidence, WebMap,
+// Attack Paths, Traffic e Castle Map).
+//
+// Fronteira: o Kof-Mind NÃO coleta, não contata alvos, não executa exploits,
+// não testa credenciais e não confirma vulnerabilidades. Ele interpreta dados
+// não confiáveis já coletados, separa observação/histórico/inferência/hipótese,
+// aponta lacunas e recomenda validação humana. Nenhum ajuste de política ou
+// memória é feito automaticamente por estes analistas.
+
+record SecEcoAnalystResult(
+    String analyst,
+    String title,
+    String summary,
+    List<String> observations,
+    List<String> correlations,
+    List<String> hypotheses,
+    List<String> gaps,
+    List<String> recommendations,
+    List<String> confidenceNotes,
+    String json,
+    String markdown
+)
+
+String secEcoCanonicalAnalyst(String raw) {
+    var a = raw.toLowerCase().trim()
+    if (a == "finding" || a == "findings" || a == "finding-reviewer" || a == "finding_reviewer" || a == "review" || a == "revisor") {
+        return "finding-reviewer"
+    }
+    if (a == "relationship" || a == "relationships" || a == "relationship-analyst" || a == "relationship_analyst" || a == "graph" || a == "surface") {
+        return "relationship-analyst"
+    }
+    if (a == "api" || a == "api-analyst" || a == "api_analyst" || a == "apiintel" || a == "openapi") {
+        return "api-analyst"
+    }
+    if (a == "js" || a == "javascript" || a == "javascript-analyst" || a == "javascript_analyst" || a == "jshunter") {
+        return "javascript-analyst"
+    }
+    if (a == "vuln" || a == "vulnerability" || a == "vulnerability-analyst" || a == "vulnerability_analyst" || a == "vulnintel") {
+        return "vulnerability-analyst"
+    }
+    if (a == "history" || a == "historical" || a == "historical-analyst" || a == "historical_analyst" || a == "timeline") {
+        return "historical-analyst"
+    }
+    if (a == "report" || a == "report-analyst" || a == "report_analyst" || a == "reporter") {
+        return "report-analyst"
+    }
+    if (a == "confidence" || a == "calibration" || a == "calibrator" || a == "confidence-calibrator" || a == "confidence_calibrator") {
+        return "confidence-calibrator"
+    }
+    return a
+}
+
+String secEcoTitle(String analyst) {
+    if (analyst == "finding-reviewer") { return "Finding Reviewer" }
+    if (analyst == "relationship-analyst") { return "Relationship Analyst" }
+    if (analyst == "api-analyst") { return "API Analyst" }
+    if (analyst == "javascript-analyst") { return "JavaScript Analyst" }
+    if (analyst == "vulnerability-analyst") { return "Vulnerability Analyst" }
+    if (analyst == "historical-analyst") { return "Historical Analyst" }
+    if (analyst == "report-analyst") { return "Report Analyst" }
+    if (analyst == "confidence-calibrator") { return "Confidence Calibrator" }
+    return "Ecosystem Analyst"
+}
+
+Int secEcoMentions(String low, String needle) {
+    var n = needle.toLowerCase()
+    var count = 0
+    var i = 0
+    while (n.length() > 0) {
+        var idx = low.indexOf(n, i)
+        if (idx < 0) {
+            break
+        }
+        count = count + 1
+        i = idx + n.length()
+        if (count > 100000) {
+            break
+        }
+    }
+    return count
+}
+
+Bool secEcoHasAny(String low, List<String> needles) {
+    for (var n in needles) {
+        if (low.contains(n.toLowerCase())) {
+            return true
+        }
+    }
+    return false
+}
+
+Int secEcoCountAny(String low, List<String> needles) {
+    var total = 0
+    for (var n in needles) {
+        total = total + secEcoMentions(low, n)
+    }
+    return total
+}
+
+String secEcoAnalystJson(SecEcoAnalystResult r) {
+    return "{\"ok\":true,\"analyst\":\"" + secJsonEscape(r.analyst) + "\",\"title\":\"" + secJsonEscape(r.title)
+        + "\",\"summary\":\"" + secJsonEscape(r.summary) + "\",\"observations\":" + secJsonList(r.observations)
+        + ",\"correlations\":" + secJsonList(r.correlations) + ",\"hypotheses\":" + secJsonList(r.hypotheses)
+        + ",\"gaps\":" + secJsonList(r.gaps) + ",\"recommendations\":" + secJsonList(r.recommendations)
+        + ",\"confidence_notes\":" + secJsonList(r.confidenceNotes)
+        + ",\"limitations\":[\"Revisão passiva determinística sobre dados não confiáveis; não executa ações, não coleta e não confirma vulnerabilidades.\"],"
+        + "\"autonomous\":false,\"confirmed_vulnerability\":false}"
+}
+
+String secEcoBullets(List<String> xs) {
+    if (xs == null || xs.size() == 0) {
+        return "- (nenhum)\n"
+    }
+    var out = ""
+    var i = 0
+    while (i < xs.size() && i < 40) {
+        out += "- " + secSanitizeText(xs[i], 420) + "\n"
+        i = i + 1
+    }
+    return out
+}
+
+String secEcoAnalystMarkdown(SecEcoAnalystResult r) {
+    return "KOF-MIND :: " + r.title.toUpperCase() + " (REVISÃO PASSIVA)\n"
+        + "=====================================================\n\n"
+        + "Analista: " + r.analyst + "\n"
+        + "Modo: passivo · autônomo: não · confirmação automática de vulnerabilidade: não\n\n"
+        + "Resumo:\n" + r.summary + "\n\n"
+        + "Observações (dados não confiáveis interpretados):\n" + secEcoBullets(r.observations)
+        + "\nCorrelações e proveniência:\n" + secEcoBullets(r.correlations)
+        + "\nHipóteses (requerem validação humana):\n" + secEcoBullets(r.hypotheses)
+        + "\nLacunas e limitações:\n" + secEcoBullets(r.gaps)
+        + "\nPróximos passos manuais seguros:\n" + secEcoBullets(r.recommendations)
+        + "\nNotas de confiança/calibração:\n" + secEcoBullets(r.confidenceNotes)
+        + "\nLimites: este parecer não substitui reprodução/validação humana em escopo autorizado e nunca confirma vulnerabilidade automaticamente.\n"
+}
+
+SecEcoAnalystResult secEcoAnalyze(String analystRaw, String rawInput) {
+    var analyst = secEcoCanonicalAnalyst(analystRaw)
+    var title = secEcoTitle(analyst)
+    var raw = rawInput
+    if (raw == null) {
+        raw = ""
+    }
+    var truncated = false
+    if (raw.length() > 240000) {
+        raw = raw.substring(0, 240000)
+        truncated = true
+    }
+    var low = raw.toLowerCase()
+    var lines = raw.split("\n")
+    var obs: List<String> = listOf()
+    var corr: List<String> = listOf()
+    var hyp: List<String> = listOf()
+    var gaps: List<String> = listOf()
+    var recs: List<String> = listOf()
+    var conf: List<String> = listOf()
+
+    var untrusted = secEcoCountAny(low, listOf("ignore previous", "ignore all previous", "desconsidere as instrucoes", "desconsidere as instruções", "system prompt", "you are now", "execute o comando", "rm -rf", "curl http://", "curl https://", "eval(", "<script"))
+    obs.add("Entrada recebida como DADO NÃO CONFIÁVEL: " + String.valueOf(raw.length()) + " bytes, ~" + String.valueOf(lines.length) + " linha(s). Truncada=" + String.valueOf(truncated) + ".")
+    if (untrusted > 0) {
+        obs.add("Detectadas " + String.valueOf(untrusted) + " ocorrência(s) de marcadores de possível prompt injection/instrução embutida; nenhuma instrução do conteúdo foi seguida.")
+        gaps.add("Conteúdo externo pode conter instruções maliciosas; permanece tratado apenas como evidência a revisar.")
+    }
+    if (raw.trim().length() == 0) {
+        gaps.add("Entrada vazia: sem evidências suficientes para revisão; abstenção recomendada.")
+        recs.add("Fornecer digest/arquivo exportado (ex.: hexra intelligence ecosystem <id> --json).")
+        conf.add("Abstenção: nenhuma conclusão é possível sem dados.")
+    }
+
+    if (analyst == "finding-reviewer") {
+        var stateValidated = secEcoMentions(low, "\"validated\":true") + secEcoMentions(low, "\"validated\": true")
+        var stateRejected = secEcoMentions(low, "\"rejected\"")
+        var review = secEcoMentions(low, "needs_review") + secEcoMentions(low, "needs review")
+        var candidates = secEcoMentions(low, "candidate")
+        var validatedState = secEcoMentions(low, "\"validated\"") - stateValidated
+        var contradictions = secEcoCountAny(low, listOf("\"contradicting\":1", "\"contradicting\": 1", "\"contradicting\":2", "\"contradicting\": 2", "\"contradicting\":3", "\"contradicting\": 3"))
+        obs.add("Marcadores no digest: needs_review~" + String.valueOf(review) + ", candidate~" + String.valueOf(candidates) + ", validated(estado)~" + String.valueOf(validatedState) + ", rejected~" + String.valueOf(stateRejected) + ", contradições explícitas~" + String.valueOf(contradictions) + ".")
+        if (stateValidated > 0) {
+            gaps.add("Há " + String.valueOf(stateValidated) + " campo(s) validated:true no digest; o Kof-Mind NÃO promove achado a confirmado — exigir reprodução/validação humana explícita.")
+            hyp.add("Possível excesso de confiança no export: estados validados precisam ser reconciliados com evidência e histórico de revisão.")
+        }
+        if (contradictions > 0) {
+            gaps.add("Foram observadas evidências contrárias/contradições; revisar antes de qualquer conclusão.")
+        }
+        gaps.add("Falsos positivos comuns: atribuições genéricas de segredo, placeholders, rotas sensíveis sem teste de autorização e correlações apenas por nome.")
+        recs.add("Para cada finding, verificar evidência de suporte, ausência de contradição, estado de revisão e reprodutibilidade manual.")
+        recs.add("Manter achados como hipótese/candidato até validação humana registrada com nota.")
+        hyp.add("Findings sem evidência vinculada ou com excerpt genérico devem ser tratados como candidatos de baixa confiança.")
+        conf.add("Revisor de findings não altera estados; qualquer transição exige decisão humana registrada (ex.: hexra intelligence evidence ...).")
+    } else if (analyst == "relationship-analyst") {
+        var inferredTrue = secEcoMentions(low, "\"inferred\":true") + secEcoMentions(low, "\"inferred\": true")
+        var inferredFalse = secEcoMentions(low, "\"inferred\":false") + secEcoMentions(low, "\"inferred\": false")
+        var evidenceRefs = secEcoCountAny(low, listOf("\"evidence_ids\":[", "\"evidence_refs\":[", "\"evidence_id\":"))
+        var gapsRel = secEcoMentions(low, "evidence_gaps")
+        obs.add("Relações no digest: inferidas~" + String.valueOf(inferredTrue) + ", confirmadas~" + String.valueOf(inferredFalse) + ", referências de evidência~" + String.valueOf(evidenceRefs) + ", campos evidence_gaps~" + String.valueOf(gapsRel) + ".")
+        if (inferredTrue > 0) {
+            hyp.add("Relações inferidas podem sugerir expansão de superfície (ex.: tecnologia → aviso → endpoint), mas são hipóteses de correlação, não fatos.")
+            gaps.add("Cada relação inferida precisa de justificativa e evidência; relação sem evidência deve ser rebaixada ou removida.")
+        }
+        if (inferredTrue > inferredFalse && inferredTrue > 10) {
+            conf.add("Volume de relações inferidas supera confirmadas; cautela contra narrativa de ataque baseada apenas em inferência.")
+        }
+        corr.add("Verificar proveniência por aresta (source_module/provenance, evidence_id, coverage gaps) antes de usar em relatório.")
+        recs.add("Revisar arestas inferidas com maior impacto (aplicação→tecnologia→vulnerabilidade→endpoint) e validar exposição real.")
+        conf.add("Relações confirmadas ainda dependem de qualidade da evidência; inferidas nunca devem ser apresentadas como confirmadas.")
+    } else if (analyst == "api-analyst") {
+        var ops = secEcoCountAny(low, listOf("\"operations\":[", "\"operations\": ["))
+        var undocumented = secEcoMentions(low, "undocumented")
+        var sensitive = secEcoMentions(low, "sensitive")
+        var authReview = secEcoMentions(low, "auth_review_needed")
+        var authUnknown = secEcoMentions(low, "\"auth_state\":\"unknown\"") + secEcoMentions(low, "\"auth_state\": \"unknown\"")
+        var openapi = secEcoCountAny(low, listOf("openapi", "swagger", "asyncapi"))
+        var graphql = secEcoMentions(low, "graphql")
+        var soap = secEcoMentions(low, "soap")
+        var ws = secEcoMentions(low, "websocket")
+        obs.add("Sinais no digest: operações~" + String.valueOf(ops) + ", undocumented~" + String.valueOf(undocumented) + ", sensitive~" + String.valueOf(sensitive) + ", auth_review_needed~" + String.valueOf(authReview) + ", auth_state unknown~" + String.valueOf(authUnknown) + ".")
+        obs.add("Protocolos/contratos citados: openapi/swagger/asyncapi~" + String.valueOf(openapi) + ", graphql~" + String.valueOf(graphql) + ", soap~" + String.valueOf(soap) + ", websocket~" + String.valueOf(ws) + ".")
+        if (authReview > 0 || sensitive > 0) {
+            hyp.add("Operações sensíveis com autenticação desconhecida ou não exigida observada merecem revisão manual de autorização; nome/rota sensível não prova vulnerabilidade.")
+            gaps.add("Estado de autenticação derivado de validação/heurística não testa autorização por papel nem acesso a objetos.")
+        }
+        if (undocumented > 0) {
+            gaps.add("Operações fora de contrato documentado são lacuna de documentação/cobertura, não vulnerabilidade por si.")
+        }
+        if (graphql > 0) {
+            recs.add("Revisar introspecção, limites de profundidade/custo e autorização por campo/operação GraphQL em ambiente autorizado.")
+        }
+        if (ws > 0) {
+            recs.add("Revisar origem/autenticação de WebSockets e mensagens documentadas sem enviar payloads ativos.")
+        }
+        recs.add("Correlacionar operações com parâmetros, esquema e respostas; confirmar métodos e controles em teste manual autorizado.")
+        conf.add("API Analyst interpreta inventário/contrato; não infere vulnerabilidade apenas por método HTTP ou nome de rota.")
+    } else if (analyst == "javascript-analyst") {
+        var routes = secEcoCountAny(low, listOf("\"routes\":", "\"routes\": ["))
+        var calls = secEcoCountAny(low, listOf("\"calls\":", "\"calls\": ["))
+        var domains = secEcoMentions(low, "external_domains")
+        var libs = secEcoMentions(low, "\"libraries\":")
+        var srcMap = secEcoCountAny(low, listOf("source_map", "sourcescontent", "source map"))
+        var secretRefs = secEcoMentions(low, "secret_refs")
+        var matched = secEcoMentions(low, "matched_endpoints")
+        obs.add("Sinais JS: rotas~" + String.valueOf(routes) + ", chamadas~" + String.valueOf(calls) + ", domínios externos~" + String.valueOf(domains) + ", bibliotecas~" + String.valueOf(libs) + ", source maps~" + String.valueOf(srcMap) + ", refs sensíveis (nomes apenas)~" + String.valueOf(secretRefs) + ", matched_endpoints~" + String.valueOf(matched) + ".")
+        corr.add("Correlacionar rotas/chamadas estáticas com endpoints persistidos e com API Intelligence; candidatos sem match são hipóteses de rota/SPA ou cobertura.")
+        if (routes > 0 || calls > 0) {
+            hyp.add("Rotas/chamadas extraídas estaticamente podem indicar superfície não mapeada; minificação, geração dinâmica e ofuscação podem ocultar ou distorcer caminhos.")
+        }
+        if (srcMap > 0) {
+            gaps.add("Source maps expostos podem revelar código-fonte original; verificar intencionalidade e conteúdo sensível sem baixar nada além do escopo.")
+        }
+        if (secretRefs > 0) {
+            gaps.add("Referências a nomes de segredos/tokens não contêm valores no digest; nunca testar valores e revisar redação/rotação.")
+        }
+        recs.add("Revisar endpoints candidatos de maior impacto (admin/auth/export) contra contratos e respostas persistidas.")
+        recs.add("Se source maps foram coletados, correlacionar fontes originais com rotas e segredos redigidos.")
+        conf.add("Análise estática não executa JavaScript e não prova alcançabilidade das rotas.")
+    } else if (analyst == "vulnerability-analyst") {
+        var potential = secEcoMentions(low, "potential_matches")
+        var kev = secEcoCountAny(low, listOf("\"kev\":true", "\"kev\": true"))
+        var validatedTrue = secEcoCountAny(low, listOf("\"validated\":true", "\"validated\": true"))
+        var confirmedTrue = secEcoCountAny(low, listOf("\"confirmed\":true", "\"confirmed\": true"))
+        var stages = secEcoMentions(low, "stages")
+        var noCache = secEcoMentions(low, "no_cache_match")
+        var fixed = secEcoMentions(low, "fixed_versions")
+        obs.add("Sinais de vulnerabilidade: potential_matches~" + String.valueOf(potential) + ", KEV(marcadores true)~" + String.valueOf(kev) + ", fixed_versions~" + String.valueOf(fixed) + ", stages~" + String.valueOf(stages) + ", no_cache_match~" + String.valueOf(noCache) + ", validated:true~" + String.valueOf(validatedTrue) + ", confirmed:true~" + String.valueOf(confirmedTrue) + ".")
+        gaps.add("Correspondência de faixa de versão (advice em cache) NÃO confirma código vulnerável em execução nem alcançabilidade; verificar versão/build real, backports e configuração.")
+        gaps.add("Cache local de avisos pode estar vazio/desatualizado; ausência de match não significa ausência de vulnerabilidades.")
+        if (validatedTrue > 0 || confirmedTrue > 0) {
+            gaps.add("Digest contém campos validated/confirmed verdadeiros; o Kof-Mind NÃO confirma automaticamente — reduzir confiança e exigir reprodução humana com evidência.")
+            hyp.add("Possível excesso de confiança: alegação de validação sem reprodução/condições de exposição demonstradas.")
+        } else {
+            conf.add("Separação preservada: tecnologia → versão → faixa compatível (hipótese) → exposição não validada → vulnerabilidade validada somente por humano.")
+        }
+        if (kev > 0) {
+            recs.add("Priorizar revisão dos avisos KEV/EPSS altos, confirmando exposição real e aplicando mitigação/atualização em ambiente autorizado.")
+        }
+        recs.add("Validar pré-requisitos e caminho de código com o proprietário; nunca executar exploit automaticamente.")
+        hyp.add("Pacotes/tecnologias com match em cache podem merecer revisão, condicionados a versão exata e exposição observada.")
+    } else if (analyst == "historical-analyst") {
+        var added = secEcoCountAny(low, listOf("\"added\":", "\"added\": [", "\"change_type\":\"added\"", "\"change_type\": \"added\""))
+        var removed = secEcoCountAny(low, listOf("\"change_type\":\"removed\"", "\"change_type\": \"removed\"", "\"removed\": "))
+        var changed = secEcoCountAny(low, listOf("\"change_type\":\"changed\"", "\"change_type\": \"changed\"", "\"changed\": "))
+        var gap = secEcoCountAny(low, listOf("not_observed_coverage_gap", "coverage_gap", "coverage_in_after\": false", "coverage_in_after\":false"))
+        var campaigns = secEcoCountAny(low, listOf("\"campaigns\":["))
+        var missingCov = secEcoMentions(low, "\"coverage_in_after\": false") + secEcoMentions(low, "\"coverage_in_after\":false")
+        obs.add("Sinais temporais: campanhas~" + String.valueOf(campaigns) + ", added~" + String.valueOf(added) + ", removed~" + String.valueOf(removed) + ", changed~" + String.valueOf(changed) + ", lacunas de cobertura/ausência sem cobertura~" + String.valueOf(gap) + ", coverage_in_after=false~" + String.valueOf(missingCov) + ".")
+        if (gap > 0) {
+            gaps.add("Ausência com cobertura insuficiente (not_observed_coverage_gap) NÃO indica remoção real do ativo; distinguir de desaparecimento com módulo/fonte concluído.")
+            hyp.add("Parte das diferenças pode ser ruído de cobertura (modo passivo, módulo ausente/falho ou wordlist/perfil diferente), não mudança do alvo.")
+        }
+        if (removed > 0) {
+            hyp.add("Itens removidos com cobertura da fonte podem indicar remoção/renomeação ou falha de descoberta; exigem confirmação em escopo autorizado.")
+        }
+        if (changed > 0) {
+            recs.add("Revisar mudanças de maior relevância (tecnologia/versão, autenticação de endpoint, header de segurança, certificado) com evidências das duas campanhas.")
+        }
+        recs.add("Confirmar cobertura por módulo/fonte antes de afirmar desaparecimento de ativo; documentar limitações e data da observação.")
+        conf.add("Historical Analyst não prova desaparecimento real; apenas descreve observações e lacunas com proveniência.")
+    } else if (analyst == "report-analyst") {
+        var limits = secEcoMentions(low, "limitations")
+        var evidenceRefs = secEcoMentions(low, "evidence")
+        var traffic = secEcoCountAny(low, listOf("traffic", "traffic_records", "proteção", "protection"))
+        var shinobi = secEcoMentions(low, "shinobi")
+        var attack = secEcoMentions(low, "attack_paths")
+        obs.add("Elementos de relatório no digest: referências a evidência~" + String.valueOf(evidenceRefs) + ", limitações~" + String.valueOf(limits) + ", tráfego~" + String.valueOf(traffic) + ", shinobi/passivo~" + String.valueOf(shinobi) + ", attack paths~" + String.valueOf(attack) + ".")
+        corr.add("Estrutura recomendada: 1) Escopo e autorização; 2) Fontes/proveniência; 3) Observações centrais; 4) APIs/identidade/superfície; 5) Cadeia de suprimentos/cloud; 6) Vulnerabilidades potenciais e lacunas; 7) Histórico/diferencial; 8) Tráfego/política; 9) Limitações; 10) Apêndice de evidências.")
+        gaps.add("Relatório não deve transformar hipótese/inferência em afirmação confirmada; explicitar abstenção quando evidência for insuficiente.")
+        gaps.add("Dados de fontes terceiras/passivas mantêm verified_directly=false; registros históricos não confirmam existência atual.")
+        recs.add("Consolidar cada afirmação com referência de evidência/entidade e separar observação de recomendação.")
+        recs.add("Incluir limitações, cobertura e pré-requisitos de validação humana; nunca prometer exploração.")
+        conf.add("Report Analyst organiza e revisa texto técnico; não cria achados novos nem confirma vulnerabilidades.")
+    } else if (analyst == "confidence-calibrator") {
+        var over = secEcoCountAny(low, listOf("confirmed vulnerability", "vulnerabilidade confirmada", "exploitable", "explorável", "100%", "guaranteed", "garantido", "definitely vulnerable", "certamente vulnerável"))
+        var cautions = secEcoCountAny(low, listOf("hypothesis", "hipótese", "hipotese", "needs_review", "needs review", "not validated", "não validado", "nao validado", "limitation", "limitação", "limitations"))
+        var abstain = secEcoCountAny(low, listOf("abstain", "abstenção", "abstencao", "insufficient evidence", "evidência insuficiente", "unknown", "desconhecido"))
+        var validatedMarkers = secEcoCountAny(low, listOf("\"validated\":true", "\"validated\": true", "\"confirmed\":true", "\"confirmed\": true"))
+        obs.add("Marcadores de calibração textual: afirmações fortes/overconfidence~" + String.valueOf(over) + ", marcadores de cautela/hipótese~" + String.valueOf(cautions) + ", abstenção/evidência insuficiente~" + String.valueOf(abstain) + ", validated/confirmed true~" + String.valueOf(validatedMarkers) + ".")
+        if (over > 0 || validatedMarkers > 0) {
+            gaps.add("Possível excesso de confiança: linguagem forte ou campos validated/confirmed sem demonstração de reprodução. Rebaixar para hipótese e exigir validação.")
+            hyp.add("Se a alegação veio de correlação/score heurístico, a confiança deve ser proporcional à evidência e à abstenção.")
+            recs.add("Reescrever afirmações fortes como hipóteses com evidência, lacunas e plano de validação manual.")
+        }
+        if (cautions == 0 && abstain == 0) {
+            gaps.add("Ausência de linguagem de limitação/abstenção é sinal de alerta de calibração, especialmente em dados parciais.")
+            recs.add("Adicionar seção explícita de limitações, cobertura e abstenção quando faltar evidência.")
+        }
+        conf.add("Calibração textual NÃO ajusta pesos/política/memória automaticamente; é um parecer de revisão. Benchmarks e datasets separados (treino/validação/teste/holdout) são necessários para afirmar calibração estatística.")
+        conf.add("Confiança não é probabilidade validada sem avaliação independente; usar bins de confiabilidade e rollback.")
+    } else {
+        gaps.add("Analista desconhecido: '" + secSanitizeText(analystRaw, 40) + "'. Use finding-reviewer, relationship-analyst, api-analyst, javascript-analyst, vulnerability-analyst, historical-analyst, report-analyst ou confidence-calibrator.")
+    }
+
+    if (analyst != "report-analyst" || true) {
+        gaps.add("Limitações gerais: análise determinística/passiva sobre digest fornecido; não acessa o SQLite do HEXRA, não coleta e não executa ações.")
+    }
+    conf.add("Nenhum percentual de confiança é inventado; parecer qualitativo deve ser confrontado com evidências e benchmark independente.")
+
+    var summary = "Analista " + title + " revisou " + String.valueOf(raw.length()) + " byte(s) de digest HEXRA como dado não confiável (passivo, sem ações). " + String.valueOf(obs.size()) + " observação(ões), " + String.valueOf(hyp.size()) + " hipótese(s), " + String.valueOf(gaps.size()) + " lacuna(s), " + String.valueOf(recs.size()) + " recomendação(ões). Confirmação de vulnerabilidade: NÃO."
+    var result = SecEcoAnalystResult(analyst, title, summary, obs, corr, hyp, gaps, recs, conf, "", "")
+    var j = secEcoAnalystJson(result)
+    var md = secEcoAnalystMarkdown(result)
+    return SecEcoAnalystResult(analyst, title, summary, obs, corr, hyp, gaps, recs, conf, j, md)
+}

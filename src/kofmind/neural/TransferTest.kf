@@ -3,10 +3,7 @@ package kofmind.neural
 
 import kofmind.neural.Corpus
 import kofmind.neural.Word2Vec
-import kofmind.neural.IntentClassifier
-import kofmind.neural.MindReport
 import kofmind.neural.Dataset
-import kofmind.neural.Split
 
 
 List<String> corpusForTest() {

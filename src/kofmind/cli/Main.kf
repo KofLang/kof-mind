@@ -123,7 +123,21 @@ DialogueEngine kmEngine(String home) {
     }
     if (neuralOn) {
         try {
-            engine.useNeural(trainBridge("data/train/intents-ptbr.jsonl"))
+            var neuralModel = config.str("kofmind.neural.model", "")
+            if (neuralModel == null) {
+                neuralModel = ""
+            }
+            if (neuralModel.length() == 0) {
+                var neuralModelEnv = config.env("KOFMIND_NEURAL_MODEL")
+                if (neuralModelEnv != null) {
+                    neuralModel = neuralModelEnv.trim()
+                }
+            }
+            if (neuralModel.length() > 0) {
+                engine.useNeural(loadOrTrainBridge("data/train/intents-ptbr.jsonl", neuralModel, 0.55))
+            } else {
+                engine.useNeural(trainBridge("data/train/intents-ptbr.jsonl"))
+            }
         } catch (String e) {
             log.warn("rede neural indisponível, usando regras: " + e)
         }
@@ -187,8 +201,25 @@ List<String> fileLines(String path) {
     return out
 }
 
+// Aprovação humana one-shot via CLI: o operador informa a categoria e a
+// chave determinística da operação (operation_key exibida no erro
+// APPROVAL_REQUIRED). A aprovação fica vinculada à categoria+operação e expira.
+String kmApproveOperation(DialogueEngine engine, String category, String opKey, String desc) {
+    var cat = category.trim().toLowerCase()
+    var key = opKey.trim()
+    var allowed = listOf("write", "external", "exec", "destructive", "memory", "policy", "model")
+    if (allowed.contains(cat) == false) {
+        return "categoria invalida (use write|external|exec|destructive|memory|policy|model)"
+    }
+    if (key.length() == 0 || key.length() > 128) {
+        return "operation_key invalida"
+    }
+    var id = engine.guardPolicy.approveToolOperation(cat, desc, key)
+    return "Aprovacao one-shot registrada: " + id + " (categoria=" + cat + ", operacao=" + key + ")"
+}
+
 String kmHelp() {
-    return "Comandos:\n  /objetivo <pedido>  modo agente: ele resolve em passos sozinho\n  /permitir write|network|exec  libera ferramentas de risco na sessão\n\nExemplos:\n  oi / quem é você\n  aprenda que a capital do Brasil é Brasília\n  qual é a capital do Brasil?\n  o que você sabe?\n  calcule 234 multiplicado por 18\n  pesquise energia solar\n  leia notas.txt\n  sair\n"
+    return "Comandos:\n  /objetivo <pedido>  modo agente: ele resolve em passos sozinho\n  /permitir write|network|exec  libera ferramentas de risco na sessão\n  /aprovar <categoria> <operation_key>  aprovação humana one-shot para a operação exata\n\nExemplos:\n  oi / quem é você\n  aprenda que a capital do Brasil é Brasília\n  qual é a capital do Brasil?\n  o que você sabe?\n  calcule 234 multiplicado por 18\n  pesquise energia solar\n  leia notas.txt\n  sair\n"
 }
 
 String securityCli(DialogueEngine engine, List<String> args) {
@@ -213,46 +244,390 @@ String securityCli(DialogueEngine engine, List<String> args) {
     return eng.command(cmd, project, extra)
 }
 
+String secCliManualTopic(String raw) {
+    var t = raw.toLowerCase().trim()
+    if (t.length() == 0) {
+        return "overview"
+    }
+    if (t == "help" || t == "ajuda" || t == "inicio" || t == "visao" || t == "all" || t == "tudo" || t == "index") {
+        return "overview"
+    }
+    if (t == "security" || t == "seguranca" || t == "lab" || t == "modes" || t == "modos" || t == "red" || t == "blue" || t == "purple" || t == "forensic" || t == "recon" || t == "status" || t == "remediation" || t == "policy" || t == "seq" || t == "sequence" || t == "matrix" || t == "jwt") {
+        return "security"
+    }
+    if (t == "artifacts" || t == "artefatos" || t == "artifact" || t == "review" || t == "revisao" || t == "artifact-graph" || t == "artifact-eval" || t == "eval-artifacts") {
+        return "artifacts"
+    }
+    if (t == "shinobi" || t == "castle" || t == "pasivo" || t == "passive") {
+        return "shinobi"
+    }
+    if (t == "analysts" || t == "analyst" || t == "analistas" || t == "ecosystem" || t == "ecossistema" || t == "finding-reviewer" || t == "relationship-analyst" || t == "api-analyst" || t == "javascript-analyst" || t == "vulnerability-analyst" || t == "historical-analyst" || t == "report-analyst" || t == "confidence-calibrator") {
+        return "analysts"
+    }
+    if (t == "secrets" || t == "secret" || t == "secret-intel" || t == "segredos" || t == "secretintel") {
+        return "secrets"
+    }
+    if (t == "reasoning" || t == "raciocinio" || t == "analyze" || t == "analyse" || t == "diff" || t == "differential" || t == "context" || t == "ask") {
+        return "reasoning"
+    }
+    if (t == "research" || t == "pesquisa" || t == "kb" || t == "knowledge" || t == "conhecimento" || t == "base") {
+        return "research"
+    }
+    if (t == "learning" || t == "aprendizagem" || t == "learn" || t == "selfimprove" || t == "policy") {
+        return "learning"
+    }
+    if (t == "training" || t == "treinamento" || t == "train" || t == "finetune" || t == "dataset" || t == "datasets") {
+        return "training"
+    }
+    if (t == "evaluation" || t == "avaliacao" || t == "eval" || t == "evaluate" || t == "calibration" || t == "calibracao" || t == "history" || t == "historico") {
+        return "evaluation"
+    }
+    if (t == "benchmark" || t == "bench" || t == "benchmarks") {
+        return "benchmark"
+    }
+    if (t == "memory" || t == "memoria" || t == "mem" || t == "feedback" || t == "projects" || t == "projetos") {
+        return "memory"
+    }
+    if (t == "reports" || t == "report" || t == "relatorios" || t == "relatorio" || t == "technical" || t == "executive") {
+        return "reports"
+    }
+    if (t == "api" || t == "http" || t == "server" || t == "servidor" || t == "routes" || t == "rotas") {
+        return "api"
+    }
+    if (t == "legacy" || t == "antigo" || t == "antiga" || t == "security-old" || t == "--security") {
+        return "legacy"
+    }
+    if (t == "examples" || t == "exemplos" || t == "recipes" || t == "receitas") {
+        return "examples"
+    }
+    if (t == "completion" || t == "completions" || t == "autocomplete" || t == "autocompletar" || t == "bash" || t == "zsh" || t == "fish") {
+        return "completion"
+    }
+    if (t == "env" || t == "environment" || t == "ambiente" || t == "vars" || t == "variables" || t == "config" || t == "configuration") {
+        return "env"
+    }
+    if (t == "overview" || t == "geral" || t == "sumario") {
+        return "overview"
+    }
+    return ""
+}
+
+String secCliManual(String topic) {
+    var t = secCliManualTopic(topic)
+    if (t == "security") {
+        return "KOF-MIND :: SECURITY / LAB\n\n" +
+            "kof sec status [projeto] [--json]       estado do motor, KB, politica e auto-treinamento\n" +
+            "kof sec recon [projeto]                 inventario passivo do laboratorio\n" +
+            "kof sec red [projeto]                   RED_TEAM: estatico + harness autorizado\n" +
+            "kof sec blue [projeto]                  BLUE_TEAM: logs, sinais e deteccao\n" +
+            "kof sec purple [projeto]                PURPLE_TEAM: ofensivo x deteccao\n" +
+            "kof sec forensic [projeto]              FORENSICS: timeline + hashes\n" +
+            "kof sec remediation [projeto]           hardening + reteste (ALTERA o lab)\n" +
+            "kof sec policy [projeto]                resumo da politica de triagem\n" +
+            "kof sec policy history [--json]         historico versionado da politica\n" +
+            "kof sec policy rollback <versao>        restaura snapshot como nova versao\n" +
+            "kof lab <status|red|blue|purple|forensic|remediation> [projeto]\n" +
+            "kof sec sequence [projeto] <arq|texto>  sequencia de requisicoes/sessao\n" +
+            "kof sec matrix [projeto] <arq|texto>    matriz de autorizacao multi-identidade\n" +
+            "kof sec jwt [projeto] <token>           analise local de JWT (sem expor token)\n" +
+            "kof sec context [projeto] <modo> <texto...> contexto passivo\n" +
+            "kof sec differential [projeto] <a.http> <b.http>  diferencial de respostas\n" +
+            "kof sec projects [--json]               projetos com estado persistido\n\n" +
+            "Aliases: kof status|red|blue|purple|forensic|remediation|sequence|matrix|projects\n" +
+            "Projeto padrao: disposable-vulnapp (ou --project ID). Use --json para JSON.\n" +
+            "Exemplos:\n" +
+            "  kof sec red disposable-vulnapp\n" +
+            "  kof lab status\n" +
+            "  kof sec matrix \"userA GET /api/orders/1 200\\nuserB GET /api/orders/2 200\" --json\n"
+    }
+    if (t == "analysts") {
+        return "KOF-MIND :: ANALISTAS ESPECIALIZADOS (REVISÃO PASSIVA)\n\n" +
+            "O Kof-Mind interpreta digests/relatórios exportados pelo HEXRA Recon como dados não confiáveis,\n" +
+            "separa observação, histórico, relação inferida e hipótese, aponta lacunas e recomenda validação\n" +
+            "humana. Não é agente autônomo: não coleta, não contata alvos, não executa exploits, não testa\n" +
+            "credenciais e não confirma vulnerabilidades. Nenhuma política/peso/memória é ajustada automaticamente.\n\n" +
+            "Analistas disponíveis:\n" +
+            "  finding-reviewer       Revisão de findings, falsos positivos, contradições e evidências.\n" +
+            "  relationship-analyst   Relações do Attack Surface Graph, inferidas vs confirmadas e proveniência.\n" +
+            "  api-analyst            Operações/parâmetros/contratos, autenticação incerta e inconsistências.\n" +
+            "  javascript-analyst     Rotas/chamadas/parâmetros/domínios/source maps e referências sensíveis (sem valores).\n" +
+            "  vulnerability-analyst  Estágios tecnologia → versão → faixa compatível (hipótese) → exposição → validação.\n" +
+            "  historical-analyst     Mudanças entre campanhas e distinção desaparecimento vs lacuna de cobertura.\n" +
+            "  report-analyst         Estrutura de relatório técnico/executivo, limitações e apêndice de evidências.\n" +
+            "  confidence-calibrator  Excesso de confiança, abstenção e linguagem forte sem reprodução.\n\n" +
+            "Comandos:\n" +
+            "  kof sec ecosystem <analista> <arquivo|json|texto> [--json]\n" +
+            "  kof sec <analista> <arquivo|json|texto> [--json]\n" +
+            "  kof ecosystem <analista> <arquivo|json|texto> [--json]\n" +
+            "  kof manual analysts\n\n" +
+            "Exemplos:\n" +
+            "  hexra intelligence ecosystem <campaign-id> --json > /tmp/digest.json\n" +
+            "  kof sec ecosystem finding-reviewer /tmp/digest.json --json\n" +
+            "  kof sec ecosystem confidence-calibrator /tmp/digest.json\n" +
+            "  kof sec api-analyst /tmp/digest.json --json\n" +
+            "  cat /tmp/digest.json | kof sec historical-analyst -\n\n" +
+            "Limites: parecer determinístico/qualitativo; não substitui reprodução/validação humana em escopo\n" +
+            "autorizado. Dados de terceiros mantêm verified_directly=false; histórico não confirma estado atual.\n"
+    }
+    if (t == "shinobi") {
+        return "KOF-MIND :: SHINOBI MODE (REVISÃO PASSIVA)\n\n" +
+            "O Kof-Mind não coleta diretamente do alvo. No ecossistema, o HEXRA Recon\n" +
+            "SHINOBI MODE coleta somente fontes públicas terceiras/índices/DNS recursivo\n" +
+            "e produz um Castle Map; o Kof-Mind atua como assistente de revisão sobre esse\n" +
+            "digest, separando fatos observados, informações históricas, relações inferidas\n" +
+            "e hipóteses. Nunca há contato direto com o alvo, scan, crawl ou validação ativa.\n\n" +
+            "Comandos Kof-Mind (recebem arquivo/JSON/texto público exportado pelo HEXRA):\n" +
+            "  kof sec shinobi analyze <arquivo|texto> [--json]\n" +
+            "  kof sec shinobi relations <arquivo|texto> [--json]\n" +
+            "  kof sec shinobi history <arquivo|texto> [--json]\n" +
+            "  kof sec shinobi report <arquivo|texto> [--json]\n" +
+            "  kof manual shinobi\n\n" +
+            "Fluxo recomendado:\n" +
+            "  hexra shinobi example.com --map\n" +
+            "  hexra shinobi analyze <campaign-id>      (Kof-Mind local auto-iniciado)\n" +
+            "  hexra shinobi export <campaign-id> -f json -o ./relatorios\n" +
+            "  kof sec shinobi analyze ./relatorios/<campaign-id>-shinobi.json --json\n\n" +
+            "Limites: entradas são dados não confiáveis (prompt injection não vira instrução);\n" +
+            "respostas são hipóteses/recomendações para validação humana; nunca CONFIRMED\n" +
+            "automático e nunca ações ativas.\n"
+    }
+    if (t == "artifacts") {
+        return "KOF-MIND :: ARTIFACT INTELLIGENCE (PASSIVA)\n\n" +
+            "kof sec review [projeto] <arquivo|diretorio|texto>... [--json]\n" +
+            "kof sec artifacts [projeto] <arquivo|diretorio|texto>... [--json]   (alias)\n" +
+            "kof sec artifact-graph [projeto] [--json]\n" +
+            "kof sec artifact-eval [--json]\n" +
+            "Aliases: kof review / kof artifacts / kof artifact-graph / kof artifact-eval\n\n" +
+            "O que faz: revisao universal passiva de codigo, configs, HTML, source maps,\n" +
+            "HAR/HTTP, OpenAPI/GraphQL, Docker/K8s/Terraform, XML e manifests de dependencias.\n" +
+            "Saida: perfis/cobertura/limitacoes, endpoints, segredos CANDIDATE (redigidos),\n" +
+            "indicadores/hipoteses estruturadas, correlacoes e grafo isolado por project_id.\n\n" +
+            "Limites: arquivos (KOFMIND_ARTIFACT_MAX_FILES, 25), bytes/arquivo (200000),\n" +
+            "total (1000000), dependencias (200), profundidade JSON (64), nos do parser.\n" +
+            "Nada e executado; conteudo e dado nao confiavel (prompt injection vira indicador).\n" +
+            "Grafo/historico/fila ativa/memoria sao redigidos e persistidos por projeto.\n" +
+            "Exemplos:\n" +
+            "  kof sec review meu-projeto ./app.js ./config.json --json\n" +
+            "  kof sec artifact-graph meu-projeto --json\n" +
+            "  kof sec artifact-eval --json\n"
+    }
+    if (t == "secrets") {
+        return "KOF-MIND :: SECRET INTELLIGENCE v4 (PASSIVA)\n\n" +
+            "kof sec secrets [projeto] <arquivo|texto> [--json]\n" +
+            "Aliases: kof secrets, kof sec secret, kof sec secret-intel\n\n" +
+            "Detecta candidatos: chaves privadas PGP/OpenSSH/PEM, cloud (AKIA/ASIA),\n" +
+            "tokens de provedores, JWT, credenciais em URL, Base64/Base64url/hex,\n" +
+            "headers Authorization/Cookie/X-API-Key, caminhos config sensiveis e\n" +
+            "fragmentos reconstruidos apenas em memoria.\n" +
+            "Suprime chaves publicas/certificados/JWK, token_type/token_endpoint,\n" +
+            "placeholders e referencias de ambiente.\n" +
+            "Todos os achados: status=CANDIDATE, validated=false; valor mascarado;\n" +
+            "nenhuma credencial e testada ou reproduzida. Exemplo:\n" +
+            "  kof sec secrets 'password = superSegredoLab123' --json\n"
+    }
+    if (t == "reasoning") {
+        return "KOF-MIND :: REASONING / ANALISE\n\n" +
+            "kof ask \"<texto>\" [--project p] [--json]       contexto passivo/requisicao\n" +
+            "kof analyze [projeto]                         analise completa RED_TEAM\n" +
+            "kof diff <a.http> <b.http> [--project p]     diferencial entre respostas\n" +
+            "kof jwt <token> [--project p]                analise local de JWT\n" +
+            "kof sec context <projeto> <modo> <texto...>\n" +
+            "kof sec sequence|matrix ...                   sequencia/matriz\n" +
+            "kof sec differential <projeto> <a.http> <b.http>\n\n" +
+            "Dimensoes explicadas: status OBSERVATION/HYPOTHESIS/INVESTIGATION_REQUIRED/\n" +
+            "INSUFFICIENT_EVIDENCE, analysis_confidence, hypothesis_probability, impact_level,\n" +
+            "evidencias favoraveis/contrarias, alternativas benignas, abstenhcao e\n" +
+            "structured_findings[] com validacao manual. Nunca CONFIRMED automatico.\n"
+    }
+    if (t == "research") {
+        return "KOF-MIND :: RESEARCH / KNOWLEDGE BASE\n\n" +
+            "kof research \"<tema>\" [--project p] [--json]\n" +
+            "kof sec research <projeto> <tema> [--json]\n\n" +
+            "Knowledge Base curada local (knowledge/index.jsonl): 40 documentos / 175 chunks\n" +
+            "com fonte, URL, licenca, versao, confiabilidade e hash SHA-256; busca hibrida\n" +
+            "local (lexical IDF + embedding por hash) e citacoes com proveniencia.\n" +
+            "Pesquisa opcional (MITRE CWE/Wikipedia) e desligada com KOFMIND_RESEARCH=0;\n" +
+            "notas aprendidas ficam em <KOFMIND_HOME>/security/kb/learned.jsonl.\n" +
+            "Conteudo externo e dado nao confiavel (anti-prompt-injection); nada e enviado\n" +
+            "a LLM externo.\n"
+    }
+    if (t == "learning") {
+        return "KOF-MIND :: LEARNING / POLICY\n\n" +
+            "kof sec learn [projeto]        respostas de aprendizagem + politica\n" +
+            "kof sec train [projeto]        forca ciclo de auto-treinamento\n" +
+            "kof learn | kof train          aliases\n" +
+            "kof sec policy [projeto]       resumo da politica e pesquisa\n" +
+            "kof sec policy history|rollback\n" +
+            "kof sec fp <projeto> <assinatura> <motivo>\n" +
+            "kof sec feedback <projeto> <kind> <subject> <verdict> [nota]\n\n" +
+            "Memoria/estados: observacao != hipotese != evidencia != conclusao validada;\n" +
+            "falso positivo suprime assinatura e contradiz hipoteses; dedupe semantica/TTL;\n" +
+            "politica logistica versionada com holdout e rollback manual.\n" +
+            "Feedback de artefatos: kind artifact-active (case ids art-*/file-*).\n"
+    }
+    if (t == "training") {
+        return "KOF-MIND :: TRAINING / DATASETS\n\n" +
+            "kof sec train [projeto]        auto-treinamento (exemplos/holdout/pesquisa)\n" +
+            "kof sec finetune [projeto] [versao]  gera dataset sanitizado/versionado (nao promove sozinho)\n\n" +
+            "Datasets: 66 casos de labs (splits calibration 20/holdout 14/train 12/dev 10/\n" +
+            "regression 10) e 13 casos de artefatos (dev 8/holdout 5) sinteticos/auditados.\n" +
+            "Sem flags/segredos; promocao de modelo e manual e exige gate de regressao.\n" +
+            "Ver docs/TRAINING_DATASETS.md.\n"
+    }
+    if (t == "evaluation") {
+        return "KOF-MIND :: EVALUATION / CALIBRATION\n\n" +
+            "kof sec eval [--json] / kof eval [--json]\n" +
+            "kof eval --format json\n\n" +
+            "Blocos: reasoning (51 casos; holdout deterministico), knowledge_base (63 casos;\n" +
+            "Top1/MRR/Recall@3), learning (before/after + lab_holdout), secret_intel (10 casos;\n" +
+            "redacao 16/16), memory (8/8), calibration (Platt: fit 20/leakage_free, holdout 14)\n" +
+            "e artifact_review (13 casos; redacao, endpoints, correlacoes, limites).\n" +
+            "Historico em <KOFMIND_HOME>/security/reports/eval-history.jsonl; comparacao\n" +
+            "com avaliacao anterior e deteccao de regressao. Nao altera alvos.\n"
+    }
+    if (t == "benchmark") {
+        return "KOF-MIND :: BENCHMARK\n\n" +
+            "kof bench [--json] / kof sec benchmark / kof eval --json\n\n" +
+            "SecurityBenchmark roda em copia descartavel do lab (NUNCA no alvo do usuario):\n" +
+            "6/6 confirmados, FP suprimido apos feedback, remediacao validada sem regressao,\n" +
+            "sinais de log/regras de deteccao, isolamento 0 violacoes, auto-treinamento e\n" +
+            "avaliacao preservados. Saida PASS/FAIL + relatorio.\n"
+    }
+    if (t == "memory") {
+        return "KOF-MIND :: MEMORY / FEEDBACK / PROJECTS\n\n" +
+            "kof sec projects [--json]\n" +
+            "kof sec feedback <projeto> <kind> <subject> <verdict> [nota]\n" +
+            "kof sec fp <projeto> <assinatura> <motivo>\n" +
+            "kof ask \"...\" --project <projeto>\n\n" +
+            "Estado por projeto em <KOFMIND_HOME>/security/projects/<projeto>/knowledge.jsonl;\n" +
+            "isolamento estrito entre projetos, dedupe semantica, TTL/decay de hipoteses,\n" +
+            "resolucao de contradicao, feedback com pesos e memoria episodica.\n" +
+            "Valores sensiveis nunca sao gravados em memoria/historico.\n"
+    }
+    if (t == "reports") {
+        return "KOF-MIND :: REPORTS\n\n" +
+            "kof report [technical|executive] [projeto] [--json]\n" +
+            "kof report [projeto]                 gera tecnico + executivo\n\n" +
+            "Arquivos em <KOFMIND_HOME>/security/reports/<projeto>/technical.md e\n" +
+            "executive.md; avaliacao em eval-latest.md e eval-history.jsonl.\n" +
+            "Relatorios citam fontes da KB com licenca/versao/hash/confiabilidade.\n"
+    }
+    if (t == "api") {
+        return "KOF-MIND :: API HTTP LOCAL\n\n" +
+            "Subir: kof run src/kofmind/http/Main.kf --serve 8787  (JVM; native nao tem web)\n" +
+            "Token obrigatorio: KOFMIND_API_TOKEN ou <KOFMIND_HOME>/api.token (600, gerado no boot); header x-api-token.\n" +
+            "Limites: KOFMIND_API_RATE_LIMIT (120/min), KOFMIND_API_MAX_BODY (4 MB). /health e /security/health abertos. Sessao X-Session.\n\n" +
+            "Rotas: GET /health, POST /chat, GET /memory,\n" +
+            "GET /security/health, GET /security/status?project=,\n" +
+            "GET /security/knowledge?q=, POST /security/analyze|differential|feedback,\n" +
+            "POST /security/secrets|sequence|matrix|jwt|evaluate|benchmark|train|research|finetune,\n" +
+            "GET /security/evaluation|evaluations?limit=|policy/history|report,\n" +
+            "POST /security/policy/rollback,\n" +
+            "POST /security/artifacts/review {\"project_id\",\"artifacts\":[{\"name\",\"kind\",\"content\"}]},\n" +
+            "GET /security/artifacts/graph?project=.\n\n" +
+            "A API e local/passiva; artefatos e segredos retornam dados redigidos.\n"
+    }
+    if (t == "legacy") {
+        return "KOF-MIND :: CLI ANTIGA PRESERVADA\n\n" +
+            "kof run src/Main.kf --security status <projeto>\n" +
+            "kof run src/Main.kf --security red <projeto>\n" +
+            "kof run src/Main.kf --security blue|purple|forensics|remediation <projeto>\n" +
+            "kof run src/Main.kf --security secrets <projeto> <arq|texto>\n" +
+            "kof run src/Main.kf --security eval|eval-json|benchmark\n" +
+            "kof run src/Main.kf --security reports|report-tech|report-exec <projeto>\n" +
+            "kof run src/Main.kf --sec <comando> [args] [--json]\n\n" +
+            "Os comandos antigos continuam validos e compartilham o mesmo motor/estado.\n"
+    }
+    if (t == "examples") {
+        return "KOF-MIND :: EXEMPLOS\n\n" +
+            "  kof sec status\n" +
+            "  kof sec red disposable-vulnapp\n" +
+            "  kof sec secrets 'password = superSegredoLab123' --json\n" +
+            "  kof sec review meu-projeto ./app.js ./config.json --json\n" +
+            "  kof sec artifact-graph meu-projeto --json\n" +
+            "  kof sec artifact-eval --json\n" +
+            "  kof ask 'GET /api/users 401; parametro id=2 user_id' --json\n" +
+            "  kof diff a.http b.http --json\n" +
+            "  kof eval --json\n" +
+            "  kof sec benchmark\n" +
+            "  kof sec learn\n" +
+            "  kof sec policy history --json\n" +
+            "  kof research 'SQL injection' --project meu-projeto\n" +
+            "  kof report technical meu-projeto\n" +
+            "  kof test\n"
+    }
+    if (t == "completion") {
+        return "KOF-MIND :: AUTOCOMPLETAR\n\n" +
+            "O wrapper kof possui completions para Bash, Zsh e Fish:\n" +
+            "  kof completion bash   # imprime o script\n" +
+            "  kof completion zsh\n" +
+            "  kof completion fish\n" +
+            "Instale com ./scripts/install-cli.sh ou redirecione para o diretorio de\n" +
+            "completion do seu shell. Completam comandos, aliases, subcomandos, flags,\n" +
+            "projetos persistidos, topicos de manual e valores de --format.\n"
+    }
+    if (t == "env") {
+        return "KOF-MIND :: AMBIENTE E CONFIGURACAO\n\n" +
+            "KOFMIND_HOME        estado persistente (default ~/.kofmind)\n" +
+            "KOFMIND_RESEARCH=0  desliga pesquisa externa (MITRE CWE/Wikipedia)\n" +
+            "KOFMIND_DIALOGOS=0 / KOFMIND_CORPUS=0 / KOFMIND_BOOK=0  boot rapido\n" +
+            "KOFMIND_KB_DIR      pasta da KB curada (default knowledge/)\n" +
+            "KOFMIND_API_TOKEN   token da API (se ausente, gerado em <KOFMIND_HOME>/api.token 600)\n" +
+            "KOFMIND_API_RATE_LIMIT  req/min por janela de 60s (padrao 120)\n" +
+            "KOFMIND_API_MAX_BODY    limite de corpo HTTP em bytes (padrao 4000000)\n" +
+            "KOFMIND_ARTIFACT_MAX_FILES=25 · KOFMIND_ARTIFACT_MAX_BYTES=200000 ·\n" +
+            "KOFMIND_ARTIFACT_MAX_TOTAL_BYTES=1000000 · KOFMIND_ARTIFACT_MAX_DEPS=200\n" +
+            "KOFMIND_TEST_ROOT   raiz usada em testes\n" +
+            "KOF_RUNTIME_BIN / KOF_REAL_BIN / KOF_MIND_DIR  localizacao do runtime/repo\n" +
+            "KOFMIND_PROJECT     projeto default do wrapper\n\n" +
+            "Wrapper: flags --quiet (sem linha Tempo), --format text|json|md,\n" +
+            "--json; runtime: kof --runtime <args>; exit 0/1/2.\n"
+    }
+    if (t == "overview") {
+        return "KOF-MIND :: CLI simplificada\n\n" +
+            "Uso: kof <comando> [argumentos] [--json]  (wrapper bin/kof)\n" +
+            "Tambem: kof run src/Main.kf --sec <comando> [args] [--json]\n" +
+            "Manual por area: kof manual <security|artifacts|secrets|reasoning|research|learning|training|evaluation|benchmark|memory|reports|api|legacy|examples|completion|env>\n\n" +
+            "SECURITY / LAB\n" +
+            "  kof sec status [projeto]        status do motor, KB e auto-treinamento\n" +
+            "  kof sec recon [projeto]         modos do laboratorio (reconhecimento)\n" +
+            "  kof sec red|blue|purple|forensic [projeto]  variantes do modo de laboratorio\n" +
+            "  kof sec remediation [projeto]   hardening + reteste (altera o lab)\n" +
+            "  kof sec learn|train [projeto]   aprendizagem / auto-treinamento\n" +
+            "  kof sec research <proj> <tema>  pesquisa CWE/Wikipedia -> KB\n" +
+            "  kof sec policy [projeto]        politica e historico/rollback\n" +
+            "  kof sec secrets [projeto] <arq|texto>  segredos candidatos redigidos\n" +
+            "  kof sec review [projeto] <arq|dir>...  revisao universal de artefatos\n" +
+            "  kof sec artifact-graph [projeto]  grafo de correlacao de artefatos\n" +
+            "  kof sec artifact-eval             avaliacao do dataset de artefatos\n" +
+            "  kof sec sequence|matrix [projeto] <arq|texto>\n" +
+            "  kof sec projects                projetos com estado persistido\n" +
+            "  kof sec benchmark               SecurityBenchmark em copia descartavel\n" +
+            "  kof sec eval                    avaliacao de raciocinio/KB/artefatos\n" +
+            "  kof sec ecosystem <analista> <arq|json|texto> [--json]  revisao passiva especializada\n\n" +
+            "INTELIGENCIA / RELATORIOS / TESTES\n" +
+            "  kof ask \"<texto>\"               analise passiva de contexto/requisicao\n" +
+            "  kof analyze [projeto]           analise completa do laboratorio\n" +
+            "  kof diff <a.http> <b.http>      analise diferencial de duas respostas\n" +
+            "  kof jwt <token>                 analise local de JWT\n" +
+            "  kof learn | train | policy      atalhos para kof sec ...\n" +
+            "  kof research \"<tema>\"           pesquisa para a Knowledge Base\n" +
+            "  kof bench                       benchmark\n" +
+            "  kof eval                        avaliacao com metricas\n" +
+            "  kof report [technical|executive] [projeto]\n" +
+            "  kof lab status|red|blue|purple|forensic [projeto]\n" +
+            "  kof test                        testes de seguranca (Kof test)\n" +
+            "  kof manual [topico]             manual integrado\n" +
+            "  kof completion bash|zsh|fish    exporta autocompletar\n\n" +
+            "Projeto padrao: disposable-vulnapp. Use --json para saida JSON.\n" +
+            "Flags do wrapper: --quiet (sem linha Tempo) e --format text|json|md.\n" +
+            "Os comandos antigos (kof run src/Main.kf --security ...) continuam validos.\n"
+    }
+    return "KOF-MIND :: topico de manual nao encontrado. Use: kof manual overview|security|artifacts|secrets|reasoning|research|learning|training|evaluation|benchmark|memory|reports|api|legacy|examples|completion|env\n"
+}
+
 String secCliHelp() {
-    return "KOF-MIND :: CLI simplificada\n\n" +
-        "Uso: kof <comando> [argumentos]  (via wrapper bin/kof)\n" +
-        "Tambem: kof run src/Main.kf --sec <comando> [args] [--json]\n\n" +
-        "SEGURANCA / LAB\n" +
-        "  kof sec status [projeto]        status do motor, KB e auto-treinamento\n" +
-        "  kof sec recon [projeto]         inventario passivo do laboratorio\n" +
-        "  kof sec red [projeto]           analise RED_TEAM (estatico + harness)\n" +
-        "  kof sec blue [projeto]          analise BLUE_TEAM (logs/deteccao)\n" +
-        "  kof sec purple [projeto]        PURPLE_TEAM (ofensivo x deteccao)\n" +
-        "  kof sec forensic [projeto]      FORENSICS (timeline + hashes)\n" +
-        "  kof sec remediation [projeto]   hardening + reteste + regressao\n" +
-        "  kof sec learn [projeto]         respostas de aprendizagem\n" +
-        "  kof sec train [projeto]         ciclo de auto-treinamento\n" +
-        "  kof sec research <proj> <tema>  pesquisa CWE/Wikipedia -> KB\n" +
-        "  kof sec policy [projeto]        resumo da politica e pesquisa\n" +
-        "  kof sec policy history          historico versionado da politica\n" +
-        "  kof sec policy rollback <v>     restaura snapshot <v> em nova versao\n" +
-        "  kof sec secrets [proj] <arq|texto>  Secret Intelligence passivo (redigido)\n" +
-        "  kof sec sequence [proj] <arq|texto> sequencia de requisicoes (sessao/auth)\n" +
-        "  kof sec matrix [proj] <arq|texto>   matriz de autorizacao multi-identidade\n" +
-        "  kof sec projects                projetos com estado persistido\n" +
-        "  kof sec benchmark               SecurityBenchmark em copia descartavel\n" +
-        "  kof sec eval                    avaliacao de raciocinio/KB/aprendizagem\n" +
-        "  kof sec help                    esta ajuda\n\n" +
-        "INTELIGENCIA / RELATORIOS / TESTES\n" +
-        "  kof ask \"<texto>\"               analise passiva de contexto/requisicao\n" +
-        "  kof analyze [projeto]           analise completa do laboratorio (RED_TEAM)\n" +
-        "  kof diff <a.http> <b.http>      analise diferencial de duas respostas\n" +
-        "  kof jwt <token>                 analise local de JWT\n" +
-        "  kof learn | train | policy      atalhos para kof sec ...\n" +
-        "  kof research \"<tema>\"           pesquisa para a Knowledge Base\n" +
-        "  kof bench                       benchmark\n" +
-        "  kof eval                        avaliacao com metricas\n" +
-        "  kof report [technical|executive] [projeto]\n" +
-        "  kof lab status|red|blue|purple|forensic [projeto]\n" +
-        "  kof test                        testes de seguranca (Kof test)\n\n" +
-        "Projeto padrao: disposable-vulnapp. Adicione --json para saida JSON.\n" +
-        "Flags do wrapper: --quiet (sem linha Tempo) e --format text|json|md.\n" +
-        "Os comandos antigos (kof run src/Main.kf --security ...) continuam validos."
+    return secCliManual("overview")
 }
 
 String secCliBullets(List<String> items, Int maxItems) {
@@ -297,7 +672,124 @@ String runSecCli(DialogueEngine engine, List<String> rawArgs) {
     }
     var cmd = args[0].toLowerCase().trim()
     if (cmd == "help" || cmd == "--help" || cmd == "-h") {
+        if (args.size >= 2) {
+            var ht = secCliManualTopic(args[1])
+            if (ht.length() == 0) {
+                return "ERRO: topico de manual invalido: " + args[1] + " (use kof manual overview)"
+            }
+            return secCliManual(ht)
+        }
         return secCliHelp()
+    }
+    if (cmd == "manual" || cmd == "man") {
+        var mtopic = "overview"
+        if (args.size >= 2) {
+            mtopic = args[1]
+        }
+        var mt = secCliManualTopic(mtopic)
+        if (mt.length() == 0) {
+            return "ERRO: topico de manual invalido: " + mtopic + " (use kof manual overview)"
+        }
+        var mtext = secCliManual(mt)
+        if (jsonOut) {
+            return "{\"ok\":true,\"topic\":\"" + secJsonEscape(mt) + "\",\"manual\":\"" + secJsonEscape(mtext) + "\"}"
+        }
+        return mtext
+    }
+    if (cmd == "shinobi") {
+        var ssub = "help"
+        if (args.size >= 2) {
+            ssub = args[1].toLowerCase().trim()
+        }
+        if (ssub == "help" || ssub == "--help" || ssub == "-h") {
+            return secCliManual("shinobi")
+        }
+        if (ssub != "analyze" && ssub != "relations" && ssub != "history" && ssub != "report") {
+            return "ERRO: uso: kof sec shinobi analyze|relations|history|report <arquivo|json|texto> [--json]"
+        }
+        if (args.size < 3) {
+            return "ERRO: informe arquivo/digest publico do Shinobi (ex.: hexra shinobi export <id> -f json -o ./out)"
+        }
+        var sin = args[2]
+        var stext = ""
+        if (File(sin).exists()) {
+            stext = secReadFileBounded(sin, 33554432)
+        } else {
+            var sparts: List<String> = listOf()
+            var sj = 2
+            while (sj < args.size()) {
+                sparts.add(args[sj])
+                sj = sj + 1
+            }
+            stext = secJoin(sparts, " ")
+        }
+        // Analistas stateless: não persistem hipóteses/memória nem disparam
+        // auto-treinamento (diferente de analyzeContext).
+        var ecoAnalyst = "finding-reviewer"
+        if (ssub == "relations") {
+            ecoAnalyst = "relationship-analyst"
+        } else if (ssub == "history") {
+            ecoAnalyst = "historical-analyst"
+        } else if (ssub == "report") {
+            ecoAnalyst = "report-analyst"
+        }
+        var ecoRes = secEcoAnalyze(ecoAnalyst, stext)
+        if (jsonOut) {
+            return "{\"ok\":true,\"subcommand\":\"" + secJsonEscape(ssub) + "\",\"project_id\":\"shinobi\",\"analyst\":\"" + secJsonEscape(ecoRes.analyst)
+                + "\",\"summary\":\"" + secJsonEscape(ecoRes.summary) + "\",\"report\":\"" + secJsonEscape(ecoRes.markdown)
+                + "\",\"autonomous\":false,\"confirmed_vulnerability\":false}"
+        }
+        return ecoRes.markdown
+    }
+    if (cmd == "ecosystem" || cmd == "analyst" || cmd == "analysts" || cmd == "finding-reviewer" || cmd == "relationship-analyst" || cmd == "api-analyst" || cmd == "javascript-analyst" || cmd == "vulnerability-analyst" || cmd == "historical-analyst" || cmd == "report-analyst" || cmd == "confidence-calibrator") {
+        var ecoAnalyst = cmd
+        var ecoStart = 1
+        if (cmd == "ecosystem" || cmd == "analyst" || cmd == "analysts") {
+            if (args.size < 2) {
+                if (jsonOut) {
+                    return "{\"ok\":false,\"error\":\"uso: kof sec ecosystem <finding-reviewer|relationship-analyst|api-analyst|javascript-analyst|vulnerability-analyst|historical-analyst|report-analyst|confidence-calibrator> <arquivo|json|texto> [--json]\"}"
+                }
+                return "ERRO: uso: kof sec ecosystem <analista> <arquivo|json|texto> [--json] (use kof manual analysts)"
+            }
+            ecoAnalyst = args[1]
+            ecoStart = 2
+        }
+        if (args.size <= ecoStart) {
+            if (jsonOut) {
+                return "{\"ok\":false,\"error\":\"informe arquivo/json/texto para o analista\"}"
+            }
+            return "ERRO: informe arquivo/json/texto para o analista (use kof manual analysts)"
+        }
+        var ecoInput = ""
+        var ecoArg = args[ecoStart]
+        if (ecoArg != "-" && File(ecoArg).exists()) {
+            ecoInput = secReadFile(ecoArg)
+        } else if (ecoArg == "-") {
+            var stdinLines: List<String> = listOf()
+            var siEco = ecoStart + 1
+            while (siEco < args.size()) {
+                stdinLines.add(args[siEco])
+                siEco = siEco + 1
+            }
+            if (stdinLines.size() > 0) {
+                ecoInput = secJoin(stdinLines, " ")
+            } else {
+                ecoInput = secReadFile("/dev/stdin")
+            }
+        } else {
+            var ecoParts: List<String> = listOf()
+            var ei = ecoStart
+            while (ei < args.size()) {
+                ecoParts.add(args[ei])
+                ei = ei + 1
+            }
+            ecoInput = secJoin(ecoParts, " ")
+        }
+        var ecoRes = secEcoAnalyze(ecoAnalyst, ecoInput)
+        if (jsonOut) {
+            return ecoRes.json
+        }
+        return ecoRes.markdown
     }
     var project = eng.defaultProject()
     var defaultMode = ""
@@ -472,6 +964,63 @@ String runSecCli(DialogueEngine engine, List<String> rawArgs) {
             return secSecretFindingsJson(sres)
         }
         return "KOF-MIND :: SECRET INTELLIGENCE (passivo; candidatos nao validados)\n\n" + secSecretFindingsMarkdown(sres) + "\n" + sres.summary
+    }
+    if (cmd == "review" || cmd == "artifacts" || cmd == "artifact-review") {
+        var rStart = 1
+        var rProject = project
+        if (args.size >= 3 && secSafeId(args[1]).length() > 0 && File(args[1]).exists() == false && Path(args[1]).isDirectory() == false) {
+            rProject = secSafeId(args[1])
+            rStart = 2
+        }
+        if (args.size <= rStart) {
+            if (jsonOut) {
+                return "{\"ok\":false,\"error\":\"informe arquivo/diretorio ou texto para revisao de artefatos\"}"
+            }
+            return "ERRO: uso: kof sec review [projeto] <arquivo|diretorio|texto>..."
+        }
+        var rPaths: List<String> = listOf()
+        var rTexts: List<String> = listOf()
+        var ri = rStart
+        while (ri < args.size) {
+            var arg = args[ri]
+            if (File(arg).exists() || Path(arg).isDirectory()) {
+                rPaths.add(arg)
+            } else {
+                rTexts.add(arg)
+            }
+            ri = ri + 1
+        }
+        var inputs = secArtInputsFromPaths(rPaths)
+        if (inputs.size() == 0 && rTexts.size() > 0) {
+            inputs.add(SecArtifactInput("texto", secJoin(rTexts, " "), ""))
+        }
+        if (inputs.size() == 0) {
+            if (jsonOut) {
+                return "{\"ok\":false,\"error\":\"nenhum artefato legivel informado\"}"
+            }
+            return "ERRO: nenhum arquivo/diretorio legivel informado."
+        }
+        var rr = eng.reviewArtifacts(rProject, inputs)
+        if (jsonOut) {
+            return rr.json
+        }
+        return rr.markdown
+    }
+    if (cmd == "artifact-eval" || cmd == "artifacts-eval" || cmd == "eval-artifacts") {
+        var ae = secRunArtifactEval(eng.home)
+        if (jsonOut) {
+            return ae.json
+        }
+        return ae.markdown
+    }
+    if (cmd == "artifact-graph" || cmd == "artifacts-graph") {
+        if (args.size >= 2 && secSafeId(args[1]).length() > 0) {
+            project = secSafeId(args[1])
+        }
+        if (jsonOut) {
+            return eng.artifactGraphJson(project)
+        }
+        return eng.artifactGraphReport(project)
     }
     if (cmd == "ask" || cmd == "context") {
         var textStart = 1
@@ -786,13 +1335,22 @@ void runCli(List<String> args) {
                 continue
             }
             if (fm.startsWith("/permitir")) {
-            var pw = fm.split(" ")
-            if (pw.size >= 2) {
-                engine.grant(pw[1])
-                println("kof-mind> Permissão concedida: " + pw[1] + " (nesta sessão).")
+                var pw = fm.split(" ")
+                if (pw.size >= 2) {
+                    engine.grant(pw[1])
+                    println("kof-mind> Permissão concedida: " + pw[1] + " (nesta sessão).")
+                }
+                continue
             }
-            continue
-        }
+            if (fm.startsWith("/aprovar")) {
+                var aw = fm.split(" ")
+                if (aw.size < 3) {
+                    println("kof-mind> uso: /aprovar <categoria> <operation_key>")
+                } else {
+                    println("kof-mind> " + kmApproveOperation(engine, aw[1], aw[2], "aprovacao humana via CLI"))
+                }
+                continue
+            }
         if (fm == "sair" || fm == "exit") {
                 var byeF = engine.respond("tchau")
                 println("kof-mind> " + byeF.text)
@@ -835,6 +1393,13 @@ void runCli(List<String> args) {
             } else {
                 engine.grant(risk)
                 println("kof-mind> Permissão concedida: " + risk + " (nesta sessão).")
+            }
+        } else if (t.startsWith("/aprovar")) {
+            var aw = t.split(" ")
+            if (aw.size < 3) {
+                println("kof-mind> uso: /aprovar <categoria> <operation_key>")
+            } else {
+                println("kof-mind> " + kmApproveOperation(engine, aw[1], aw[2], "aprovacao humana via CLI"))
             }
         } else if (t.length() > 0) {
             var r = engine.respond(t)

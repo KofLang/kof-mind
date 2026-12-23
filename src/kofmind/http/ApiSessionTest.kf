@@ -50,3 +50,14 @@ test "api: authorized sem token configurado é aberto", "unit" {
         assert(authorized(), "aberta sem token configurado")
     }
 }
+
+test "api: sessão sanitiza path traversal", "unit" {
+    var st = SessionTable(apiBase())
+    var evil = st.forSession("../../../../tmp/km-escape")
+    var dp = evil.memory.dirPath
+    assert(dp.contains("/sessions/"), "diretorio dentro de sessions")
+    assert(dp.contains("..") == false, "sem traversal")
+    assert(dp.contains("tmp-km-escape"), "chave sanitizada")
+    var other = st.forSession("../../../../tmp/km-escape")
+    assert(evil == other, "mesma chave sanitizada reutiliza engine")
+}

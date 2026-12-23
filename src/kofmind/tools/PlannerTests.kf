@@ -2,12 +2,6 @@ package kofmind.tools
 
 
 import kofmind.tools.Planner
-import kofmind.tools.Permissions
-import kofmind.tools.PlanState
-import kofmind.tools.PlanOutcome
-import kofmind.tools.ToolRegistry
-import kofmind.tools.CalculatorTool
-import kofmind.tools.AuditLog
 
 
 ToolRegistry planRegistry() {

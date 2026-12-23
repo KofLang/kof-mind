@@ -125,12 +125,19 @@ class ToolRegistry {
             var spec = tool.spec()
             var eff = effectiveRisk(spec.name, spec.risk, params)
             var allowed = this.guardPolicy.allows(eff)
+            var approval = true
+            if (allowed && this.guardPolicy.approvalRequiredFor(eff)) {
+                approval = this.guardPolicy.consumeApprovalFor(eff, approvalOperationKey(spec.name, params))
+            }
             if (this.guardHasAudit) {
-                this.guardAudit.logCall("guard:" + spec.name, allowed,
+                this.guardAudit.logCall("guard:" + spec.name, allowed && approval,
                     "sessao=" + this.guardSession + " categoria=" + eff + " params=" + sanitizeParams(params))
             }
             if (allowed == false) {
                 return toolFail("permissao negada: " + spec.name + " (categoria: " + riskCategory(eff) + ")")
+            }
+            if (approval == false) {
+                return toolFail("aprovacao humana necessaria para " + spec.name + " (categoria: " + riskCategory(eff) + ")")
             }
         }
         var err = validateParams(tool, params)
@@ -170,7 +177,7 @@ String sanitizeParams(Map<String, String> params) {
         }
         var key = k.toLowerCase()
         var shown = v
-        if (key.contains("token") || key.contains("password") || key.contains("secret") || key.contains("key")) {
+        if (key.contains("token") || key.contains("password") || key.contains("secret") || key.contains("key") || key.contains("content") || key.contains("body") || key.contains("text")) {
             shown = "***"
         } else if (shown.length() > 80) {
             shown = shown.substring(0, 80) + "..."

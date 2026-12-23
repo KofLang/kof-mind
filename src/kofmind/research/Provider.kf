@@ -142,8 +142,16 @@ class WikipediaPtBrProvider implements SearchProvider {
     }
 
     List<ProviderHit> search(String query, Int limit) {
-        var body = fetchForeignText(wikiSearchUrl(query, limit))
-        return parseWikiSearch(body)
+        var url = wikiSearchUrl(query, limit)
+        var body = fetchForeignText(url)
+        var hits = parseWikiSearch(body)
+        // Resposta vazia/HTML de política/limite transitório: tenta uma vez
+        // novamente somente quando o corpo não parece um JSON de busca válido.
+        if (hits.size() == 0 && (body.trim().length() == 0 || body.contains("\"search\"") == false)) {
+            body = fetchForeignText(url)
+            hits = parseWikiSearch(body)
+        }
+        return hits
     }
 }
 

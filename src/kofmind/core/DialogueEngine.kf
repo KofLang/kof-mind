@@ -1,25 +1,19 @@
 package kofmind.core
 
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.research.*
+import kofmind.neural.*
 import kofmind.core.Text
 import kofmind.core.Intent
 import kofmind.core.Context
 import kofmind.core.Facts
 import kofmind.memory.MemoryStore
-import kofmind.memory.MemoryEntry
-import kofmind.memory.ScoredEntry
-import kofmind.memory.EpisodeStore
-import kofmind.tools.ToolRegistry
 import kofmind.tools.Planner
-import kofmind.tools.Permissions
-import kofmind.tools.ToolResult
 import kofmind.runtime.DialogueBank
 import kofmind.neural.CodeRetriever
 import kofmind.runtime.LivroIndex
 import kofmind.research.DeepResearch
-import kofmind.research.SourceEvidence
-import kofmind.neural.KofBlock
-import kofmind.tools.ToolResult
-import kofmind.tools.AuditLog
 import kofmind.neural.Classifier
 import kofmind.tools.EngineeringAgent
 import kofmind.learning.Engine
@@ -31,7 +25,6 @@ import kofmind.learning.Calibration
 import kofmind.learning.Domain
 import kofmind.learning.domains.Core
 import kofmind.memory.HybridRecall
-import kofmind.tools.ToolPolicy
 import kofmind.core.TeachingEngine
 import kofmind.security.*
 
@@ -76,6 +69,9 @@ class DialogueEngine {
     // pesquisa adaptativa por lacuna (opcional): itera sobre subtemas e
     // devolve cobertura; usada quando o usuário pede pesquisa de um assunto
     AdaptiveResearcher researcher
+    // aprovação one-shot para chamadas diretas a learn() sem comando explícito
+    String pendingLearnRaw
+    String pendingLearnOpKey
 
     constructor(MemoryStore memory, ToolRegistry tools, AuditLog audit, String name) {
         this.memory = memory
@@ -90,6 +86,8 @@ class DialogueEngine {
         this.codeRetriever = CodeRetriever()
         this.session = LongSession(this.ctx, 8, 6)
         this.livro = LivroIndex()
+        this.pendingLearnRaw = ""
+        this.pendingLearnOpKey = ""
         // autorização central: daqui em diante TODA execução (inclusive
         // chamadas diretas this.tools.execute) passa pela ToolPolicy
         var pol = ToolPolicy()
@@ -345,6 +343,32 @@ class DialogueEngine {
     // Devolve null quando o ato deve seguir para o dispatch normal.
     Reply? conversationalReply(CommunicationAct act, String raw) {
         var te = TeachingEngine()
+        // aprovação pendente de aprendizado direto (conteúdo sem comando
+        // explícito de ensino): só grava após decisão humana one-shot.
+        if (this.ctx.pending.startsWith("direct-learn:")) {
+            var decision = approvalDecision(normalize(raw))
+            if (decision == "approve") {
+                var id = this.ctx.pending.substring("direct-learn:".length())
+                var savedRaw = this.pendingLearnRaw
+                var savedKey = this.pendingLearnOpKey
+                this.ctx.pending = ""
+                this.pendingLearnRaw = ""
+                this.pendingLearnOpKey = ""
+                if (this.guardPolicy.approveById(id)) {
+                    this.guardPolicy.consumeApprovalFor("memory", savedKey)
+                    return this.applyDirectLearn(savedRaw)
+                }
+                return compose("learn", "memory", false, "Aprovação pendente expirada ou inválida; nada foi gravado. Repita o pedido.")
+            }
+            if (decision == "reject") {
+                this.ctx.pending = ""
+                this.pendingLearnRaw = ""
+                this.pendingLearnOpKey = ""
+                this.audit.logCall("memory", false, "learn:rejected")
+                return compose("learn", "memory", false, "Ok, descartei o conhecimento direto. Nada foi gravado.")
+            }
+            return compose("learning-approval", "memory", false, "Ainda aguardo sua decisão explícita para gravar na memória (responda 'sim' ou 'não'). Nada foi gravado.")
+        }
         // armazenamento reconhecido pela camada pragmática ("guarde que ...",
         // "aprenda que ...") vai pela rota de memória, não pelo dispatch de forma
         if (act.intent == "learn") {
@@ -851,7 +875,57 @@ class DialogueEngine {
         this.memory.saveAll()
     }
 
+    Bool hasExplicitLearnDirective(String normalized) {
+        return stripLearnPrefix(normalized) != normalized
+    }
+
+    String learnPreview(String raw) {
+        var clean = normalize(raw)
+        var limit = 90
+        if (clean.length() <= limit) {
+            return clean
+        }
+        return clean.substring(0, limit) + "…"
+    }
+
+    // learn respeita a política de aprovação: um comando explícito do usuário
+    // ("aprenda que ...", "guarde que ...") é tratado como aprovação humana
+    // one-shot auditada; qualquer chamada direta com conteúdo sem comando
+    // explícito (ex.: texto recebido de fonte externa) exige aprovação
+    // explícita e nunca grava antes da decisão.
     Reply learn(String raw) {
+        var normalized = normalize(raw)
+        var opKey = crypto.sha256(normalized).substring(0, 16)
+        if (hasExplicitLearnDirective(normalized) == false) {
+            if (this.guardPolicy.approvalRequiredFor("memory") == false) {
+                return this.applyDirectLearn(raw)
+            }
+            var preview = learnPreview(raw)
+            var id = this.guardPolicy.requestApprovalForOperation("memory",
+                "gravar conhecimento direto na memória (memory.write): previa=" + preview, opKey)
+            this.pendingLearnRaw = raw
+            this.pendingLearnOpKey = opKey
+            this.ctx.pending = "direct-learn:" + id
+            this.audit.logCall("memory", false, "learn:approval-required")
+            var msg = "Aprovação necessária para gravar conhecimento direto.\n"
+            msg += "Operação solicitada: memory.write (fato declarativo na memória persistente).\n"
+            msg += "Impacto: o conteúdo será lembrado e usado em respostas futuras; conteúdo recebido não aprova a si mesmo.\n"
+            msg += "Prévia: " + preview + "\n"
+            msg += "Decisão necessária: responda 'sim' para aprovar ou 'não' para descartar. Nada foi gravado ainda."
+            return compose("learning-approval", "memory", false, msg)
+        }
+        // Comando explícito do operador: registra e consome aprovação one-shot
+        // vinculada à operação (auditoria), sem permitir aprovação implícita
+        // de conteúdo recebido.
+        var aid = this.guardPolicy.approveToolOperation("memory", "comando explícito de aprendizado do usuário", opKey)
+        this.guardPolicy.consumeApprovalFor("memory", opKey)
+        if (aid.length() == 0) {
+            return compose("learn", "memory", false, "Não foi possível registrar a aprovação da escrita em memória; nada foi gravado.")
+        }
+        return this.applyDirectLearn(raw)
+    }
+
+    Reply applyDirectLearn(String raw) {
         var normalized = stripLearnPrefix(normalize(raw))
         var facts = extractFacts(normalized)
         if (facts.size == 0) {
@@ -886,7 +960,7 @@ class DialogueEngine {
     }
 
     String stripLearnPrefix(String normalized) {
-        var prefixes = listOf("aprenda que ", "aprenda ", "lembre que ", "lembre ", "anote que ", "anote ", "grave que ", "grave ", "memorize que ", "memorize ")
+        var prefixes = listOf("aprenda que ", "aprenda ", "lembre que ", "lembre ", "anote que ", "anote ", "grave que ", "grave ", "memorize que ", "memorize ", "guarde que ", "guarde ", "salve que ", "salve ")
         for (var p in prefixes) {
             if (normalized.startsWith(p)) {
                 return normalized.substring(p.length())
@@ -939,7 +1013,7 @@ class DialogueEngine {
         }
         var params = mapOf(paramName, cleaned)
         var r = this.tools.execute(toolName, params)
-        this.audit.logCall(toolName, r.ok, r.output + r.error)
+        this.audit.logCall(toolName, r.ok, secRedactSecretsInText(r.output + r.error))
         if (r.ok == false) {
             return compose(intentName, toolName, false, "A ferramenta " + toolName + " falhou: " + r.error)
         }
@@ -951,7 +1025,7 @@ class DialogueEngine {
             return compose("act:filesystem", "filesystem", false, "Qual arquivo? Ex.: 'leia notas.txt'.")
         }
         var r = this.tools.execute("filesystem", mapOf("action", action, "path", path))
-        this.audit.logCall("filesystem", r.ok, r.output + r.error)
+        this.audit.logCall("filesystem", r.ok, secRedactSecretsInText(r.output + r.error))
         if (r.ok == false) {
             return compose("act:filesystem", "filesystem", false, "Não consegui: " + r.error)
         }
@@ -992,7 +1066,7 @@ class DialogueEngine {
             return composeR("research", "", "A ferramenta de pesquisa não está registrada nesta sessão.", true)
         }
         var r = this.tools.execute("websearch", mapOf("query", query))
-        this.audit.logCall("websearch", r.ok, r.output + r.error)
+        this.audit.logCall("websearch", r.ok, secRedactSecretsInText(r.output + r.error))
         if (r.ok == false) {
             return compose("research", "websearch", false, "A pesquisa falhou: " + r.error)
         }
@@ -1090,7 +1164,7 @@ class DialogueEngine {
             return composeR("ask", "", "Não sei isso e não tenho busca configurada (estado: NEEDS_RESEARCH). Me ensine com 'aprenda que ...' ou me dê uma fonte.", true)
         }
         var r = this.tools.execute("websearch", mapOf("query", key))
-            this.audit.logCall("websearch", r.ok, r.output + r.error)
+            this.audit.logCall("websearch", r.ok, secRedactSecretsInText(r.output + r.error))
             if (r.ok == false) {
                 return composeR("ask", "websearch", "Não sei responder e a pesquisa falhou: " + r.error, true)
             }
@@ -1325,7 +1399,7 @@ class DialogueEngine {
             q = question
         }
         var r = this.tools.execute("websearch", mapOf("query", q))
-        this.audit.logCall("websearch", r.ok, r.output + r.error)
+        this.audit.logCall("websearch", r.ok, secRedactSecretsInText(r.output + r.error))
         if (r.ok) {
             autoLearnFromSearch(q, r.output)
         }

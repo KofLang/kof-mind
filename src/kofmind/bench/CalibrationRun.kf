@@ -1,5 +1,6 @@
 package kofmind.bench
 
+import kofmind.tools.*
 import kofmind.bench.CoverageBench
 import kofmind.bench.MultidisciplinaryBench
 import kofmind.core.DialogueEngine
@@ -7,9 +8,6 @@ import kofmind.core.KnowledgeCoverage
 import kofmind.core.Text
 import kofmind.learning.Calibration
 import kofmind.memory.MemoryStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
 import kofmind.tools.MemoryTool
 import kofmind.runtime.Fs
 

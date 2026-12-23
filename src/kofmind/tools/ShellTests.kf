@@ -1,10 +1,6 @@
 package kofmind.tools
 
 
-import kofmind.tools.ShellTool
-import kofmind.tools.ToolRuntime
-import kofmind.tools.ToolRegistry
-import kofmind.tools.ToolPolicy
 
 
 // Testes do ShellTool (Fase B): allowlist, argv direto, cwd confinado,
@@ -36,6 +32,41 @@ test "shell: classifica binários", "unit" {
     assert(t.classify("kof") == "exec", "kof exec")
     assert(t.classify("rm") == "destructive", "rm destructive")
     assert(t.classify("curl") == "denied", "desconhecido negado")
+    assert(t.classify("bash") == "denied" && t.classify("sh") == "denied", "shells bloqueados")
+    assert(t.classify("python3") == "denied" && t.classify("node") == "denied" && t.classify("java") == "denied", "interpretes bloqueados")
+}
+
+test "shell: timeout real encerra processo", "unit" {
+    var t = shTool()
+    t.allowedExec.add("sleep")
+    t.timeoutMs = 1000
+    var t0 = time.now()
+    var r = t.run(mapOf("action", "run", "cmd", "sleep", "args", "5"))
+    var elapsed = time.now() - t0
+    assert(r.ok == false, "processo interrompido falha")
+    assert(r.error.contains("timeout"), "erro de timeout")
+    assert(elapsed < 3500, "nao esperou os 5s")
+}
+
+test "sandbox: falha de isolamento bloqueia execucao", "unit" {
+    var cmd = sandboxCommandWithBins(listOf("echo", "oi"), "/tmp", "/tmp", 5000, listOf(),
+        "/nao-existe/bwrap", "/usr/bin/timeout", "/usr/bin/prlimit")
+    assert(cmd.ok == false, "sem bwrap bloqueia")
+    assert(cmd.error.contains("bubblewrap"), "motivo claro")
+    var run = runSandboxed(listOf("echo", "oi"), "/tmp", "/tmp", 5000, listOf())
+    assert(run.ok, "sandbox real disponivel neste ambiente")
+}
+
+test "sandbox: rede e /etc ausentes, workspace visivel", "unit" {
+    var root = "/tmp/kofmind-sbx-test-" + String.valueOf(time.now())
+    Directory(root).createDirectories()
+    File(root + "/inside.txt").writeText("ok")
+    var t = ShellTool(root)
+    var r = t.run(mapOf("action", "run", "cmd", "cat", "args", "inside.txt"))
+    assert(r.ok && r.output.contains("ok"), "workspace legivel")
+    var r2 = t.run(mapOf("action", "run", "cmd", "cat", "args", "/etc/passwd"))
+    assert(r2.ok == false, "/etc nao exposto no sandbox")
+    shell.runWith(listOf("rm", "-rf", root), "/tmp", mapOf())
 }
 
 test "shell: executa leitura real (ls) e devolve exit/stdout", "unit" {
@@ -88,4 +119,38 @@ test "shell: exit code diferente de zero é falha honesta", "unit" {
     var r = t.run(mapOf("action", "run", "cmd", "ls", "args", "nao_existe_xyz"))
     assert(r.ok == false, "falhou")
     assert(r.output.contains("exit="), "tem exit code")
+}
+
+
+test "sandbox: capacidades do host sao detectadas explicitamente", "unit" {
+    var caps = probeSandboxCapabilities()
+    assert(caps.available, "sandbox deve estar disponivel neste host")
+    assert(caps.bwrap && caps.unshareNet && caps.prlimit && caps.timeout, "todas capacidades")
+    var bad = probeSandboxCapabilitiesWithBins("/nao/existe/bwrap", "/usr/bin/timeout", "/usr/bin/prlimit")
+    assert(bad.available == false && bad.reason.contains("bubblewrap"), "bwrap ausente bloqueia")
+}
+
+test "shell: politica de build por subcomando (nao irrestrita)", "unit" {
+    var t = shTool()
+    assert(t.buildPolicyError("npm", listOf("test")) == "", "npm test permitido")
+    assert(t.buildPolicyError("npm", listOf("run", "build")) == "", "npm run build permitido")
+    assert(t.buildPolicyError("npm", listOf("install")) != "", "npm install bloqueado")
+    assert(t.buildPolicyError("npm", listOf("publish")) != "", "npm publish bloqueado")
+    assert(t.buildPolicyError("pnpm", listOf("add", "x")) != "", "pnpm add bloqueado")
+    assert(t.buildPolicyError("npm", listOf("run", "deploy")) != "", "script fora da allowlist")
+    assert(t.buildPolicyError("npm", listOf("test", "--prefix", "/tmp/x")) != "", "prefix bloqueado")
+    assert(t.buildPolicyError("go", listOf("test", "./...")) == "", "go test permitido")
+    assert(t.buildPolicyError("go", listOf("build", "./cmd/hexra")) == "", "go build permitido")
+    assert(t.buildPolicyError("go", listOf("get", "example.com/x")) != "", "go get bloqueado")
+    assert(t.buildPolicyError("go", listOf("mod", "verify")) == "", "go mod verify permitido")
+    assert(t.buildPolicyError("go", listOf("run", ".")) != "", "go run bloqueado")
+    assert(t.buildPolicyError("cargo", listOf("test")) == "", "cargo test permitido")
+    assert(t.buildPolicyError("cargo", listOf("install", "x")) != "", "cargo install bloqueado")
+    assert(t.buildPolicyError("cargo", listOf("publish")) != "", "cargo publish bloqueado")
+    assert(t.buildPolicyError("make", listOf("test")) == "", "make test permitido")
+    assert(t.buildPolicyError("make", listOf("install")) != "", "make install bloqueado")
+    assert(t.buildPolicyError("mvn", listOf("test")) == "", "mvn test permitido")
+    assert(t.buildPolicyError("mvn", listOf("deploy")) != "", "mvn deploy bloqueado")
+    assert(t.buildPolicyError("kof", listOf("run", "x.kf")) != "", "kof run bloqueado no shell")
+    assert(t.buildPolicyError("kof", listOf("check", "x.kf")) == "", "kof check permitido")
 }

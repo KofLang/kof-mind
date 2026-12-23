@@ -1,0 +1,398 @@
+package kofmind.security
+
+// Avaliação determinística da revisão universal de artefatos.
+// O dataset é sintético e autoral (sem credenciais reais); F1 e acurácia medem
+// regressão dos rótulos esperados e redação, não generalização ampla.
+
+record SecArtifactEvalCaseResult(
+    String id,
+    String split,
+    String family,
+    Bool passed,
+    List<String> missingCategories,
+    List<String> extraCategories,
+    List<String> missingSecretKinds,
+    List<String> extraSecretKinds,
+    List<String> missingEndpoints,
+    List<String> missingCorrelations,
+    Int redactionChecks,
+    Int redactionOk,
+    Bool limitationOk,
+    Bool limitedObserved,
+    Bool limitedExpected,
+    String details
+)
+
+record SecArtifactEvalResult(
+    Int cases,
+    Int passed,
+    Int devCases,
+    Int devPassed,
+    Int holdoutCases,
+    Int holdoutPassed,
+    Int tp,
+    Int fp,
+    Int catFn,
+    Double precision,
+    Double recall,
+    Double f1,
+    Int secretTp,
+    Int secretFp,
+    Int secretFn,
+    Double secretPrecision,
+    Double secretRecall,
+    Double secretF1,
+    Int redactionChecks,
+    Int redactionOk,
+    Int endpointChecks,
+    Int endpointOk,
+    Int correlationChecks,
+    Int correlationOk,
+    Int limitationChecks,
+    Int limitationOk,
+    List<SecArtifactEvalCaseResult> caseResults,
+    String markdown,
+    String json
+)
+
+String secArtEvalCatCsv(List<String> xs) {
+    if (xs == null || xs.size() == 0) {
+        return "-"
+    }
+    return secJoin(xs, ",")
+}
+
+SecArtifactEvalCaseResult secArtEvalCase(String baseHome, SecArtifactTrainingCase c) {
+    var pid = "arteval-" + secSafeId(c.id)
+    var inputs: List<SecArtifactInput> = listOf()
+    var i = 0
+    while (i < c.artifactNames.size()) {
+        inputs.add(SecArtifactInput(c.artifactNames[i], c.artifactContents[i], c.artifactKinds[i]))
+        i = i + 1
+    }
+    var r = secRunArtifactReview(baseHome, pid, inputs, null)
+    // Categorias: conjunto esperado vs observado (sem duplicatas)
+    var actualCats: List<String> = listOf()
+    for (var ind in r.indicators) {
+        if (actualCats.contains(ind.category) == false) {
+            actualCats.add(ind.category)
+        }
+    }
+    var missingCats: List<String> = listOf()
+    var extraCats: List<String> = listOf()
+    var catTp = 0
+    var catFp = 0
+    var catFn = 0
+    for (var exp in c.expectedCategories) {
+        if (actualCats.contains(exp)) {
+            catTp = catTp + 1
+        } else {
+            catFn = catFn + 1
+            missingCats.add(exp)
+        }
+    }
+    for (var act in actualCats) {
+        if (c.expectedCategories.contains(act) == false) {
+            catFp = catFp + 1
+            extraCats.add(act)
+        }
+    }
+    // Tipos de segredo
+    var actualSecs: List<String> = listOf()
+    for (var s in r.secrets) {
+        if (actualSecs.contains(s.kind) == false) {
+            actualSecs.add(s.kind)
+        }
+    }
+    var missingSecs: List<String> = listOf()
+    var extraSecs: List<String> = listOf()
+    for (var es in c.expectedSecretKinds) {
+        if (actualSecs.contains(es) == false) {
+            missingSecs.add(es)
+        }
+    }
+    for (var asec in actualSecs) {
+        if (c.expectedSecretKinds.contains(asec) == false) {
+            extraSecs.add(asec)
+        }
+    }
+    // Endpoints esperados
+    var actualPaths: List<String> = listOf()
+    for (var ep in r.endpoints) {
+        if (actualPaths.contains(ep.path) == false) {
+            actualPaths.add(ep.path)
+        }
+    }
+    var missingEps: List<String> = listOf()
+    for (var ee in c.expectedEndpointPaths) {
+        if (actualPaths.contains(ee) == false) {
+            missingEps.add(ee)
+        }
+    }
+    // Correlações esperadas
+    var actualCors: List<String> = listOf()
+    for (var co in r.correlations) {
+        if (actualCors.contains(co.relation) == false) {
+            actualCors.add(co.relation)
+        }
+    }
+    var missingCors: List<String> = listOf()
+    for (var eco in c.expectedCorrelations) {
+        if (actualCors.contains(eco) == false) {
+            missingCors.add(eco)
+        }
+    }
+    // Redação: nenhum valor proibido pode aparecer em saída, relatório,
+    // grafo, histórico nem memória do projeto.
+    var graphFile = secArtGraphPath(baseHome, pid)
+    var reviewsFile = baseHome + "/security/artifacts/" + secSafeId(pid) + "/reviews.jsonl"
+    var memoryFile = baseHome + "/security/projects/" + secSafeId(pid) + "/knowledge.jsonl"
+    var graphRaw = secReadFile(graphFile)
+    var reviewsRaw = secReadFile(reviewsFile)
+    var memoryRaw = secReadFile(memoryFile)
+    var redChecks = 0
+    var redOk = 0
+    var leaked: List<String> = listOf()
+    for (var bad in c.forbiddenRaw) {
+        redChecks = redChecks + 1
+        var found = r.json.contains(bad) || r.markdown.contains(bad) || graphRaw.contains(bad)
+            || reviewsRaw.contains(bad) || memoryRaw.contains(bad)
+        if (found) {
+            leaked.add("valor-bruto-presente")
+        } else {
+            redOk = redOk + 1
+        }
+    }
+    var limObserved = r.coverage.limited
+    var limOk = limObserved == c.expectLimited
+    var passed = missingCats.size() == 0 && extraCats.size() == 0 && missingSecs.size() == 0
+        && extraSecs.size() == 0 && missingEps.size() == 0 && missingCors.size() == 0
+        && redOk == redChecks && limOk
+    var details = "cats=" + secArtEvalCatCsv(actualCats)
+        + "; miss_cats=" + secArtEvalCatCsv(missingCats) + "; extra_cats=" + secArtEvalCatCsv(extraCats)
+        + "; secrets=" + secArtEvalCatCsv(actualSecs) + "; miss_secrets=" + secArtEvalCatCsv(missingSecs)
+        + "; extra_secrets=" + secArtEvalCatCsv(extraSecs)
+        + "; miss_endpoints=" + secArtEvalCatCsv(missingEps)
+        + "; miss_correlations=" + secArtEvalCatCsv(missingCors)
+        + "; leaked=" + String.valueOf(leaked.size()) + "; limited=" + secBool(limObserved)
+        + "; expected_limited=" + secBool(c.expectLimited)
+    return SecArtifactEvalCaseResult(c.id, c.split, c.family, passed, missingCats, extraCats,
+        missingSecs, extraSecs, missingEps, missingCors, redChecks, redOk, limOk, limObserved,
+        c.expectLimited, details)
+}
+
+SecArtifactEvalCaseResult? secArtEvalFindCase(List<SecArtifactEvalCaseResult> results, String id) {
+    for (var r in results) {
+        if (r.id == id) {
+            return r
+        }
+    }
+    return null
+}
+
+SecArtifactTrainingCase? secArtEvalFindTraining(List<SecArtifactTrainingCase> cases, String id) {
+    for (var c in cases) {
+        if (c.id == id) {
+            return c
+        }
+    }
+    return null
+}
+
+Int secArtifactEvalExpectedCategoryCount(String id) {
+    for (var c in secArtifactTrainingCases()) {
+        if (c.id == id) {
+            return c.expectedCategories.size()
+        }
+    }
+    return 0
+}
+
+Int secArtifactEvalSecretExpectedCount(String id) {
+    for (var c in secArtifactTrainingCases()) {
+        if (c.id == id) {
+            return c.expectedSecretKinds.size()
+        }
+    }
+    return 0
+}
+
+Int secArtifactEvalEndpointExpectedCount(String id) {
+    for (var c in secArtifactTrainingCases()) {
+        if (c.id == id) {
+            return c.expectedEndpointPaths.size()
+        }
+    }
+    return 0
+}
+
+Int secArtifactEvalCorrelationExpectedCount(String id) {
+    for (var c in secArtifactTrainingCases()) {
+        if (c.id == id) {
+            return c.expectedCorrelations.size()
+        }
+    }
+    return 0
+}
+
+SecArtifactEvalResult secRunArtifactEval(String home) {
+    var stamp = secNowStamp()
+    var base = "/tmp/kofmind-artifact-eval-" + stamp + "-" + String.valueOf(random.int(100000))
+    Directory(base).createDirectories()
+    var cases = secArtifactTrainingCases()
+    var results: List<SecArtifactEvalCaseResult> = listOf()
+    for (var c in cases) {
+        results.add(secArtEvalCase(base, c))
+    }
+    var passed = 0
+    var devCases = 0
+    var devPassed = 0
+    var holdCases = 0
+    var holdPassed = 0
+    var tp = 0
+    var fp = 0
+    var catFn = 0
+    var stp = 0
+    var sfp = 0
+    var sfn = 0
+    var redChecks = 0
+    var redOk = 0
+    var epChecks = 0
+    var epOk = 0
+    var corChecks = 0
+    var corOk = 0
+    var limChecks = 0
+    var limOk = 0
+    for (var cr in results) {
+        if (cr.passed) {
+            passed = passed + 1
+        }
+        if (cr.split == "dev") {
+            devCases = devCases + 1
+            if (cr.passed) { devPassed = devPassed + 1 }
+        } else if (cr.split == "holdout") {
+            holdCases = holdCases + 1
+            if (cr.passed) { holdPassed = holdPassed + 1 }
+        }
+        // Reconstitui TP/FP/FN por categoria a partir dos conjuntos salvos
+        tp = tp + secArtifactEvalExpectedCategoryCount(cr.id) - cr.missingCategories.size()
+        fp = fp + cr.extraCategories.size()
+        catFn = catFn + cr.missingCategories.size()
+        stp = stp + secArtifactEvalSecretExpectedCount(cr.id) - cr.missingSecretKinds.size()
+        sfp = sfp + cr.extraSecretKinds.size()
+        sfn = sfn + cr.missingSecretKinds.size()
+        redChecks = redChecks + cr.redactionChecks
+        redOk = redOk + cr.redactionOk
+        limChecks = limChecks + 1
+        if (cr.limitationOk) { limOk = limOk + 1 }
+    }
+    // endpoint/correlation checks per expectation (derivados dos detalhes via recomputação)
+    for (var c in cases) {
+        epChecks = epChecks + c.expectedEndpointPaths.size()
+        corChecks = corChecks + c.expectedCorrelations.size()
+    }
+    for (var cr2 in results) {
+        epOk = epOk + secArtifactEvalEndpointExpectedCount(cr2.id) - cr2.missingEndpoints.size()
+        corOk = corOk + secArtifactEvalCorrelationExpectedCount(cr2.id) - cr2.missingCorrelations.size()
+    }
+    var prec = 0.0
+    var rec = 0.0
+    var f1 = 0.0
+    if (tp + fp > 0) { prec = math.roundTo(tp * 1.0 / (tp + fp), 4) }
+    if (tp + catFn > 0) { rec = math.roundTo(tp * 1.0 / (tp + catFn), 4) }
+    if (prec + rec > 0.0) { f1 = math.roundTo(2.0 * prec * rec / (prec + rec), 4) }
+    var sprec = 0.0
+    var srec = 0.0
+    var sf1 = 0.0
+    if (stp + sfp > 0) { sprec = math.roundTo(stp * 1.0 / (stp + sfp), 4) }
+    if (stp + sfn > 0) { srec = math.roundTo(stp * 1.0 / (stp + sfn), 4) }
+    if (sprec + srec > 0.0) { sf1 = math.roundTo(2.0 * sprec * srec / (sprec + srec), 4) }
+
+    var md = "# Kof-Mind Artifact Review Evaluation\n\n"
+    md += "- Casos: " + String.valueOf(cases.size()) + " (aprovados estritos=" + String.valueOf(passed) + ")\n"
+    md += "- Splits: dev=" + String.valueOf(devPassed) + "/" + String.valueOf(devCases)
+        + "; holdout=" + String.valueOf(holdPassed) + "/" + String.valueOf(holdCases) + "\n"
+    md += "- Indicadores (conjunto de categorias): TP=" + String.valueOf(tp) + " FP=" + String.valueOf(fp)
+        + " FN=" + String.valueOf(catFn) + " precision=" + String.valueOf(prec) + " recall=" + String.valueOf(rec)
+        + " F1=" + String.valueOf(f1) + "\n"
+    md += "- Segredos (tipos por caso): TP=" + String.valueOf(stp) + " FP=" + String.valueOf(sfp)
+        + " FN=" + String.valueOf(sfn) + " precision=" + String.valueOf(sprec) + " recall=" + String.valueOf(srec)
+        + " F1=" + String.valueOf(sf1) + "\n"
+    md += "- Redação: " + String.valueOf(redOk) + "/" + String.valueOf(redChecks) + " verificações sem valor bruto\n"
+    md += "- Endpoints esperados encontrados: " + String.valueOf(epOk) + "/" + String.valueOf(epChecks)
+        + "; correlações esperadas: " + String.valueOf(corOk) + "/" + String.valueOf(corChecks) + "\n"
+    md += "- Limites/limitações explícitas: " + String.valueOf(limOk) + "/" + String.valueOf(limChecks) + "\n\n"
+    md += "> Limitação honesta: dataset sintético/autoral pequeno; métricas medem regressão de rótulos e redação, não generalização universal.\n\n"
+    md += "| Caso | Split | Família | Passou | Categorias faltantes | Extras | Segredos faltantes | Extras | Redação | Limitado |\n"
+    md += "|---|---|---|---|---|---|---|---|---|---|\n"
+    for (var x in results) {
+        md += "| `" + x.id + "` | " + x.split + " | " + x.family + " | " + secBool(x.passed) + " | "
+            + secArtEvalCatCsv(x.missingCategories) + " | " + secArtEvalCatCsv(x.extraCategories) + " | "
+            + secArtEvalCatCsv(x.missingSecretKinds) + " | " + secArtEvalCatCsv(x.extraSecretKinds) + " | "
+            + String.valueOf(x.redactionOk) + "/" + String.valueOf(x.redactionChecks) + " | "
+            + secBool(x.limitedObserved) + " (esp=" + secBool(x.limitedExpected) + ") |\n"
+    }
+    md += "\n## Detalhes por caso\n\n"
+    for (var y in results) {
+        md += "- `" + y.id + "`: " + y.details + "\n"
+    }
+    var json = "{\"ok\":true,\"cases\":" + String.valueOf(cases.size()) + ",\"passed\":" + String.valueOf(passed)
+        + ",\"dev_cases\":" + String.valueOf(devCases) + ",\"dev_passed\":" + String.valueOf(devPassed)
+        + ",\"holdout_cases\":" + String.valueOf(holdCases) + ",\"holdout_passed\":" + String.valueOf(holdPassed)
+        + ",\"indicator_metrics\":{\"tp\":" + String.valueOf(tp) + ",\"fp\":" + String.valueOf(fp)
+        + ",\"fn\":" + String.valueOf(catFn) + ",\"precision\":" + String.valueOf(prec) + ",\"recall\":"
+        + String.valueOf(rec) + ",\"f1\":" + String.valueOf(f1) + "}"
+        + ",\"secret_metrics\":{\"tp\":" + String.valueOf(stp) + ",\"fp\":" + String.valueOf(sfp)
+        + ",\"fn\":" + String.valueOf(sfn) + ",\"precision\":" + String.valueOf(sprec) + ",\"recall\":"
+        + String.valueOf(srec) + ",\"f1\":" + String.valueOf(sf1) + "}"
+        + ",\"redaction_checks\":" + String.valueOf(redChecks) + ",\"redaction_ok\":" + String.valueOf(redOk)
+        + ",\"endpoint_checks\":" + String.valueOf(epChecks) + ",\"endpoint_ok\":" + String.valueOf(epOk)
+        + ",\"correlation_checks\":" + String.valueOf(corChecks) + ",\"correlation_ok\":" + String.valueOf(corOk)
+        + ",\"limitation_checks\":" + String.valueOf(limChecks) + ",\"limitation_ok\":" + String.valueOf(limOk)
+        + ",\"splits\":{\"dev\":" + String.valueOf(devCases) + ",\"holdout\":" + String.valueOf(holdCases) + "}"
+        + ",\"authored_synthetic\":true,\"cases_detail\":["
+    var ci = 0
+    while (ci < results.size()) {
+        if (ci > 0) { json += "," }
+        var z = results[ci]
+        json += "{\"id\":\"" + secJsonEscape(z.id) + "\",\"split\":\"" + secJsonEscape(z.split)
+            + "\",\"family\":\"" + secJsonEscape(z.family) + "\",\"passed\":" + secBool(z.passed)
+            + ",\"missing_categories\":" + secJsonList(z.missingCategories)
+            + ",\"extra_categories\":" + secJsonList(z.extraCategories)
+            + ",\"missing_secret_kinds\":" + secJsonList(z.missingSecretKinds)
+            + ",\"extra_secret_kinds\":" + secJsonList(z.extraSecretKinds)
+            + ",\"missing_endpoints\":" + secJsonList(z.missingEndpoints)
+            + ",\"missing_correlations\":" + secJsonList(z.missingCorrelations)
+            + ",\"redaction_checks\":" + String.valueOf(z.redactionChecks)
+            + ",\"redaction_ok\":" + String.valueOf(z.redactionOk)
+            + ",\"limitation_ok\":" + secBool(z.limitationOk)
+            + ",\"limited_observed\":" + secBool(z.limitedObserved)
+            + ",\"limited_expected\":" + secBool(z.limitedExpected)
+            + ",\"details\":\"" + secJsonEscape(z.details) + "\"}"
+        ci = ci + 1
+    }
+    json += "]}"
+    return SecArtifactEvalResult(cases.size(), passed, devCases, devPassed, holdCases, holdPassed,
+        tp, fp, catFn, prec, rec, f1, stp, sfp, sfn, sprec, srec, sf1, redChecks, redOk,
+        epChecks, epOk, corChecks, corOk, limChecks, limOk, results, md, json)
+}
+
+String secArtifactEvalJson(SecArtifactEvalResult r) {
+    return r.json
+}
+
+test "artifact review eval: dataset sintetico com redacao e correlacao", "unit" {
+    var home = "/tmp/kofmind-artifact-eval-gate-" + String.valueOf(time.now())
+    Directory(home).createDirectories()
+    var r = secRunArtifactEval(home)
+    assert(r.cases >= 10, "dataset de artefatos presente")
+    assert(r.devCases >= 6 && r.holdoutCases >= 4, "splits dev/holdout presentes")
+    assert(r.redactionChecks >= 10 && r.redactionOk == r.redactionChecks, "nenhum valor bruto em saida/grafo/historico")
+    assert(r.endpointOk == r.endpointChecks, "endpoints esperados encontrados")
+    assert(r.correlationOk == r.correlationChecks, "correlacoes esperadas encontradas")
+    assert(r.limitationOk == r.limitationChecks, "limites/limitacoes coerentes com o esperado")
+    assert(r.precision >= 0.9 && r.recall >= 0.9, "metricas de categorias sem regressao")
+    assert(r.secretPrecision >= 0.9 && r.secretRecall >= 0.9, "metricas de segredos sem regressao")
+    // Alguns casos adversariais/benignos devem passar e o conjunto nao e perfeito por construcao
+    assert(r.passed == r.cases, "casos do dataset de artefatos aderentes")
+}

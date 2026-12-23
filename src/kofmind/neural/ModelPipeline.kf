@@ -1,0 +1,398 @@
+package kofmind.neural
+
+import kof.shell
+
+// Pipeline de promoção de modelos guiado por holdout (P1 §11).
+// Fluxo: treino determinístico -> persistência versionada com checksum/HMAC ->
+// validação de integridade (releitura) -> avaliação estrutural em holdout
+// independente -> comparação com versão estável -> política de regressão ->
+// promoção ou rollback automático (latest.version preservado). Nenhuma
+// generalização universal é assumida: as métricas são medidas no holdout autoral.
+
+record ModelEvalMetrics(
+    Int total,
+    Int correct,
+    Double accuracy,
+    Double precisionMacro,
+    Double recallMacro,
+    Double f1Macro,
+    Double falsePositiveRate,
+    Double falseNegativeRate,
+    Double calibrationError
+)
+
+record ModelPipelineResult(
+    Bool ok,
+    Bool integrityVerified,
+    Bool holdoutEvaluated,
+    Bool holdoutClean,
+    Bool regressed,
+    Bool promoted,
+    Bool rolledBack,
+    Int version,
+    Int latestBefore,
+    Int latestAfter,
+    Double baselineHoldout,
+    Double candidateHoldout,
+    ModelEvalMetrics candidateMetrics,
+    ModelEvalMetrics baselineMetrics,
+    String summary
+)
+
+Int modelMapInt(Map<String, Int> m, String key) {
+    var v = m.get(key)
+    if (v == null) {
+        return 0
+    }
+    return v
+}
+
+Double modelAbsD(Double v) {
+    if (v < 0.0) {
+        return 0.0 - v
+    }
+    return v
+}
+
+Double modelClamp01(Double v) {
+    if (v < 0.0) {
+        return 0.0
+    }
+    if (v > 1.0) {
+        return 1.0
+    }
+    return v
+}
+
+List<Example> holdoutExamples() {
+    var out: List<Example> = listOf()
+    for (var h in holdoutCases()) {
+        out.add(Example(h.text, h.label))
+    }
+    return out
+}
+
+// evaluateIntentHoldout mede accuracy, precision/recall/F1 macro, taxas de
+// falso positivo/negativo por classe e erro de calibração (Brier-like). Os
+// analistas determinísticos continuam sendo o baseline operacional; estes
+// números são apenas do classificador neural no holdout autoral.
+ModelEvalMetrics evaluateIntentHoldout(IntentClassifier c, List<Example> examples) {
+    if (c == null || examples == null || examples.size() == 0) {
+        return ModelEvalMetrics(0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    var labels: List<String> = listOf()
+    for (var ex in examples) {
+        if (labels.contains(ex.label) == false) {
+            labels.add(ex.label)
+        }
+    }
+    var preds: List<Prediction> = listOf()
+    var correct = 0
+    var calibSum = 0.0
+    for (var ex in examples) {
+        var pred = c.forward(ex.text)
+        preds.add(pred)
+        if (labels.contains(pred.label) == false) {
+            labels.add(pred.label)
+        }
+        var ok = pred.label == ex.label
+        if (ok) {
+            correct = correct + 1
+        }
+        var target = 0.0
+        if (ok) {
+            target = 1.0
+        }
+        calibSum += modelAbsD(modelClamp01(pred.confidence) - target)
+    }
+    var tp: Map<String, Int> = mapOf()
+    var fp: Map<String, Int> = mapOf()
+    var fnMap: Map<String, Int> = mapOf()
+    var tn: Map<String, Int> = mapOf()
+    for (var l in labels) {
+        tp.put(l, 0)
+        fp.put(l, 0)
+        fnMap.put(l, 0)
+        tn.put(l, 0)
+    }
+    var i = 0
+    while (i < examples.size()) {
+        var ex = examples[i]
+        var pLabel = preds[i].label
+        for (var l in labels) {
+            var actualPos = ex.label == l
+            var predPos = pLabel == l
+            if (actualPos && predPos) {
+                tp.put(l, modelMapInt(tp, l) + 1)
+            } else if (!actualPos && predPos) {
+                fp.put(l, modelMapInt(fp, l) + 1)
+            } else if (actualPos && !predPos) {
+                fnMap.put(l, modelMapInt(fnMap, l) + 1)
+            } else {
+                tn.put(l, modelMapInt(tn, l) + 1)
+            }
+        }
+        i = i + 1
+    }
+    var pSum = 0.0
+    var rSum = 0.0
+    var f1Sum = 0.0
+    var fprSum = 0.0
+    var fnrSum = 0.0
+    for (var l in labels) {
+        var tpv = modelMapInt(tp, l)
+        var fpv = modelMapInt(fp, l)
+        var fnv = modelMapInt(fnMap, l)
+        var tnv = modelMapInt(tn, l)
+        var p = 0.0
+        if (tpv + fpv > 0) {
+            p = tpv * 1.0 / (tpv + fpv) * 1.0
+        }
+        var r = 0.0
+        if (tpv + fnv > 0) {
+            r = tpv * 1.0 / (tpv + fnv) * 1.0
+        }
+        var f1 = 0.0
+        if (p + r > 0.0) {
+            f1 = 2.0 * p * r / (p + r)
+        }
+        var fpr = 0.0
+        if (fpv + tnv > 0) {
+            fpr = fpv * 1.0 / (fpv + tnv) * 1.0
+        }
+        var fnr = 0.0
+        if (fnv + tpv > 0) {
+            fnr = fnv * 1.0 / (fnv + tpv) * 1.0
+        }
+        pSum += p
+        rSum += r
+        f1Sum += f1
+        fprSum += fpr
+        fnrSum += fnr
+    }
+    var n = labels.size()
+    if (n < 1) {
+        n = 1
+    }
+    var total = examples.size()
+    var acc = correct * 1.0 / total * 1.0
+    return ModelEvalMetrics(total, correct, acc, pSum / n, rSum / n, f1Sum / n, fprSum / n, fnrSum / n, calibSum / total)
+}
+
+Int readLatestModelVersion(String dir) {
+    if (dir == null || dir.trim().length() == 0) {
+        return 0
+    }
+    var raw = File(dir + "/latest.version").readText()
+    if (raw == null || raw.trim().length() == 0) {
+        return 0
+    }
+    return math.parseIntOrDefault(raw.trim(), 0)
+}
+
+// rollbackModelVersion restaura explicitamente latest.version para uma versão
+// anterior existente e íntegra (retorna false se o arquivo não for válido).
+Bool rollbackModelVersion(String dir, Int targetVersion, String signingKey, Bool requireSignature) {
+    if (targetVersion < 1) {
+        return false
+    }
+    var loaded = loadIntentModelWithKey(modelVersionPath(dir, targetVersion), signingKey, requireSignature)
+    if (loaded == null) {
+        return false
+    }
+    return setLatestModelVersion(dir, targetVersion)
+}
+
+void appendModelPipelineHistory(String dir, ModelPipelineResult r, Int epochs, Int seed) {
+    if (dir == null || dir.trim().length() == 0) {
+        return
+    }
+    var line = "version=" + String.valueOf(r.version)
+        + "\tcandidate_holdout=" + String.valueOf(math.roundTo(r.candidateHoldout, 4))
+        + "\tbaseline_holdout=" + String.valueOf(math.roundTo(r.baselineHoldout, 4))
+        + "\taccuracy=" + String.valueOf(math.roundTo(r.candidateMetrics.accuracy, 4))
+        + "\tprecision_macro=" + String.valueOf(math.roundTo(r.candidateMetrics.precisionMacro, 4))
+        + "\trecall_macro=" + String.valueOf(math.roundTo(r.candidateMetrics.recallMacro, 4))
+        + "\tf1_macro=" + String.valueOf(math.roundTo(r.candidateMetrics.f1Macro, 4))
+        + "\tfpr=" + String.valueOf(math.roundTo(r.candidateMetrics.falsePositiveRate, 4))
+        + "\tfnr=" + String.valueOf(math.roundTo(r.candidateMetrics.falseNegativeRate, 4))
+        + "\tcalibration_error=" + String.valueOf(math.roundTo(r.candidateMetrics.calibrationError, 4))
+        + "\tregressed=" + modelBool(r.regressed)
+        + "\tpromoted=" + modelBool(r.promoted)
+        + "\trolled_back=" + modelBool(r.rolledBack)
+        + "\tepochs=" + String.valueOf(epochs)
+        + "\tseed=" + String.valueOf(seed)
+        + "\n"
+    Directory(dir).createDirectories()
+    File(dir + "/pipeline-history.tsv").appendText(line)
+}
+
+// runModelPromotionPipeline executes the full candidate pipeline. It never
+// overwrites a previous version path (candidateVersion must be newer than the
+// current latest version), so a rejected candidate is effectively rolled back
+// by keeping latest.version unchanged. Integrity is verified by reloading the
+// signed/checksummed artifact before any evaluation.
+ModelPipelineResult runModelPromotionPipeline(
+    String datasetPath,
+    String dir,
+    Int candidateVersion,
+    Int embDim,
+    Int hidden,
+    Int epochs,
+    Double lr,
+    Int seed,
+    String signingKey,
+    Bool requireSignature,
+    Double minHoldout,
+    Double maxRegression
+) {
+    var emptyMetrics = ModelEvalMetrics(0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    if (datasetPath == null || datasetPath.trim().length() == 0 || dir == null || dir.trim().length() == 0) {
+        return ModelPipelineResult(false, false, false, false, false, false, false, candidateVersion, 0, 0, 0.0, 0.0, emptyMetrics, emptyMetrics,
+            "dataset/dir ausente; pipeline abortado sem treinar")
+    }
+    if (candidateVersion < 1 || embDim < 1 || hidden < 1 || epochs < 0) {
+        return ModelPipelineResult(false, false, false, false, false, false, false, candidateVersion, 0, 0, 0.0, 0.0, emptyMetrics, emptyMetrics,
+            "parâmetros inválidos; nenhum modelo salvo/promovido")
+    }
+    if (maxRegression < 0.0) {
+        maxRegression = 0.0
+    }
+    if (minHoldout < 0.0) {
+        minHoldout = 0.0
+    }
+    var latestBefore = readLatestModelVersion(dir)
+    if (latestBefore >= candidateVersion) {
+        return ModelPipelineResult(false, false, false, false, false, false, false, candidateVersion, latestBefore, latestBefore, 0.0, 0.0, emptyMetrics, emptyMetrics,
+            "candidateVersion precisa ser maior que latest.version (" + String.valueOf(latestBefore) + ") para preservar rollback")
+    }
+    var ds = loadIntentDataset(datasetPath)
+    if (ds.examples.size() == 0) {
+        return ModelPipelineResult(false, false, false, false, false, false, false, candidateVersion, latestBefore, latestBefore, 0.0, 0.0, emptyMetrics, emptyMetrics,
+            "dataset vazio/inválido; pipeline abortado")
+    }
+    if (checkHoldoutClean(ds) > 0) {
+        return ModelPipelineResult(false, false, false, false, false, false, false, candidateVersion, latestBefore, latestBefore, 0.0, 0.0, emptyMetrics, emptyMetrics,
+            "vazamento de holdout no dataset; treino recusado")
+    }
+    var c = IntentClassifier(embDim, hidden, seed)
+    c.prepare(ds.examples)
+    var e = 0
+    while (e < epochs) {
+        c.trainEpoch(ds.examples, lr)
+        e = e + 1
+    }
+    var versionPath = modelVersionPath(dir, candidateVersion)
+    var saved = saveIntentModelWithKey(c, versionPath, signingKey, requireSignature)
+    if (saved == false) {
+        return ModelPipelineResult(false, false, false, false, false, false, false, candidateVersion, latestBefore, latestBefore, 0.0, 0.0, emptyMetrics, emptyMetrics,
+            "falha ao persistir modelo candidato (assinatura/integridade exigida ou caminho inválido)")
+    }
+    // Integridade: relê do disco validando checksum/HMAC antes de avaliar.
+    var loaded = loadIntentModelWithKey(versionPath, signingKey, requireSignature)
+    if (loaded == null) {
+        return ModelPipelineResult(false, false, false, false, false, false, true, candidateVersion, latestBefore, latestBefore, 0.0, 0.0, emptyMetrics, emptyMetrics,
+            "integridade falhou na releitura do candidato; promoção bloqueada e latest preservado")
+    }
+    var holdout = holdoutExamples()
+    var candMetrics = evaluateIntentHoldout(loaded, holdout)
+    var baselineMetrics = ModelEvalMetrics(0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    var baselineAcc = 0.0
+    var baselineF1 = 0.0
+    if (latestBefore > 0) {
+        var stable = loadIntentModelWithKey(modelVersionPath(dir, latestBefore), signingKey, requireSignature)
+        if (stable != null) {
+            baselineMetrics = evaluateIntentHoldout(stable, holdout)
+            baselineAcc = baselineMetrics.accuracy
+            baselineF1 = baselineMetrics.f1Macro
+        }
+    }
+    var regressed = false
+    if (baselineMetrics.total > 0) {
+        if (candMetrics.accuracy + maxRegression < baselineAcc) {
+            regressed = true
+        }
+        if (candMetrics.f1Macro + maxRegression < baselineF1) {
+            regressed = true
+        }
+    }
+    var minF1 = minHoldout - 0.15
+    if (minF1 < 0.0) {
+        minF1 = 0.0
+    }
+    var passes = candMetrics.accuracy >= minHoldout && candMetrics.f1Macro >= minF1 && regressed == false
+    var promoted = false
+    var rolledBack = false
+    if (passes) {
+        if (latestBefore < 1) {
+            promoted = setLatestModelVersion(dir, candidateVersion)
+        } else {
+            promoted = promoteModelVersionIfNotRegressed(dir, candidateVersion, baselineAcc, candMetrics.accuracy)
+        }
+    } else {
+        // Política de regressão: latest.version permanece na versão estável;
+        // a versão candidata fica preservada para auditoria, sem promoção.
+        rolledBack = true
+        promoted = false
+    }
+    var latestAfter = readLatestModelVersion(dir)
+    var summary = "v" + String.valueOf(candidateVersion) + ": accuracy=" + String.valueOf(math.roundTo(candMetrics.accuracy, 3))
+        + " f1=" + String.valueOf(math.roundTo(candMetrics.f1Macro, 3))
+        + " precision=" + String.valueOf(math.roundTo(candMetrics.precisionMacro, 3))
+        + " recall=" + String.valueOf(math.roundTo(candMetrics.recallMacro, 3))
+        + " fpr=" + String.valueOf(math.roundTo(candMetrics.falsePositiveRate, 3))
+        + " fnr=" + String.valueOf(math.roundTo(candMetrics.falseNegativeRate, 3))
+        + " calibration=" + String.valueOf(math.roundTo(candMetrics.calibrationError, 3))
+    if (baselineMetrics.total > 0) {
+        summary += " | baseline(v" + String.valueOf(latestBefore) + ") accuracy=" + String.valueOf(math.roundTo(baselineAcc, 3))
+            + " f1=" + String.valueOf(math.roundTo(baselineF1, 3))
+    } else {
+        summary += " | baseline=ausente"
+    }
+    summary += " | regressed=" + modelBool(regressed) + " promoted=" + modelBool(promoted) + " rolledBack=" + modelBool(rolledBack)
+        + " latest=" + String.valueOf(latestAfter)
+    var res = ModelPipelineResult(true, true, true, true, regressed, promoted, rolledBack, candidateVersion, latestBefore, latestAfter,
+        baselineAcc, candMetrics.accuracy, candMetrics, baselineMetrics, summary)
+    appendModelPipelineHistory(dir, res, epochs, seed)
+    return res
+}
+
+test "pipeline: treina, verifica integridade, avalia holdout e promove sem vazamento", "unit" {
+    var dir = "/tmp/kofmind-pipeline-test-" + String.valueOf(time.now())
+    var key = "chave-pipeline-teste-123456"
+    var r1 = runModelPromotionPipeline("data/train/intents-ptbr.jsonl", dir, 1, 16, 24, 30, 0.08, 2026, key, true, 0.25, 0.0)
+    println(r1.summary)
+    assert(r1.ok, "pipeline ok")
+    assert(r1.integrityVerified, "integridade verificada na releitura")
+    assert(r1.holdoutClean, "holdout limpo")
+    assert(r1.holdoutEvaluated && r1.candidateMetrics.total == 20, "holdout avaliado com 20 casos")
+    assert(r1.candidateMetrics.accuracy >= 0.25, "accuracy minima no holdout")
+    assert(r1.candidateMetrics.f1Macro >= 0.0 && r1.candidateMetrics.precisionMacro >= 0.0 && r1.candidateMetrics.recallMacro >= 0.0, "métricas presentes")
+    assert(r1.candidateMetrics.calibrationError >= 0.0 && r1.candidateMetrics.calibrationError <= 1.0, "erro de calibração em faixa")
+    assert(r1.promoted && !r1.regressed && r1.latestAfter == 1, "v1 promovida")
+    var signedRaw = File(modelVersionPath(dir, 1)).readText()
+    var sr = ""
+    if (signedRaw != null) {
+        sr = signedRaw
+    }
+    assert(sr.contains("hmac\t"), "modelo candidato assinado com HMAC")
+    var hist = File(dir + "/pipeline-history.tsv").readText()
+    assert(hist != null && hist.contains("version=1") && hist.contains("promoted=true"), "histórico persistido")
+
+    // Regressão: candidato v2 sem treino (epochs=0) perde para v1; latest não muda.
+    var r2 = runModelPromotionPipeline("data/train/intents-ptbr.jsonl", dir, 2, 16, 24, 0, 0.08, 2026, key, true, 0.25, 0.0)
+    assert(r2.ok && r2.integrityVerified, "v2 persistida integra mesmo sem promocao")
+    assert(r2.regressed, "v2 sem treino deve regredir frente a v1")
+    assert(r2.promoted == false && r2.rolledBack == true && r2.latestAfter == 1, "rollback automatico mantem v1")
+    var v2Exists = File(modelVersionPath(dir, 2)).exists()
+    assert(v2Exists, "versão candidata preservada para auditoria")
+    // Versão igual/antiga é recusada para não sobrescrever histórico/rollback.
+    var r3 = runModelPromotionPipeline("data/train/intents-ptbr.jsonl", dir, 1, 16, 24, 5, 0.08, 2026, key, true, 0.25, 0.0)
+    assert(r3.ok == false && r3.promoted == false && r3.summary.contains("maior que latest.version"), "v1 não sobrescreve latest")
+    // Rollback explícito para versão íntegra funciona; versão inexistente falha.
+    assert(rollbackModelVersion(dir, 1, key, true), "rollback explícito v1")
+    assert(rollbackModelVersion(dir, 99, key, true) == false, "rollback para versão ausente falha")
+    // Assinatura errada não valida integridade.
+    assert(loadIntentModelWithKey(modelVersionPath(dir, 1), "chave-errada-1234567890", true) == null, "chave errada rejeita")
+    shell.runWith(listOf("rm", "-rf", dir), "/tmp", mapOf())
+}

@@ -16,7 +16,7 @@ complete -c kof -n '__fish_use_subcommand' -a 'ask' -d 'Analise passiva de conte
 complete -c kof -n '__fish_use_subcommand' -a 'analyze' -d 'Analise completa do laboratorio'
 complete -c kof -n '__fish_use_subcommand' -a 'diff' -d 'Diferencial HTTP'
 complete -c kof -n '__fish_use_subcommand' -a 'jwt' -d 'Analise local de JWT'
-complete -c kof -n '__fish_use_subcommand' -a 'learn train research policy bench benchmark eval report lab test help version' -d 'Comandos Kof-Mind/runtime'
+complete -c kof -n '__fish_use_subcommand' -a 'learn train research policy bench benchmark eval report lab test help manual analysts shinobi man completion status red blue purple forensic remediation secrets review artifacts artifact artifact-graph artifact-eval sequence matrix projects version' -d 'Comandos Kof-Mind/runtime'
 
 complete -c kof -n '__fish_seen_subcommand_from sec; and not __fish_seen_subcommand_from status recon red blue purple forensic remediation learn train research policy policy-history policy-rollback secrets sequence matrix projects eval benchmark help' -a 'status' -d 'Status'
 complete -c kof -n '__fish_seen_subcommand_from sec; and not __fish_seen_subcommand_from status recon red blue purple forensic remediation learn train research policy policy-history policy-rollback secrets sequence matrix projects eval benchmark help' -a 'recon red blue purple forensic remediation'
@@ -37,3 +37,12 @@ complete -c kof -l quiet -d 'Sem linha de tempo'
 complete -c kof -l format -x -a 'text json md' -d 'Formato de saida'
 complete -c kof -l project -x -a '(__kof_projects)' -d 'Projeto alvo'
 complete -c kof -n '__fish_seen_subcommand_from ask diff jwt research secrets sequence matrix policy' -F
+
+# Atualizacao UX: manual, completion, artifacts e aliases
+complete -c kof -n '__fish_seen_subcommand_from manual; and not __fish_seen_subcommand_from overview security artifacts analysts shinobi secrets reasoning research learning training evaluation benchmark memory reports api legacy examples completion env' -a 'overview security artifacts analysts shinobi secrets reasoning research learning training evaluation benchmark memory reports api legacy examples completion env' -d 'Topico do manual'
+complete -c kof -n '__fish_seen_subcommand_from completion completions autocomplete' -a 'bash zsh fish' -d 'Shell'
+complete -c kof -n '__fish_seen_subcommand_from sec; and not __fish_seen_subcommand_from manual' -a 'manual review artifacts artifact artifact-graph artifact-eval' -d 'Artefatos/manual'
+complete -c kof -n '__fish_seen_subcommand_from sec; and __fish_seen_subcommand_from manual' -a 'overview security artifacts analysts shinobi secrets reasoning research learning training evaluation benchmark memory reports api legacy examples completion env' -d 'Topico do manual'
+complete -c kof -l opt-in -d 'Opt-in explicito para revisao de artefatos'
+complete -c kof -l asset -d 'Rotulo do artefato'
+complete -c kof -l provider -x -a 'auto kofmind heuristic' -d 'Provider de inteligencia'

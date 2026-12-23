@@ -18,7 +18,8 @@ record SecurityKnowledgeDoc(
     String license,
     String version,
     String indexedAt,
-    String reliability
+    String reliability,
+    String contentHash
 )
 
 record SecurityKnowledgeChunk(
@@ -31,7 +32,8 @@ record SecurityKnowledgeChunk(
     String sourceUrls,
     String license,
     String version,
-    String reliability
+    String reliability,
+    String contentHash
 )
 
 record SecurityKbHit(SecurityKnowledgeChunk chunk, Double score, Double lexical, Double semantic)
@@ -167,6 +169,12 @@ Int secKbCountOccurrences(String hay, String needle) {
     return c
 }
 
+String secKbCitation(SecurityKbHit h) {
+    return "[kb:" + h.chunk.docId + "#" + h.chunk.section + "] " + h.chunk.sources + " (" + h.chunk.sourceUrls
+        + ") license=" + secClean(h.chunk.license, 80) + "; version=" + secClean(h.chunk.version, 30)
+        + "; hash=" + h.chunk.contentHash + "; reliability=" + secClean(h.chunk.reliability, 20)
+}
+
 class SecurityKnowledgeBase {
     String root
     List<SecurityKnowledgeDoc> docs
@@ -213,16 +221,20 @@ class SecurityKnowledgeBase {
                 secJsonField(line, "license"),
                 secJsonField(line, "version"),
                 secJsonField(line, "indexed_at"),
-                secJsonField(line, "reliability")
+                secJsonField(line, "reliability"),
+                ""
             )
             if (d.id.length() == 0 || d.path.length() == 0) {
                 continue
             }
-            this.docs.add(d)
             var raw = secReadFile(this.root + "/" + d.path)
             if (raw.length() == 0) {
                 continue
             }
+            var rawHash = crypto.sha256(raw).substring(0, 16)
+            d = SecurityKnowledgeDoc(d.id, d.domain, d.path, d.title, d.sources, d.sourceUrls, d.license,
+                d.version, d.indexedAt, d.reliability, rawHash)
+            this.docs.add(d)
             // chunking por seções "## " (o título "# ..." fica no primeiro chunk)
             var parts = raw.split("\n## ")
             var idx = 0
@@ -244,7 +256,7 @@ class SecurityKnowledgeBase {
                 if (cleanBody.length() > 0) {
                     this.chunks.add(SecurityKnowledgeChunk(d.id, d.domain, d.path, secClean(section, 80),
                         secSanitizeText(d.title + ". " + section + ". " + cleanBody, 1900), d.sources, d.sourceUrls,
-                        d.license, d.version, d.reliability))
+                        d.license, d.version, d.reliability, d.contentHash))
                 }
                 idx = idx + 1
             }
@@ -306,12 +318,12 @@ class SecurityKnowledgeBase {
             seen.add(key)
             if (this.hasLearnedDoc(docId) == false) {
                 this.docs.add(SecurityKnowledgeDoc(docId, domain, "learned#" + docId, title, sources,
-                    sourceUrls, license, version, "learned", reliability))
+                    sourceUrls, license, version, "learned", reliability, fp))
                 this.learnedDocs = this.learnedDocs + 1
             }
             this.chunks.add(SecurityKnowledgeChunk(docId, domain, "learned#" + docId, secClean(section, 80),
                 secSanitizeText(title + ". " + section + ". " + text, 1900), sources, sourceUrls,
-                license, version, reliability))
+                license, version, reliability, fp))
             this.learnedNotes = this.learnedNotes + 1
         }
     }
@@ -347,12 +359,12 @@ class SecurityKnowledgeBase {
         }
         if (this.hasLearnedDoc(id) == false) {
             this.docs.add(SecurityKnowledgeDoc(id, secClean(domain, 60), "learned#" + id, cleanTitle,
-                cleanSources, cleanUrls, cleanLicense, cleanVersion, "learned", cleanRel))
+                cleanSources, cleanUrls, cleanLicense, cleanVersion, "learned", cleanRel, fpNew))
             this.learnedDocs = this.learnedDocs + 1
         }
         this.chunks.add(SecurityKnowledgeChunk(id, secClean(domain, 60), "learned#" + id, sec,
             secSanitizeText(cleanTitle + ". " + sec + ". " + cleanText, 1900), cleanSources, cleanUrls,
-            cleanLicense, cleanVersion, cleanRel))
+            cleanLicense, cleanVersion, cleanRel, fpNew))
         this.learnedNotes = this.learnedNotes + 1
         if (fpNew.length() > 0) {
             this.learnedHashes.add(fpNew)
@@ -529,7 +541,7 @@ class SecurityKnowledgeBase {
         var i = 0
         while (i < hits.size()) {
             var h = hits[i]
-            out += "[kb:" + h.chunk.docId + "#" + h.chunk.section + "] " + h.chunk.sources + " (" + h.chunk.sourceUrls + ")\n"
+            out += secKbCitation(h) + "\n"
             i = i + 1
         }
         return out.trim()
@@ -541,7 +553,8 @@ class SecurityKnowledgeBase {
         while (i < hits.size()) {
             var h = hits[i]
             out += "- [" + h.chunk.domain + "/" + h.chunk.docId + "#" + h.chunk.section + "] score=" + String.valueOf(math.roundTo(h.score, 3))
-                + " — " + secSanitizeText(h.chunk.text, 260) + "\n"
+                + " license=" + secClean(h.chunk.license, 80) + " version=" + secClean(h.chunk.version, 30)
+                + " hash=" + h.chunk.contentHash + " — " + secSanitizeText(h.chunk.text, 260) + "\n"
             i = i + 1
         }
         if (out.length() == 0) {

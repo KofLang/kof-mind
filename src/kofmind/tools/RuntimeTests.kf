@@ -41,6 +41,20 @@ class ProbeExec implements MindTool {
     }
 }
 
+class ProbeSlow implements MindTool {
+    ToolSpec spec() {
+        return ToolSpec("probe_slow", "demora", mapOf("x", "string"), "readonly")
+    }
+
+    ToolResult run(Map<String, String> params) {
+        var t0 = time.now()
+        while (time.now() - t0 < 25) {
+            // espera ocupada curta para simular ferramenta lenta
+        }
+        return toolOk("lento")
+    }
+}
+
 ToolRuntime probeRuntime() {
     var reg = ToolRegistry()
     reg.register(ProbeEcho())
@@ -89,13 +103,21 @@ test "runtime: permissão negada NO PONTO DE EXECUÇÃO", "unit" {
     var r2 = rt.execute("probe_exec", mapOf("cmd", "ls"))
     assert(r2.ok == false, "exec negado sem grant")
     rt.policy.grant("write")
-    var r3 = rt.execute("probe_write", mapOf("path", "x.txt"))
-    assert(r3.ok, "write liberado com grant")
+    var params = mapOf("path", "x.txt")
+    var r3 = rt.execute("probe_write", params)
+    assert(r3.ok == false && r3.errorCode == "APPROVAL_REQUIRED", "write exige aprovacao humana")
+    var opKey = approvalOperationKey("probe_write", params)
+    var id = rt.policy.requestApprovalForOperation("write", "escrever x.txt", opKey)
+    assert(id.startsWith("approval-"), "id de aprovacao")
+    rt.policy.approveFirst()
+    var r4 = rt.execute("probe_write", params)
+    assert(r4.ok, "write liberado com grant + aprovacao")
 }
 
 test "runtime: path traversal rejeitado na validação", "unit" {
     var rt = probeRuntime()
     rt.policy.grant("write")
+    rt.policy.requireApproval = false
     var r = rt.execute("probe_write", mapOf("path", "../fora.txt"))
     assert(r.ok == false, "escape")
     assert(r.errorCode == "INVALID_PATH", "codigo")
@@ -143,6 +165,105 @@ test "runtime: política de aprovação humana registra pendente", "unit" {
     assert(pol.hasPending() == false, "aprovada")
 }
 
+test "runtime: timeout retorna código TIMEOUT", "unit" {
+    var reg = ToolRegistry()
+    reg.register(ProbeSlow())
+    var rt = ToolRuntime(reg, ToolPolicy())
+    rt.timeoutMs = 1
+    var r = rt.execute("probe_slow", mapOf("x", "a"))
+    assert(r.ok == false, "falhou por timeout")
+    assert(r.errorCode == "TIMEOUT", "codigo TIMEOUT")
+    assert(rt.evidenceCount() == 1 && rt.evidence[0].errorCode == "TIMEOUT", "evidencia de timeout")
+}
+
+test "runtime: exec exige aprovacao humana explicita, vinculada e one-shot", "unit" {
+    var reg = ToolRegistry()
+    reg.register(ProbeExec())
+    var pol = ToolPolicy()
+    pol.grant("exec")
+    var rt = ToolRuntime(reg, pol)
+    var pLs = mapOf("cmd", "ls")
+    var pDf = mapOf("cmd", "df")
+    var r0 = rt.execute("probe_exec", pLs)
+    assert(r0.ok == false, "sem aprovacao bloqueado")
+    assert(r0.errorCode == "APPROVAL_REQUIRED", "codigo APPROVAL_REQUIRED")
+    var opLs = approvalOperationKey("probe_exec", pLs)
+    // Aprovacao de OUTRA operacao nao libera pLs.
+    var idOther = pol.requestApprovalForOperation("exec", "rodar df", approvalOperationKey("probe_exec", pDf))
+    assert(idOther.startsWith("approval-"), "id de aprovacao")
+    assert(pol.hasPending(), "pendente")
+    pol.approveFirst()
+    assert(pol.hasPending() == false, "aprovada")
+    var rWrong = rt.execute("probe_exec", pLs)
+    assert(rWrong.ok == false && rWrong.errorCode == "APPROVAL_REQUIRED", "aprovacao nao pode ser reutilizada em outra operacao")
+    var id = pol.requestApprovalForOperation("exec", "rodar probe ls", opLs)
+    assert(id.startsWith("approval-"), "id especifico")
+    pol.approveFirst()
+    var r1 = rt.execute("probe_exec", pLs)
+    assert(r1.ok && r1.output == "executou", "executou apos aprovacao da operacao")
+    var r2 = rt.execute("probe_exec", pLs)
+    assert(r2.ok == false && r2.errorCode == "APPROVAL_REQUIRED", "aprovacao consumida one-shot")
+}
+
+test "runtime: aprovacao expirada nao libera e fica auditada", "unit" {
+    var reg = ToolRegistry()
+    reg.register(ProbeExec())
+    var pol = ToolPolicy()
+    pol.grant("exec")
+    pol.approvalTtlMs = 1L
+    var rt = ToolRuntime(reg, pol)
+    var params = mapOf("cmd", "ls")
+    var op = approvalOperationKey("probe_exec", params)
+    pol.requestApprovalForOperation("exec", "rodar probe", op)
+    pol.approveFirst()
+    var t0 = time.now()
+    while (time.now() - t0 < 8) { }
+    var r = rt.execute("probe_exec", params)
+    assert(r.ok == false && r.errorCode == "APPROVAL_REQUIRED", "expirada bloqueada")
+    var foundExpired = false
+    for (var a in pol.approvalAudit) {
+        if (a.contains("|expired|")) {
+            foundExpired = true
+        }
+    }
+    assert(foundExpired, "auditoria registra expiracao")
+    assert(pol.approvalAudit.size() <= 200, "auditoria limitada")
+}
+
+test "runtime: write/external/memory exigem aprovacao e auditoria sem segredo", "unit" {
+    var pol = ToolPolicy()
+    assert(pol.approvalRequiredFor("write"), "write")
+    assert(pol.approvalRequiredFor("external"), "external")
+    assert(pol.approvalRequiredFor("memory"), "memory")
+    assert(pol.approvalRequiredFor("policy"), "policy")
+    assert(pol.approvalRequiredFor("model"), "model")
+    assert(pol.approvalRequiredFor("read") == false, "read nao")
+    assert(effectiveRisk("memory", "write", mapOf("action", "remember", "text", "x")) == "memory", "memory write risk")
+    assert(effectiveRisk("filesystem", "write", mapOf("action", "read", "path", "a")) == "read", "fs read risk")
+    var params = mapOf("text", "segredo-abc")
+    var op = approvalOperationKey("memory", params)
+    assert(op.length() == 24, "op key digest")
+    assert(op.contains("segredo") == false, "op key nao expoe valor")
+    var id = pol.requestApprovalForOperation("memory", "persistir memoria", op)
+    pol.approveFirst()
+    assert(pol.consumeApprovalFor("memory", op), "consome uma vez")
+    assert(pol.consumeApprovalFor("memory", op) == false, "nao reutiliza")
+    assert(pol.approvalAudit.size >= 3, "trilha registrada")
+}
+
+test "runtime: timeout preemptivo vs post-hoc e modo estrito", "unit" {
+    var rt = probeRuntime()
+    assert(rt.timeoutModeFor("code") == "preemptive", "code preemptivo")
+    assert(rt.timeoutModeFor("shell") == "preemptive", "shell preemptivo")
+    assert(rt.timeoutModeFor("probe_echo") == "posthoc", "custom posthoc")
+    rt.strictPreemptiveTimeout = true
+    var r = rt.execute("probe_echo", mapOf("text", "oi"))
+    assert(r.ok == false && r.errorCode == "TIMEOUT_UNSUPPORTED", "estrito recusa timeout posthoc")
+    rt.strictPreemptiveTimeout = false
+    var r2 = rt.execute("probe_echo", mapOf("text", "oi"))
+    assert(r2.ok, "fora do modo estrito continua explicito")
+}
+
 test "runtime: categoria de risco compatível com legado", "unit" {
     assert(riskCategory("none") == "read", "none")
     assert(riskCategory("readonly") == "read", "readonly")
@@ -150,4 +271,17 @@ test "runtime: categoria de risco compatível com legado", "unit" {
     assert(riskCategory("network") == "external", "network")
     assert(riskCategory("exec") == "exec", "exec")
     assert(riskCategory("destructive") == "destructive", "destructive")
+}
+
+test "runtime: code build/test exige grant exec e leitura nao", "unit" {
+    assert(effectiveRisk("code", "write", mapOf("action", "read")) == "read", "read")
+    assert(effectiveRisk("code", "write", mapOf("action", "listKf")) == "read", "listKf")
+    assert(effectiveRisk("code", "write", mapOf("action", "create")) == "write", "create")
+    assert(effectiveRisk("code", "write", mapOf("action", "build")) == "exec", "build")
+    assert(effectiveRisk("code", "write", mapOf("action", "test")) == "exec", "test")
+    var pol = ToolPolicy()
+    pol.grant("write")
+    assert(pol.allows(effectiveRisk("code", "write", mapOf("action", "test"))) == false, "test bloqueado sem exec")
+    pol.grant("exec")
+    assert(pol.allows(effectiveRisk("code", "write", mapOf("action", "test"))) == true, "test liberado com exec")
 }

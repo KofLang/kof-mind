@@ -1,0 +1,113 @@
+package kofmind.security
+
+// Acumulador de evidências da revisão de artefatos (por review; não persiste
+// segredos brutos). As listas são heterogêneas e serializadas no relatório.
+class SecArtifactSink {
+    List<SecArtifactProfile> profiles
+    List<SecArtifactEndpoint> endpoints
+    List<SecSecretFinding> secrets
+    List<SecArtifactIndicator> indicators
+    List<SecArtifactDependency> dependencies
+    List<SecArtifactRef> references
+    List<SecArtifactCorrelation> correlations
+    List<String> technologies
+    List<String> limitations
+    List<String> citations
+
+    constructor() {
+        this.profiles = listOf()
+        this.endpoints = listOf()
+        this.secrets = listOf()
+        this.indicators = listOf()
+        this.dependencies = listOf()
+        this.references = listOf()
+        this.correlations = listOf()
+        this.technologies = listOf()
+        this.limitations = listOf()
+        this.citations = listOf()
+    }
+
+    void addProfile(SecArtifactProfile p) {
+        for (var e in this.profiles) {
+            if ((e.name == p.name && e.status == p.status)) {
+                return
+            }
+        }
+        this.profiles.add(p)
+    }
+
+    void addEndpoint(SecArtifactEndpoint e) {
+        for (var x in this.endpoints) {
+            if ((x.method == e.method && x.path == e.path && x.file == e.file && x.line == e.line && x.sourceKind == e.sourceKind)) {
+                return
+            }
+        }
+        this.endpoints.add(e)
+    }
+
+    void addSecret(SecSecretFinding f) {
+        for (var s in this.secrets) {
+            if ((s.id == f.id)) {
+                return
+            }
+        }
+        this.secrets.add(f)
+    }
+
+    void addIndicator(SecArtifactIndicator i) {
+        for (var e in this.indicators) {
+            if ((e.id == i.id)) {
+                return
+            }
+        }
+        this.indicators.add(i)
+    }
+
+    void addDependency(SecArtifactDependency d) {
+        for (var e in this.dependencies) {
+            if ((e.name.toLowerCase() == d.name.toLowerCase() && e.version == d.version && e.manifestFile == d.manifestFile && e.kind == d.kind)) {
+                return
+            }
+        }
+        this.dependencies.add(d)
+    }
+
+    void addRef(SecArtifactRef r) {
+        for (var e in this.references) {
+            if ((e.kind == r.kind && e.name == r.name && e.file == r.file && e.line == r.line)) {
+                return
+            }
+        }
+        this.references.add(r)
+    }
+
+    void addCorrelation(SecArtifactCorrelation c) {
+        for (var e in this.correlations) {
+            if ((e.relation == c.relation && e.sourceName == c.sourceName && e.targetName == c.targetName && e.sourceFile == c.sourceFile)) {
+                return
+            }
+        }
+        this.correlations.add(c)
+    }
+
+    void addTechnology(String tech) {
+        var t = secClean(tech, 80)
+        if ((t.length() > 0 && this.technologies.contains(t) == false)) {
+            this.technologies.add(t)
+        }
+    }
+
+    void addLimitation(String msg) {
+        var m = secClean(msg, 300)
+        if ((m.length() > 0 && this.limitations.contains(m) == false)) {
+            this.limitations.add(m)
+        }
+    }
+
+    void addCitation(String c) {
+        var x = secClean(c, 500)
+        if ((x.length() > 0 && this.citations.contains(x) == false)) {
+            this.citations.add(x)
+        }
+    }
+}

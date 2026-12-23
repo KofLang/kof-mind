@@ -94,11 +94,40 @@ check "sec train" 0 'Auto-treinamento' kof sec train cli-lab
 check "sec learn" 0 'O que aprendi' kof sec learn cli-lab
 check "sec research" 0 'topico=SQL injection' kof sec research cli-lab "SQL injection"
 check "sec eval" 0 'Security Evaluation' kof sec eval
-check_json "sec eval --json" 'd["reasoning"]["f1"]>=0.9 and d["knowledge_base"]["top1"]>=0.9 and d["learning"]["after"]["accuracy"]>d["learning"]["before"]["accuracy"] and d["memory"]["passed"]==d["memory"]["checks"] and d["secret_intel"]["passed"]==d["secret_intel"]["cases"] and d["calibration"]["leakage_free"] is True and d["calibration"]["lab_holdout"]["passed"]==14 and d["calibration"]["authored"]["calibrated_ece"]<d["calibration"]["authored"]["raw_ece"] and "per_class" in d["reasoning"]' kof sec eval --json
-check_json "eval --format json" 'd["ok"] is True and d["reasoning"]["cases"]>=40 and d["secret_intel"]["f1"]>=0.9' kof eval --format json
+check_json "sec eval --json" 'd["reasoning"]["f1"]>=0.9 and d["knowledge_base"]["top1"]>=0.9 and d["learning"]["after"]["accuracy"]>d["learning"]["before"]["accuracy"] and d["memory"]["passed"]==d["memory"]["checks"] and d["secret_intel"]["passed"]==d["secret_intel"]["cases"] and d["calibration"]["leakage_free"] is True and d["calibration"]["lab_holdout"]["passed"]==14 and d["calibration"]["authored"]["calibrated_ece"]<d["calibration"]["authored"]["raw_ece"] and "per_class" in d["reasoning"] and d["artifact_review"]["passed"]==d["artifact_review"]["cases"] and d["artifact_review"]["redaction_ok"]==d["artifact_review"]["redaction_checks"]' kof sec eval --json
+check_json "eval --format json" 'd["ok"] is True and d["reasoning"]["cases"]>=40 and d["secret_intel"]["f1"]>=0.9 and d["artifact_review"]["cases"]>=10' kof eval --format json
 check_json "sec secrets --json" 'd["ok"] is True and len(d["findings"])>=1 and d["findings"][0]["status"]=="CANDIDATE" and "superSegredoLab123" not in str(d)' kof sec secrets 'password = superSegredoLab123' --json
 check_json "sec secrets public key benign" 'd["ok"] is True and len(d["findings"])==0 and len(d["public_material_ignored"])>=1' kof sec secrets $'-----BEGIN PUBLIC KEY-----\nMIIBIjAN\n' --json
 check_json "sec secrets config parser" 'd["ok"] is True and len(d["findings"])==3 and all(f["status"]=="CANDIDATE" and not f["validated"] for f in d["findings"]) and "banco de dados" in d["findings"][0]["description"] and "s3cr3tDbPass99" not in str(d)' kof sec secrets $'db_password = "s3cr3tDbPass99"\nsmtp_password = "smtpSecret88"\njwt_secret = "jwtSecret77"\n' --json
+mkdir -p "$TMP/artifacts"
+LAB_OPENAI_TOKEN="sk-""proj-AbCdEfGhIjKlMnOpQrStUvWxYz1234567890abcd"
+cat > "$TMP/artifacts/app.js" <<ART
+const api = "https://api.internal.local/v1";
+const token = "$LAB_OPENAI_TOKEN";
+document.body.innerHTML = location.hash;
+fetch("/api/v1/admin/users");
+ART
+cat > "$TMP/artifacts/config.json" <<'ART'
+{"services":{"auth":{"client_secret":"abc123SecretValueForLabTesting!"}},"debug":true,"cors":{"allow_origin":"*"},"jwt_secret_1":"PartOneSecretLab","jwt_secret_2":"PartTwoSecretLab"}
+ART
+check_json "sec review --json" 'd["ok"] is True and len(d["profiles"])==2 and len(d["secrets"])>=2 and len(d["indicators"])>=3 and all(s["status"]=="CANDIDATE" and not s["validated"] for s in d["secrets"]) and "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890abcd" not in str(d) and "abc123SecretValueForLabTesting!" not in str(d) and "PartOneSecretLab" not in str(d)' kof sec review cli-lab "$TMP/artifacts" --json
+check_json "sec artifact-graph --json" 'd["ok"] is True and d["project_id"]=="cli-lab" and d["node_count"]>=2 and d["edge_count"]>=1 and "PartOneSecretLab" not in str(d)' kof sec artifact-graph cli-lab --json
+check_json "sec artifact-eval --json" 'd["ok"] is True and d["cases"]>=10 and d["passed"]==d["cases"] and d["redaction_ok"]==d["redaction_checks"] and d["correlation_ok"]==d["correlation_checks"]' kof sec artifact-eval --json
+check "sec review markdown" 0 'Revisão de Artefatos' kof sec review cli-lab "$TMP/artifacts/app.js"
+check "manual overview" 0 'kof sec review' kof manual
+check "manual artifacts" 0 'ARTIFACT INTELLIGENCE' kof manual artifacts
+check_json "manual artifacts --json" 'd["ok"] is True and d["topic"]=="artifacts" and "ARTIFACT INTELLIGENCE" in d["manual"]' kof manual artifacts --json
+check "sec review --help" 0 'ARTIFACT INTELLIGENCE' kof sec review --help
+check "alias review --help" 0 'ARTIFACT INTELLIGENCE' kof review --help
+check "completion bash" 0 'kof_mind_complete' kof completion bash
+check "manual shinobi" 0 'SHINOBI MODE' kof manual shinobi
+check "sec shinobi help" 0 'SHINOBI MODE' kof sec shinobi help
+check "manual analysts" 0 'finding-reviewer' kof manual analysts
+check_json "sec ecosystem api-analyst" 'd["ok"] is True and d["analyst"]=="api-analyst" and d["autonomous"] is False and d["confirmed_vulnerability"] is False' kof sec ecosystem api-analyst '{"summary":"teste","api_operations":[{"method":"GET","path":"/admin"}]}' --json
+check_json "confidence-calibrator shortcut" 'd["ok"] is True and d["analyst"]=="confidence-calibrator" and d["autonomous"] is False and d["confirmed_vulnerability"] is False and "overconfidence" in str(d).lower()' kof confidence-calibrator 'vulnerabilidade confirmada 100% guaranteed' --json
+check_json "sec historical-analyst stdin" 'd["ok"] is True and d["analyst"]=="historical-analyst" and d["confirmed_vulnerability"] is False' bash -c 'printf "%s" "{\"history\":{\"changes\":[{\"change_type\":\"removed\"}]}}" | kof sec historical-analyst - --json'
+check "typo suggestion" 2 'kof sec' kof secu
+check_json "status shortcut --json" 'd["ok"] is True and d["project_id"]=="cli-lab"' kof status cli-lab --json
 check_json "sec sequence --json" 'd["ok"] is True and d["status"]=="INVESTIGATION_REQUIRED" and len(d["structured_findings"])>=1' kof sec seq $'GET /api/orders/1 401\nGET /api/orders/1 200' --json
 check_json "sec matrix --json" 'd["ok"] is True and d["status"]=="INVESTIGATION_REQUIRED" and d["structured_findings"][0]["priority"]=="P1"' kof sec matrix $'userA GET /api/orders/1 200\nuserB GET /api/orders/1 200' --json
 check_json "sec projects --json" 'd["ok"] is True and "cli-lab" in d["projects"]' kof sec projects --json

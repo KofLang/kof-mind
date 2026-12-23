@@ -1,5 +1,6 @@
 package kofmind.tools
 
+import kof.shell
 
 import kofmind.tools.ToolSpec
 
@@ -26,23 +27,19 @@ class FileSystemTool implements MindTool {
 
     String resolveInside(String p) {
         var clean = p.trim()
+        if (clean.startsWith("/")) {
+            return ""
+        }
         var normalized = normalizeSlashes(clean)
+        if (clean.length() > 0 && clean != "." && normalized.length() == 0) {
+            return ""
+        }
         var full = this.root + "/" + normalized
         // confinamento: resultado deve começar com root
         if (full.startsWith(this.root) == false) {
             return ""
         }
-        var parts = normalized.split("/")
-        var ups = 0
-        for (var seg in parts) {
-            if (seg == "..") {
-                ups = ups + 1
-            }
-        }
-        if (ups > 0) {
-            return ""
-        }
-        if (clean.startsWith("/")) {
+        if (pathHasSymlink(this.root, normalized)) {
             return ""
         }
         return full
@@ -164,4 +161,19 @@ test "filesystem confinado", "unit" {
     assert(del.ok == false, "delete sem confirm recusado")
     var del2 = tool.run(mapOf("action", "delete", "path", "nota.txt", "confirm", "true"))
     assert(del2.ok, "delete com confirm")
+}
+
+test "filesystem recusa symlink de arquivo e diretorio", "unit" {
+    var root = "/tmp/kofmind-fs-link-root-" + String.valueOf(time.now())
+    var outside = "/tmp/kofmind-fs-link-outside-" + String.valueOf(time.now()) + ".txt"
+    Directory(root).createDirectories()
+    File(outside).writeText("segredo externo")
+    shell.runWith(listOf("ln", "-s", outside, root + "/link.txt"), root, mapOf())
+    shell.runWith(listOf("ln", "-s", "/tmp", root + "/linkdir"), root, mapOf())
+    var tool = FileSystemTool(root)
+    assert(tool.run(mapOf("action", "read", "path", "link.txt")).ok == false, "symlink arquivo recusado")
+    assert(tool.run(mapOf("action", "write", "path", "linkdir/escape.txt", "content", "x")).ok == false, "symlink diretorio recusado")
+    assert(tool.run(mapOf("action", "write", "path", "ok.txt", "content", "ok")).ok, "arquivo regular permitido")
+    shell.runWith(listOf("rm", "-rf", root), "/tmp", mapOf())
+    File(outside).delete()
 }

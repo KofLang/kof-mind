@@ -208,7 +208,7 @@ class SecurityEngineeringEngine {
         var kbHits = this.kb.search(upper + " " + assessment.summary + " OWASP API security", "", 4)
         var cits: List<String> = listOf()
         for (var h in kbHits) {
-            cits.add("[kb:" + h.chunk.docId + "#" + h.chunk.section + "] " + h.chunk.sources + " (" + h.chunk.sourceUrls + ")")
+            cits.add(secKbCitation(h))
         }
         var report = assessment.report
         if (cits.size() > 0) {
@@ -289,7 +289,7 @@ class SecurityEngineeringEngine {
         var fbHits = this.searchRelevant(l, contextText + " " + upper + " OWASP API security", "", 4)
         var fbCits: List<String> = listOf()
         for (var h in fbHits) {
-            fbCits.add("[kb:" + h.chunk.docId + "#" + h.chunk.section + "] " + h.chunk.sources + " (" + h.chunk.sourceUrls + ")")
+            fbCits.add(secKbCitation(h))
         }
         var cits = r.citations
         if (fbCits.size() > 0) {
@@ -404,6 +404,45 @@ class SecurityEngineeringEngine {
         return r
     }
 
+    SecArtifactReviewResult reviewArtifacts(String projectId, List<SecArtifactInput> inputs) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = "artefatos"
+        }
+        var res = secRunArtifactReview(this.home, pid, inputs, this.kb)
+        this.learning(pid).rememberObservation("artifact-review", res.reviewId, res.summary,
+            "artefatos=" + String.valueOf(res.profiles.size()) + "; limitacoes=" + String.valueOf(res.limitations.size()),
+            "artifact-review", 0.7)
+        return res
+    }
+
+    SecArtifactReviewResult reviewArtifactText(String projectId, String name, String content, String declaredKind) {
+        var list: List<SecArtifactInput> = listOf()
+        list.add(SecArtifactInput(name, content, declaredKind))
+        return this.reviewArtifacts(projectId, list)
+    }
+
+    SecArtifactReviewResult reviewArtifactPaths(String projectId, List<String> paths) {
+        var list = secArtInputsFromPaths(paths)
+        return this.reviewArtifacts(projectId, list)
+    }
+
+    String artifactGraphReport(String projectId) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        return secArtifactGraphReport(this.home, pid)
+    }
+
+    String artifactGraphJson(String projectId) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        return secArtifactGraphJson(this.home, pid)
+    }
+
     String applyHardening(String projectId, String manifestPath) {
         var pid = secSafeId(projectId)
         var mOpt = secLoadManifest(this.home, pid, manifestPath)
@@ -465,6 +504,17 @@ class SecurityEngineeringEngine {
             listOf(), listOf(), listOf())
         return "Feedback registrado (" + fb.verdict + ") para " + fb.kind + ":" + fb.subject + " | "
             + l.feedbackSummary() + " | " + si.detail
+    }
+
+    // Feedback humano sobre item da fila de active learning de artefatos:
+    // preserva proveniencia (review/case) e, em false_positive, usa o fluxo
+    // existente de supressao/contradicao da memoria do projeto.
+    String recordArtifactFeedback(String projectId, String caseId, String verdict, String note) {
+        var cid = secClean(caseId, 120)
+        if (cid.length() == 0) {
+            return "ERRO: case_id de artefato obrigatorio"
+        }
+        return this.recordFeedback(projectId, "artifact-active", cid, verdict, note)
     }
 
     SecurityEngineStatus statusOf(String projectId) {
@@ -929,7 +979,15 @@ String securityReasoningJson(SecurityReasoningResult r) {
         + ",\"recommendations\":" + secJsonList(r.recommendations) + ",\"tests\":" + secJsonList(r.tests)
         + ",\"citations\":" + secJsonList(r.citations) + ",\"report\":\"" + secJsonEscape(r.report)
         + "\",\"evidence_state\":\"" + secJsonEscape(secREvidenceState(r))
-        + "\",\"structured_findings\":" + secStructuredFindingsJson(secStructureReasoning(r, "reasoning:" + r.mode)) + "}"
+        + "\",\"analysis_confidence\":" + String.valueOf(secRAnalysisConfidence(r))
+        + ",\"hypothesis_probability\":" + String.valueOf(secRHypothesisProbability(r))
+        + ",\"impact_level\":\"" + secRImpactLevel(r)
+        + "\",\"abstained\":" + secBool(secRAbstained(r))
+        + ",\"abstention_reason\":\"" + secJsonEscape(secRAbstentionReason(r))
+        + "\",\"favorable_evidence\":" + secJsonList(secRFavorableEvidence(r))
+        + ",\"contrary_evidence\":" + secJsonList(secRContraryEvidence(r))
+        + ",\"benign_alternatives\":" + secJsonList(secRBenignAlternatives(r))
+        + ",\"structured_findings\":" + secStructuredFindingsJson(secStructureReasoning(r, "reasoning:" + r.mode)) + "}"
 }
 
 String securityStatusJson(SecurityEngineStatus s) {

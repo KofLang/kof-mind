@@ -1,0 +1,561 @@
+package kofmind.security
+
+// Revisão de manifests/dependências e correlação com advisories locais.
+// Diferencia: versão exata + advisory conhecido (evidência forte, ainda
+// hipótese manual), faixa que pode resolver para versão vulnerável
+// (hipótese/insuficiente) e configuração suspeita (unpinned/external).
+
+record SecArtAdvisory(
+    String name,
+    String cve,
+    String fixedVersion,
+    String severity,
+    String summary,
+    String sourceUrl
+)
+
+List<SecArtAdvisory> secArtAdvisories() {
+    return listOf(
+        SecArtAdvisory("lodash", "CVE-2021-23337", "4.17.21", "high",
+            "Command injection via template/lodash.template options (versões anteriores a 4.17.21).",
+            "https://github.com/advisories/GHSA-35jh-r3h4-6jhm"),
+        SecArtAdvisory("lodash", "CVE-2020-8203", "4.17.19", "high",
+            "Prototype pollution em zipObjectDeep/merge patterns (versões anteriores a 4.17.19).",
+            "https://github.com/advisories/GHSA-p6mc-m468-83gw"),
+        SecArtAdvisory("minimist", "CVE-2021-44906", "1.2.6", "high",
+            "Prototype pollution em parsing de argumentos (versões anteriores a 1.2.6).",
+            "https://github.com/advisories/GHSA-xvch-5gv4-984h")
+    )
+}
+
+List<Int> secArtSemverParts(String version) {
+    var out: List<Int> = listOf()
+    if ((version == null)) {
+        return out
+    }
+    var v = version.trim()
+    while ((v.length() > 0)) {
+        var c = v.charAt(0)
+        if ((c == '^' || c == '~' || c == '=' || c == '>' || c == '<' || c == 'v' || c == 'V' || c == ' ')) {
+            v = v.substring(1)
+        } else {
+            break
+        }
+    }
+    var core = v
+    var plus = core.indexOf("+")
+    if ((plus >= 0)) {
+        core = core.substring(0, plus)
+    }
+    var dash = core.indexOf("-")
+    if ((dash >= 0)) {
+        core = core.substring(0, dash)
+    }
+    for (var part in core.split(".")) {
+        var num = ""
+        for (var ch in part.toCharArray()) {
+            var code = ch as Int
+            if ((code >= 48 && code <= 57)) {
+                num += String.valueOf(ch)
+            } else {
+                break
+            }
+        }
+        if ((num.length() == 0)) {
+            break
+        }
+        out.add(math.parseIntOrDefault(num, 0))
+    }
+    return out
+}
+
+Bool secArtVersionLess(String a, String b) {
+    var pa = secArtSemverParts(a)
+    var pb = secArtSemverParts(b)
+    if ((pa.size() == 0 || pb.size() == 0)) {
+        return false
+    }
+    var i = 0
+    while ((i < 3)) {
+        var x = 0
+        var y = 0
+        if ((i < pa.size())) {
+            x = pa[i]
+        }
+        if ((i < pb.size())) {
+            y = pb[i]
+        }
+        if ((x < y)) {
+            return true
+        }
+        if ((x > y)) {
+            return false
+        }
+        i = i + 1
+    }
+    var sa = a.toLowerCase()
+    var sb = b.toLowerCase()
+    var da = sa.indexOf("-")
+    var db = sb.indexOf("-")
+    if ((da >= 0 && db < 0)) {
+        return true
+    }
+    return false
+}
+
+Bool secArtVersionExact(String constraint) {
+    if ((constraint == null)) {
+        return false
+    }
+    var c = constraint.trim()
+    if ((c.length() == 0)) {
+        return false
+    }
+    var bad = listOf("^", "~", ">", "<", "=", "*", "x", "X", " ", "||", "latest", "git+", "http://", "https://", "file:", "workspace:")
+    for (var b in bad) {
+        if ((c.contains(b))) {
+            return false
+        }
+    }
+    var parts = secArtSemverParts(c)
+    return parts.size() >= 1
+}
+
+String secArtCleanVersion(String constraint) {
+    if ((constraint == null)) {
+        return ""
+    }
+    var s = constraint.trim()
+    while ((s.length() > 0)) {
+        var c = s.charAt(0)
+        if ((c == '^' || c == '~' || c == '=' || c == '>' || c == '<' || c == ' ' || c == 'v' || c == 'V')) {
+            s = s.substring(1)
+        } else {
+            break
+        }
+    }
+    var space = s.indexOf(" ")
+    if ((space >= 0)) {
+        s = s.substring(0, space)
+    }
+    return s
+}
+
+Bool secArtConstraintAllowsBelow(String constraint, String fixed) {
+    // Heurística conservadora para ranges: usa o limite inferior se simples.
+    var c = constraint.trim()
+    if ((c.length() == 0)) {
+        return false
+    }
+    if ((secArtVersionExact(c))) {
+        return secArtVersionLess(c, fixed)
+    }
+    var low = c
+    var caret = low.startsWith("^") || low.startsWith("~")
+    var gt = low.startsWith(">=") || low.startsWith(">")
+    if ((caret || gt)) {
+        low = secArtCleanVersion(low)
+        if ((secArtVersionLess(low, fixed))) {
+            return true
+        }
+    }
+    if ((c.startsWith("<") || c.startsWith("<="))) {
+        return false
+    }
+    if ((c.contains("*") || c.toLowerCase().contains("latest") || c.toLowerCase().contains("x"))) {
+        return true
+    }
+    var first = secArtSemverParts(c)
+    if ((first.size() >= 1 && secArtVersionLess(c, fixed))) {
+        return true
+    }
+    return false
+}
+
+void secArtAddDependency(SecArtifactSink sink, String name, String version, String constraint, String file, String kind, String sourceKind) {
+    var nm = secClean(secArtUnquote(name), 140)
+    if ((nm.length() == 0 || nm.length() > 120)) {
+        return
+    }
+    if ((nm.contains(" ") || nm.contains("\n") || nm.contains("\t"))) {
+        return
+    }
+    var v = secClean(secArtUnquote(version), 80)
+    var c = secClean(secArtUnquote(constraint), 100)
+    if ((sink.dependencies.size() >= secArtMaxDependencies())) {
+        sink.addLimitation("Limite de dependências atingido (" + String.valueOf(secArtMaxDependencies()) + "); lista truncada.")
+        return
+    }
+    sink.addDependency(SecArtifactDependency(nm, v, c, file, kind, sourceKind))
+    if ((kind == "npm" || kind == "pypi")) {
+        sink.addTechnology("Node.js")
+        if ((kind == "pypi")) {
+            sink.addTechnology("Python")
+        }
+    }
+    var lowC = c.toLowerCase()
+    if ((lowC.contains("http://") || lowC.startsWith("git+") || lowC.contains("git://") || lowC.startsWith("file:") || lowC.contains("github:"))) {
+        sink.addIndicator(secArtIndicator("unpinned_or_external_dependency",
+            "Dependência de origem externa/URL direta em manifest", file,
+            file + ":" + nm, secArtRedactEvidence(nm + " -> " + c, 180),
+            "Dependência aponta para URL/git/file sem pin de integridade; revisar supply chain e fixar versão/hash.",
+            "Constraint contém URL/git/file ou esquema inseguro.",
+            "Execução de código arbitrário/atualização não controlada no build/install.",
+            "Dependência interna controlada por commit fixo/espelho privado; confirmar.",
+            "manifest " + file + " declara " + nm + " com constraint " + c,
+            "Commit/hash fixado e origem confiável não observados.", "P3", "HYPOTHESIS", "HYPOTHESIS", 0.35, 0.72))
+    } else if (lowC == "*" || lowC == "latest" || lowC.contains(" || ") || (kind == "pypi" && c.length() == 0)) {
+        sink.addIndicator(secArtIndicator("unpinned_dependency",
+            "Dependência sem versão fixa/unpinned", file,
+            file + ":" + nm, secArtRedactEvidence(nm + " -> " + c, 180),
+            "Dependência sem pin pode resolver para versão futura incompatível ou vulnerável.",
+            "Constraint wildcard/latest/ausente.", "Build não reprodutível/supply chain.",
+            "Política de atualização controlada com lockfile; confirmar lock efetivo.",
+            "manifest " + file + " declara " + nm + " sem pin exato.",
+            "Lockfile e ambiente de instalação não verificados.", "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.3, 0.75))
+    }
+}
+
+void secArtScanPackageJson(SecArtifactSink sink, String raw, String file) {
+    sink.addTechnology("Node.js")
+    var jp = SecArtJsonParser(raw)
+    var leaves = jp.parse()
+    if (jp.ok() == false) {
+        sink.addLimitation(file + ": package.json parcial/inválido (" + jp.error + ")")
+    }
+    for (var kv in leaves) {
+        var p = kv.path
+        if ((p.startsWith("dependencies.") || p.startsWith("devDependencies.") || p.startsWith("peerDependencies.") || p.startsWith("optionalDependencies."))) {
+            var rest = p
+            var dot = rest.indexOf(".")
+            if ((dot >= 0)) {
+                rest = rest.substring(dot + 1)
+            }
+            secArtAddDependency(sink, rest, "", kv.value, file, "npm", "package.json")
+        }
+        if ((p.startsWith("scripts."))) {
+            var low = kv.value.toLowerCase()
+            if (((p.contains("install") || p.contains("preinstall") || p.contains("postinstall") || p.contains("prepare")) && (low.contains("curl ") || low.contains("wget ") || low.contains("eval(") || low.contains("node -e") || low.contains("bash -c") || low.contains("http://") || low.contains("https://")))) {
+                sink.addIndicator(secArtIndicator("suspicious_install_script", "Lifecycle script de instalação suspeito", file,
+                    file + ":" + p, secArtRedactEvidence(p + " = " + kv.value, 220),
+                    "Script de instalação/prepare baixa/executa conteúdo; revisar origem e integridade.",
+                    "Script npm de ciclo de vida com download/execução inline.",
+                    "Execução automática durante npm install em CI/desenvolvedor.",
+                    "Script legítimo de build/postinstall documentado; confirmar origem e revisão.",
+                    "Script " + p + " contém comando de download/execução.", "Conteúdo remoto e política de scripts não observados.",
+                    "P2", "HYPOTHESIS", "HYPOTHESIS", 0.48, 0.8))
+            }
+        }
+    }
+}
+
+void secArtScanPackageLock(SecArtifactSink sink, String raw, String file) {
+    sink.addTechnology("Node.js")
+    var jp = SecArtJsonParser(raw)
+    var leaves = jp.parse()
+    if (jp.ok() == false) {
+        sink.addLimitation(file + ": package-lock parcial/inválido (" + jp.error + ")")
+    }
+    for (var kv in leaves) {
+        var p = kv.path
+        if ((p.startsWith("packages.") && p.endsWith(".version"))) {
+            var mid = p.substring(9, p.length() - 8)
+            if ((mid.length() == 0)) {
+                continue
+            }
+            var nm = mid
+            var nmPos = mid.lastIndexOf("node_modules/")
+            if ((nmPos >= 0)) {
+                nm = mid.substring(nmPos + 13)
+            }
+            // remove sufixo de caminho aninhado se houver
+            if ((nm.length() > 0 && nm.startsWith("@") == false && nm.contains("/") && nm.contains("node_modules") == false)) {
+                var sl = nm.lastIndexOf("/")
+                if ((sl >= 0)) {
+                    nm = nm.substring(sl + 1)
+                }
+            }
+            if ((nm.length() > 0)) {
+                secArtAddDependency(sink, nm, kv.value, "", file, "npm-lock", "package-lock")
+            }
+        } else if (p.startsWith("dependencies.") && p.endsWith(".version")) {
+            var nm2 = p.substring(13, p.length() - 8)
+            var nested = nm2.indexOf(".dependencies.")
+            if ((nested >= 0)) {
+                continue
+            }
+            if ((nm2.length() > 0 && nm2.contains(".") == false)) {
+                secArtAddDependency(sink, nm2, kv.value, "", file, "npm-lock", "package-lock")
+            }
+        }
+    }
+}
+
+void secArtScanRequirementLine(SecArtifactSink sink, String rawLine, String file, Int lineNo, String kind, String sourceKind) {
+    var lineText = rawLine.trim()
+    if ((lineText.length() == 0)) {
+        return
+    }
+    var hashPos = lineText.indexOf("#")
+    if ((hashPos == 0)) {
+        return
+    }
+    if ((hashPos > 0)) {
+        lineText = lineText.substring(0, hashPos).trim()
+    }
+    if ((lineText.length() == 0)) {
+        return
+    }
+    var low = lineText.toLowerCase()
+    if ((lineText.startsWith("-"))) {
+        if ((low.startsWith("--index-url") || low.startsWith("--extra-index-url") || low.startsWith("-i "))) {
+            if ((low.contains("http://"))) {
+                sink.addIndicator(secArtIndicator("insecure_package_index", "Índice de pacotes via HTTP inseguro", file,
+                    file + ":linha " + String.valueOf(lineNo), secArtRedactEvidence(lineText, 180),
+                    "Instalação de dependências via índice HTTP sem TLS; revisar risco de MITM/supply chain.",
+                    "Opção de índice com URL http://.", "Pacote ou metadados podem ser adulterados em trânsito.",
+                    "Espelho local/controlado em laboratório; confirmar.", lineText, "Rede/espelho real e verificação de hash.",
+                    "P2", "HYPOTHESIS", "HYPOTHESIS", 0.5, 0.85))
+            }
+        }
+        if ((low.startsWith("-e ") || low.startsWith("--editable") || low.contains("git+"))) {
+            var spec = lineText
+            if ((low.startsWith("-e "))) {
+                spec = lineText.substring(3).trim()
+            }
+            secArtAddDependency(sink, secArtBaseName(spec), "", spec, file, kind, sourceKind)
+        }
+        return
+    }
+    // remove marker de ambiente após ';'
+    var semi = lineText.indexOf(";")
+    if ((semi >= 0)) {
+        lineText = lineText.substring(0, semi).trim()
+    }
+    var name = ""
+    var constraint = ""
+    var i = 0
+    while ((i < lineText.length())) {
+        var c = lineText.charAt(i)
+        var code = c as Int
+        var ok = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || c == '_' || c == '-' || c == '.' || c == '/'
+        if ((ok == false && (c == '@' && i == 0))) {
+            ok = true
+        }
+        if ((ok)) {
+            name += String.valueOf(c)
+            i = i + 1
+        } else {
+            break
+        }
+    }
+    if ((name.length() == 0)) {
+        return
+    }
+    constraint = lineText.substring(i).trim()
+    var version = ""
+    if ((constraint.startsWith("=="))) {
+        version = secArtCleanVersion(constraint.substring(2).trim())
+    } else if (constraint.startsWith("===")) {
+        version = secArtCleanVersion(constraint.substring(3).trim())
+    }
+    // spec com URL direta
+    if ((constraint.startsWith("@") && (constraint.contains("http://") || constraint.contains("https://") || constraint.contains("git+")))) {
+        constraint = name + constraint
+    }
+    secArtAddDependency(sink, name, version, constraint, file, kind, sourceKind)
+}
+
+void secArtScanRequirements(SecArtifactSink sink, String raw, String file) {
+    sink.addTechnology("Python")
+    var lines = secArtLines(raw)
+    var lineNo = 0
+    for (var lineText in lines) {
+        lineNo = lineNo + 1
+        secArtScanRequirementLine(sink, lineText, file, lineNo, "pypi", "requirements.txt")
+    }
+}
+
+void secArtScanPyproject(SecArtifactSink sink, String raw, String file) {
+    sink.addTechnology("Python")
+    var leaves = secArtParseToml(raw)
+    for (var kv in leaves) {
+        // dependencies em pyproject podem estar como array inline [..]; o
+        // parser TOML guarda o texto bruto do array; extraímos strings.
+        var p = kv.path.toLowerCase()
+        if ((p.endsWith(".dependencies") || p.endsWith("dependencies"))) {
+            var v = kv.value
+            if ((v.startsWith("["))) {
+                var lx = SecArtLexer(v, "python")
+                lx.scan()
+                for (var lit in lx.strings) {
+                    secArtScanRequirementLine(sink, lit.value, file, kv.line, "pypi", "pyproject.toml")
+                }
+            } else if (v.length() > 0 && v.startsWith("[") == false) {
+                secArtScanRequirementLine(sink, v, file, kv.line, "pypi", "pyproject.toml")
+            }
+        }
+        if ((p.contains("sources") && (kv.value.toLowerCase().contains("http://")))) {
+            sink.addIndicator(secArtIndicator("insecure_package_index", "Índice de pacotes HTTP em pyproject.toml", file,
+                file + ":" + kv.path, secArtRedactEvidence(kv.value, 160),
+                "Configuração de índice HTTP pode permitir adulteração de pacotes.", "URL http:// em configuração de índice.",
+                "Supply chain/MITM.", "Espelho local/controlado.", kv.value, "Origem/rede do índice.", "P2",
+                "HYPOTHESIS", "HYPOTHESIS", 0.48, 0.82))
+        }
+    }
+}
+
+void secArtScanGoMod(SecArtifactSink sink, String raw, String file) {
+    sink.addTechnology("Go")
+    var lines = secArtLines(raw)
+    var inRequire = false
+    var lineNo = 0
+    for (var lineText in lines) {
+        lineNo = lineNo + 1
+        var t = secArtStripSlashComment(lineText).trim()
+        if ((t.length() == 0)) {
+            continue
+        }
+        var low = t.toLowerCase()
+        if ((low.startsWith("require ("))) {
+            inRequire = true
+            continue
+        }
+        if ((inRequire)) {
+            if ((t.startsWith(")"))) {
+                inRequire = false
+                continue
+            }
+            var parts = t.split(" ")
+            if ((parts.length >= 2)) {
+                secArtAddDependency(sink, parts[0].trim(), parts[1].trim(), parts[1].trim(), file, "gomod", "go.mod")
+            }
+            continue
+        }
+        if ((low.startsWith("require "))) {
+            var rest = t.substring(8).trim()
+            var parts2 = rest.split(" ")
+            if ((parts2.length >= 2)) {
+                secArtAddDependency(sink, parts2[0].trim(), parts2[1].trim(), parts2[1].trim(), file, "gomod", "go.mod")
+            }
+        } else if (low.startsWith("replace ") || low.startsWith("replace (")) {
+            sink.addIndicator(secArtIndicator("dependency_replace_directive", "Diretiva replace em go.mod", file,
+                file + ":linha " + String.valueOf(lineNo), secArtRedactEvidence(t, 180),
+                "replace pode apontar módulo para caminho/URL local ou fork; revisar origem em build de produção.",
+                "Diretiva replace encontrada no go.mod.", "Uso de código não revisado/fork externo no build.",
+                "Replace interno/documentado para patch de segurança; confirmar.", t, "Destino do replace e revisão.",
+                "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.3, 0.75))
+        }
+    }
+}
+
+void secArtScanGoSum(SecArtifactSink sink, String raw, String file) {
+    var lines = secArtLines(raw)
+    for (var lineText in lines) {
+        var parts = lineText.trim().split(" ")
+        if ((parts.length >= 3)) {
+            secArtAddDependency(sink, parts[0].trim(), parts[1].trim(), parts[1].trim(), file, "go-lock", "go.sum")
+        }
+    }
+}
+
+void secArtScanDependencies(SecArtifactSink sink, String format, String raw, String file) {
+    if ((format == "package-json")) {
+        secArtScanPackageJson(sink, raw, file)
+    } else if (format == "package-lock") {
+        secArtScanPackageLock(sink, raw, file)
+    } else if (format == "requirements") {
+        secArtScanRequirements(sink, raw, file)
+    } else if (format == "pyproject") {
+        secArtScanPyproject(sink, raw, file)
+    } else if (format == "go-mod") {
+        secArtScanGoMod(sink, raw, file)
+    } else if (format == "go-sum") {
+        secArtScanGoSum(sink, raw, file)
+    }
+}
+
+Bool secArtHasResolvedSafeLock(SecArtifactSink sink, String name, String fixedVersion) {
+    for (var d in sink.dependencies) {
+        if (d.kind != "npm-lock" && d.kind != "go-lock" && d.kind != "gomod") {
+            continue
+        }
+        if (d.name.toLowerCase() == name.toLowerCase() && d.version.length() > 0 && secArtVersionExact(d.version)) {
+            if (secArtVersionLess(d.version, fixedVersion) == false) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+void secArtEvaluateDependencies(SecArtifactSink sink) {
+    var advisories = secArtAdvisories()
+    for (var dep in sink.dependencies) {
+        var isExact = dep.kind == "npm-lock" || dep.kind == "go-lock" || dep.kind == "gomod" || secArtVersionExact(dep.constraint) || dep.version.length() > 0
+        var resolved = dep.version
+        if ((resolved.length() == 0 && dep.constraint.length() > 0 && secArtVersionExact(dep.constraint))) {
+            resolved = secArtCleanVersion(dep.constraint)
+        }
+        for (var adv in advisories) {
+            if ((dep.name.toLowerCase() != adv.name.toLowerCase())) {
+                continue
+            }
+            if ((resolved.length() > 0 && secArtVersionExact(resolved))) {
+                if ((secArtVersionLess(resolved, adv.fixedVersion))) {
+                    var ev = dep.name + "@" + resolved + " < " + adv.fixedVersion + " [" + adv.cve + "]"
+                    sink.addIndicator(secArtIndicator("known_vulnerable_dependency",
+                        "Dependência em versão afetada por advisory conhecido: " + dep.name + " " + adv.cve,
+                        dep.manifestFile, dep.manifestFile + ":" + dep.name,
+                        ev + " | fonte: " + adv.sourceUrl,
+                        "A versão declarada/instalada de " + dep.name + " (" + resolved + ") é anterior à versão corrigida " + adv.fixedVersion + " para " + adv.cve + ".",
+                        "Correspondência entre nome+versão exata e advisory local documentado; ainda requer confirmação da fonte oficial e do ambiente.",
+                        "Dependência potencialmente vulnerável conforme advisory: " + adv.summary,
+                        "Backport de correção, versão não usada em runtime ou advisory não aplicável ao uso; confirmar na fonte oficial.",
+                        "Versão exata " + resolved + " + advisory " + adv.cve + " (" + adv.fixedVersion + " corrigido).",
+                        "Não foi verificado runtime/árvore de dependências nem o advisory em fonte online.",
+                        "P1", "HYPOTHESIS", "SUPPORTED_BY_EVIDENCE", 0.78, 0.9))
+                }
+            } else if (dep.constraint.length() > 0 && dep.kind != "npm-lock" && dep.kind != "go-lock" && dep.kind != "gomod") {
+                if (secArtConstraintAllowsBelow(dep.constraint, adv.fixedVersion) && secArtHasResolvedSafeLock(sink, dep.name, adv.fixedVersion) == false) {
+                    var ev2 = dep.name + " constraint '" + dep.constraint + "' pode resolver abaixo de " + adv.fixedVersion + " [" + adv.cve + "]"
+                    sink.addIndicator(secArtIndicator("potentially_vulnerable_dependency_range",
+                        "Faixa de dependência pode resolver para versão vulnerável: " + dep.name,
+                        dep.manifestFile, dep.manifestFile + ":" + dep.name,
+                        ev2, "A faixa declarada permite versão anterior à correção " + adv.fixedVersion + " para " + adv.cve + ".",
+                        "Faixa sem versão lockada/exata; advisory local corresponde ao pacote.",
+                        "Dependência pode resolver para versão vulnerável: " + adv.summary,
+                        "Lockfile pode fixar versão corrigida ou versão não usada; confirmar versão instalada.",
+                        "Faixa " + dep.constraint + " permite < " + adv.fixedVersion + ".",
+                        "Versão instalada/lockfile não analisados para esta dependência.", "P3", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.38, 0.7))
+                }
+            }
+        }
+    }
+}
+
+void secArtCorrelateDependencyManifests(SecArtifactSink sink) {
+    // Compara versão exata declarada em package.json com versão do package-lock.
+    for (var m in sink.dependencies) {
+        if ((m.kind != "npm" || secArtVersionExact(m.constraint) == false)) {
+            continue
+        }
+        var declared = secArtCleanVersion(m.constraint)
+        for (var l in sink.dependencies) {
+            if ((l.kind == "npm-lock" && l.name.toLowerCase() == m.name.toLowerCase() && l.version.length() > 0)) {
+                if ((secArtVersionExact(l.version) && l.version != declared)) {
+                    sink.addIndicator(secArtIndicator("manifest_lock_mismatch",
+                        "Versão declarada difere do lockfile: " + m.name, m.manifestFile,
+                        m.manifestFile + ":" + m.name,
+                        "manifest=" + declared + "; lock=" + l.version + " (" + l.manifestFile + ")",
+                        "Manifest e lockfile divergem para a mesma dependência; build pode usar versão diferente da revisada.",
+                        "Versão exata do manifest diferente da versão registrada no package-lock.",
+                        "Supply chain/reprodutibilidade e possível versão vulnerável diferente da esperada.",
+                        "Lockfile intencionalmente desatualizado para atualização controlada; confirmar política.",
+                        "manifest " + m.name + "=" + declared + ", lock=" + l.version,
+                        "Qual arquivo é usado no build e se o lock está versionado.", "P2", "HYPOTHESIS", "HYPOTHESIS", 0.45, 0.85))
+                }
+            }
+        }
+    }
+}

@@ -1,6 +1,5 @@
 package kofmind.core
 
-import kofmind.core.Text
 
 // TeachingEngine (missão conversacional, Fase E): modo de ensino real.
 //

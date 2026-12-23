@@ -1,6 +1,5 @@
 package kofmind.neural
 
-import kofmind.neural.Vec
 
 // GRU (Gated Recurrent Unit) em Kof puro, CPU:
 //   z = σ(Wz·x + Uz·h + bz)         (update gate)

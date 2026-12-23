@@ -1,13 +1,10 @@
 package kofmind.http
 
-import kofmind.core.DialogueEngine
-import kofmind.memory.MemoryStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
-import kofmind.tools.MemoryTool
-import kofmind.tools.FileSystemTool
-import kofmind.core.Reply
+import kofmind.security.*
+
+import kofmind.core.*
+import kofmind.memory.*
+import kofmind.tools.*
 
 // API HTTP opcional (kof.web, JVM): POST /chat {"message": "..."} -> {"reply": "...", "intent": "..."}
 // GET /health -> {"ok": true, "memoria": N}
@@ -153,6 +150,7 @@ class SessionTable {
         reg.register(MemoryTool(store))
         reg.register(FileSystemTool(dir + "/files"))
         var eng = DialogueEngine(store, reg, AuditLog(dir), key)
+        eng.useSecurity(SecurityEngineeringEngine(this.base.memory.dirPath))
         this.engines.put(key, eng)
         return eng
     }
@@ -166,6 +164,7 @@ class SessionTable {
 // opcional; o engine base é usado apenas para derivar os engines de sessão.
 void serveApi(String host, Int port, DialogueEngine defaultEngine) {
     var sessions = SessionTable(defaultEngine)
+    var secEngine = SecurityEngineeringEngine(defaultEngine.memory.dirPath)
     var app = web.app()
     app.get("/health") {
         return healthJson(defaultEngine.memory.count(), defaultEngine.tools.all().size())
@@ -193,9 +192,10 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         if (authorized() == false) {
             return status(401, "{\"error\":\"unauthorized\"}")
         }
-        var q = param("q")
-        if (q == null) {
-            q = ""
+        var q = ""
+        var qRaw = query("q")
+        if (qRaw != null) {
+            q = qRaw
         }
         var sessHeader = header("x-session")
         var sessKey = ""
@@ -212,6 +212,253 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
             return "{\"items\":[]}"
         }
         return "{\"items\":\"" + jsonEscape(out) + "\"}"
+    }
+    app.get("/security/health") {
+        return "{\"ok\":true,\"engine\":\"kof-mind-security\"}"
+    }
+    app.get("/security/status") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var project = ""
+        var pRaw = query("project")
+        if (pRaw != null) {
+            project = pRaw
+        }
+        var st = secEngine.statusOf(project)
+        return securityStatusJson(st)
+    }
+    app.get("/security/knowledge") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var q = ""
+        var qRaw = query("q")
+        if (qRaw != null) {
+            q = qRaw
+        }
+        var dom = ""
+        var dRaw = query("domain")
+        if (dRaw != null) {
+            dom = dRaw
+        }
+        var limitRaw = ""
+        var lRaw = query("limit")
+        if (lRaw != null) {
+            limitRaw = lRaw
+        }
+        var limit = securityLimit(limitRaw)
+        var kb = secEngine.knowledge()
+        var hits = kb.search(q, dom, limit)
+        return securityKnowledgeJson(hits, kb.docCount(), kb.chunkCount())
+    }
+    app.post("/security/analyze") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        return securityAnalyzeResponse(secEngine, body())
+    }
+    app.post("/security/differential") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var raw = body()
+        var la = secJsonField(raw, "label_a")
+        var lb = secJsonField(raw, "label_b")
+        if (la.length() == 0) {
+            la = "A"
+        }
+        if (lb.length() == 0) {
+            lb = "B"
+        }
+        var rr = secEngine.differential(la, secJsonField(raw, "a"), lb, secJsonField(raw, "b"))
+        return securityReasoningJson(rr)
+    }
+    app.post("/security/feedback") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        return securityFeedbackResponse(secEngine, body())
+    }
+    app.post("/security/secrets") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var raw = body()
+        var project = secJsonField(raw, "project_id")
+        if (project.length() == 0) {
+            project = secEngine.defaultProject()
+        }
+        var asset = secJsonField(raw, "asset")
+        if (asset.length() == 0) {
+            asset = "contexto"
+        }
+        var textInput = secJsonField(raw, "text")
+        if (textInput.length() == 0) {
+            textInput = secJsonField(raw, "context")
+        }
+        var sr = secEngine.scanSecrets(project, textInput, asset)
+        return secSecretFindingsJson(sr)
+    }
+    app.post("/security/sequence") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var raw = body()
+        var project = secJsonField(raw, "project_id")
+        if (project.length() == 0) {
+            project = secEngine.defaultProject()
+        }
+        var transcript = secJsonField(raw, "transcript")
+        if (transcript.length() == 0) {
+            transcript = secJsonField(raw, "context")
+        }
+        return securityReasoningJson(secEngine.analyzeSequence(project, transcript))
+    }
+    app.post("/security/matrix") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var raw = body()
+        var project = secJsonField(raw, "project_id")
+        if (project.length() == 0) {
+            project = secEngine.defaultProject()
+        }
+        var matrix = secJsonField(raw, "matrix")
+        if (matrix.length() == 0) {
+            matrix = secJsonField(raw, "context")
+        }
+        return securityReasoningJson(secEngine.analyzeAuthorizationMatrix(project, matrix))
+    }
+    app.post("/security/jwt") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var raw = body()
+        var token = secJsonField(raw, "token")
+        return securityReasoningJson(secEngine.analyzeJwt(token))
+    }
+    app.post("/security/evaluate") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        return securityEvaluationJson(secEngine.evaluate())
+    }
+    app.get("/security/evaluation") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var latest = secLatestEvaluationJson(secEngine.home)
+        if (latest.length() == 0) {
+            return "{\"ok\":true,\"available\":false}"
+        }
+        return latest
+    }
+    app.get("/security/evaluations") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var limitRaw = query("limit")
+        var lim = 10
+        if (limitRaw != null && limitRaw.trim().length() > 0) {
+            lim = math.parseIntOrDefault(limitRaw.trim(), 10)
+        }
+        return secEvaluationHistoryJson(secEngine.home, lim)
+    }
+    app.post("/security/benchmark") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var rep = secEngine.runBenchmark()
+        var passed = rep.contains("RESULTADO: PASS")
+        return "{\"ok\":" + secBool(passed) + ",\"available\":true,\"result\":\"" + secRPick(passed, "PASS", "FAIL")
+            + "\",\"report\":\"" + secJsonEscape(rep) + "\"}"
+    }
+    app.get("/security/policy/history") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        return "{\"ok\":true,\"summary\":\"" + secJsonEscape(secEngine.policySummary())
+            + "\",\"history\":\"" + secJsonEscape(secEngine.selfTrainer().policy.historySummary(20)) + "\"}"
+    }
+    app.post("/security/policy/rollback") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var raw = body()
+        var version = secJsonRawNum(raw, "version")
+        if (version <= 0) {
+            return status(400, "{\"ok\":false,\"error\":\"version invalida\"}")
+        }
+        var okRb = secEngine.selfTrainer().policy.rollbackTo(version)
+        if (okRb == false) {
+            return status(404, "{\"ok\":false,\"error\":\"snapshot nao encontrado\"}")
+        }
+        secEngine.selfTrainer().policy.persist()
+        return "{\"ok\":true,\"rollback_to\":" + String.valueOf(version) + ",\"summary\":\"" + secJsonEscape(secEngine.policySummary()) + "\"}"
+    }
+    app.post("/security/train") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var raw = body()
+        var project = secJsonField(raw, "project_id")
+        if (project.length() == 0) {
+            project = secEngine.defaultProject()
+        }
+        return securitySelfImproveJson(secEngine.trainNow(project))
+    }
+    app.post("/security/research") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var raw = body()
+        var project = secJsonField(raw, "project_id")
+        if (project.length() == 0) {
+            project = secEngine.defaultProject()
+        }
+        var topic = secJsonField(raw, "topic")
+        var force = secJsonBool(raw, "force")
+        return securitySelfImproveJson(secEngine.researchNow(project, topic, force))
+    }
+    app.post("/security/finetune") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var raw = body()
+        var project = secJsonField(raw, "project_id")
+        if (project.length() == 0) {
+            project = secEngine.defaultProject()
+        }
+        var version = secJsonField(raw, "version")
+        if (version.length() == 0) {
+            version = "v1"
+        }
+        var pipe = SecurityFinetunePipeline(secEngine.home)
+        var msg = pipe.buildDataset(project, version, secEngine.learning(project))
+        return "{\"ok\":true,\"message\":\"" + secJsonEscape(msg) + "\"}"
+    }
+    app.get("/security/report") {
+        if (authorized() == false) {
+            return status(401, "{\"error\":\"unauthorized\"}")
+        }
+        var project = ""
+        var pRaw = query("project")
+        if (pRaw != null) {
+            project = pRaw
+        }
+        var kind = "technical"
+        var kRaw = query("kind")
+        if (kRaw != null && kRaw.length() > 0) {
+            kind = kRaw
+        }
+        var report = ""
+        if (kind == "executive" || kind == "executivo") {
+            report = secEngine.executiveReport(project)
+        } else {
+            report = secEngine.technicalReport(project, "")
+        }
+        return "{\"ok\":true,\"project_id\":\"" + secJsonEscape(secSafeId(project)) + "\",\"kind\":\"" + secJsonEscape(kind) + "\",\"report\":\"" + secJsonEscape(report) + "\"}"
     }
     var authNote = "aberta"
     if (expectedToken().length() > 0) {
@@ -245,4 +492,88 @@ test "json de resposta é válido", "unit" {
     assert(j.contains("\\\"b\\\""), "escape")
     assert(j.contains("\\n"), "newline")
     assert(j.startsWith("{"), "objeto")
+}
+
+
+// ---- helpers das rotas de segurança ----
+Int securityLimit(String raw) {
+    if (raw == null || raw.trim().length() == 0) {
+        return 4
+    }
+    var n = math.parseIntOrDefault(raw, 4)
+    if (n < 1) {
+        n = 1
+    }
+    if (n > 20) {
+        n = 20
+    }
+    return n
+}
+
+String securityAnalyzeResponse(SecurityEngineeringEngine secEngine, String raw) {
+    var project = secJsonField(raw, "project_id")
+    if (project.length() == 0) {
+        project = secEngine.defaultProject()
+    }
+    var mode = secJsonField(raw, "mode")
+    if (mode.length() == 0) {
+        mode = "RED_TEAM"
+    }
+    var context = secJsonField(raw, "context")
+    if (context.trim().length() > 0) {
+        var res = secEngine.analyzeContext(project, mode, context)
+        return securityResultJson(res)
+    }
+    var manifest = secJsonField(raw, "manifest")
+    var res2 = secEngine.analyzeLab(project, mode, manifest)
+    return securityResultJson(res2)
+}
+
+String securityFeedbackResponse(SecurityEngineeringEngine secEngine, String raw) {
+    var project = secJsonField(raw, "project_id")
+    if (project.length() == 0) {
+        project = "global"
+    }
+    var verdict = secJsonField(raw, "verdict")
+    var kind = secJsonField(raw, "kind")
+    var subject = secJsonField(raw, "subject")
+    var note = secJsonField(raw, "note")
+    var signature = secJsonField(raw, "signature")
+    var reason = secJsonField(raw, "reason")
+    var claim = secJsonField(raw, "claim")
+    var evidence = secJsonField(raw, "evidence")
+    var msg = ""
+    if (verdict == "false_positive" || (signature.length() > 0 && verdict.length() == 0)) {
+        if (reason.length() == 0) {
+            reason = note
+        }
+        if (reason.length() == 0) {
+            reason = "marcado como falso positivo via API"
+        }
+        if (claim.length() == 0) {
+            claim = subject
+        }
+        if (kind.length() > 0 && subject.length() == 0) {
+            signature = kind
+        }
+        msg = secEngine.markFalsePositive(project, signature, claim, reason, evidence)
+    } else {
+        if (kind.length() == 0) {
+            kind = "recommendation"
+        }
+        msg = secEngine.recordFeedback(project, kind, subject, verdict, note)
+    }
+    return securityFeedbackJson(true, msg, project)
+}
+
+
+String securityQueryOr(String key, String def) {
+    var v = query(key)
+    if (v == null) {
+        return def
+    }
+    if (v.length() == 0) {
+        return def
+    }
+    return v
 }

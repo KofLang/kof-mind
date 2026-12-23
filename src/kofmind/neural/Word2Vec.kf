@@ -1,8 +1,6 @@
 package kofmind.neural
 
-import kofmind.neural.Vec
-import kofmind.neural.Vocab
-import kofmind.core.Text
+import kofmind.core.*
 
 // Word2Vec skip-gram com negative sampling:
 //   para cada palavra central w com contexto c, maximiza σ(v_c · u_w) e

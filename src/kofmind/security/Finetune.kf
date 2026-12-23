@@ -1,0 +1,175 @@
+package kofmind.security
+
+
+// Pipeline opcional de fine-tuning (kof.md / missão §8.4). Não treina nem
+// troca modelo automaticamente: coleta exemplos aprovados/confirmados,
+// sanitiza segredos, deduplica, versiona dataset com splits treino/avaliacao,
+// registra proveniência e exige promoção manual com comparação sem regressão.
+
+record SecurityTrainingExample(
+    String id,
+    String kind,
+    String input,
+    String output,
+    String source,
+    String createdAt
+)
+
+String secFtRedactLine(String line) {
+    var low = line.toLowerCase()
+    var sensitive = listOf("password", "passwd", "secret", "token", "authorization", "cookie", "api_key", "apikey", "credential")
+    var hit = false
+    for (var k in sensitive) {
+        if (low.contains(k)) {
+            hit = true
+        }
+    }
+    if (hit) {
+        // remove conteúdo potencialmente sensível: mantém apenas o marcador
+        return "[REDACTED sensitive line: " + secSanitizeText(line.substring(0, math.min(24, line.length())), 24) + "]"
+    }
+    // JWT-ish (eyJ...) com dois pontos: redige a linha inteira
+    if (low.contains("eyj") && low.contains(".") && low.contains("..")) {
+        return "[REDACTED jwt-like token]"
+    }
+    return secSanitizeText(line, 600)
+}
+
+String secFtSanitize(String text) {
+    var out = ""
+    for (var ln in text.split("\n")) {
+        var cleaned = secFtRedactLine(ln.trim())
+        if (cleaned.length() > 0) {
+            if (out.length() > 0) {
+                out += " | "
+            }
+            out += cleaned
+        }
+    }
+    return secSanitizeText(out, 900)
+}
+
+String secFtExampleLine(SecurityTrainingExample e) {
+    return "{\"id\":\"" + secJsonEscape(e.id) + "\",\"kind\":\"" + secJsonEscape(e.kind) + "\",\"input\":\""
+        + secJsonEscape(e.input) + "\",\"output\":\"" + secJsonEscape(e.output) + "\",\"source\":\""
+        + secJsonEscape(e.source) + "\",\"sanitized\":true,\"created_at\":\"" + secJsonEscape(e.createdAt) + "\"}"
+}
+
+class SecurityFinetunePipeline {
+    String home
+    SecurityKnowledgeBase kb
+
+    constructor(String home) {
+        this.home = home
+        this.kb = SecurityKnowledgeBase("knowledge")
+    }
+
+    List<SecurityTrainingExample> collectExamples(SecurityLearningEngine learning, String projectId) {
+        var out: List<SecurityTrainingExample> = listOf()
+        var seen: List<String> = listOf()
+        // 1) achados CONFIRMADOS (nunca hipóteses/falsos positivos)
+        for (var v in learning.vulnerabilities) {
+            if (v.state != "CONFIRMED") {
+                continue
+            }
+            var input = secFtSanitize("Projeto=" + projectId + "; ativo=" + v.asset + "; local=" + v.location + "; categoria=" + v.category)
+            var output = secFtSanitize("Achado confirmado: " + v.title + "; hipotese=" + v.hypothesis + "; evidencia=" + v.evidence + "; reproducao=" + v.reproducibility + "; recomendacao=" + v.recommendation)
+            var key = input + "||" + output
+            if (seen.contains(key) == false) {
+                seen.add(key)
+                out.add(SecurityTrainingExample(secNewId("ft"), "confirmed_finding", input, output, "kofmind:security:" + projectId, secNowStamp()))
+            }
+        }
+        // 2) remediações validadas
+        for (var r in learning.remediations) {
+            if (r.validated == false) {
+                continue
+            }
+            var input2 = secFtSanitize("Remediacao de " + r.vulnerabilityId + " no projeto " + projectId)
+            var output2 = secFtSanitize("Causa raiz=" + r.rootCause + "; mudanca=" + r.changeSummary + "; testes=" + r.testsRun + "; reteste=" + r.retestOutcome)
+            var key2 = input2 + "||" + output2
+            if (seen.contains(key2) == false) {
+                seen.add(key2)
+                out.add(SecurityTrainingExample(secNewId("ft"), "validated_remediation", input2, output2, "kofmind:remediation:" + projectId, secNowStamp()))
+            }
+        }
+        // 3) feedback positivo explícito
+        for (var fb in learning.feedbacks) {
+            if (fb.verdict != "helpful" && fb.verdict != "accepted") {
+                continue
+            }
+            var input3 = secFtSanitize("Feedback " + fb.kind + " sobre " + fb.subject + " (" + projectId + ")")
+            var output3 = secFtSanitize("Conduta aprovada pelo usuario: " + fb.verdict + "; nota=" + fb.note)
+            var key3 = input3 + "||" + output3
+            if (seen.contains(key3) == false) {
+                seen.add(key3)
+                out.add(SecurityTrainingExample(secNewId("ft"), "approved_feedback", input3, output3, "kofmind:feedback:" + projectId, secNowStamp()))
+            }
+        }
+        return out
+    }
+
+    String buildDataset(String projectId, String version, SecurityLearningEngine learning) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            return "project_id invalido"
+        }
+        var ver = secSafeId(version)
+        if (ver.length() == 0) {
+            ver = "v1"
+        }
+        var dir = this.home + "/security/finetune/" + pid + "/" + ver
+        Directory(dir).createDirectories()
+        var examples = this.collectExamples(learning, pid)
+        if (examples.size() == 0) {
+            var emptyManifest = "{\"project_id\":\"" + secJsonEscape(pid) + "\",\"version\":\"" + secJsonEscape(ver) + "\",\"examples\":0,\"status\":\"insufficient_examples\",\"note\":\"Nenhum exemplo aprovado/confirmado; nenhum treinamento e iniciado.\"}"
+            secWriteFile(dir + "/manifest.json", emptyManifest)
+            return "Dataset " + pid + "/" + ver + " vazio: sem exemplos aprovados (confirmados/remediacoes/feedback positivo). Nenhum treinamento ou substituicao de modelo foi feito."
+        }
+        var trainLines: List<String> = listOf()
+        var evalLines: List<String> = listOf()
+        var i = 0
+        while (i < examples.size()) {
+            var line = secFtExampleLine(examples[i])
+            if (i % 5 == 0) {
+                evalLines.add(line)
+            } else {
+                trainLines.add(line)
+            }
+            i = i + 1
+        }
+        var trainPath = dir + "/train.jsonl"
+        var evalPath = dir + "/eval.jsonl"
+        secWriteFile(trainPath, secJoin(trainLines, "\n") + "\n")
+        secWriteFile(evalPath, secJoin(evalLines, "\n") + "\n")
+        var manifest = "{\"id\":\"" + secJsonEscape(secNewId("ds")) + "\",\"project_id\":\"" + secJsonEscape(pid)
+            + "\",\"version\":\"" + secJsonEscape(ver) + "\",\"examples\":" + String.valueOf(examples.size())
+            + ",\"train\":" + String.valueOf(trainLines.size()) + ",\"eval\":" + String.valueOf(evalLines.size())
+            + ",\"sanitized\":true,\"status\":\"ready_for_review\",\"model_promotion\":\"manual_required\""
+            + ",\"created_at\":\"" + secJsonEscape(secNowStamp()) + "\",\"provenance\":\"kofmind:security:" + secJsonEscape(pid)
+            + "; approved_only=confirmed,validated_remediation,helpful_feedback\"}"
+        secWriteFile(dir + "/manifest.json", manifest)
+        learning.recordEvaluation("finetune-dataset", "ready", "dataset=" + pid + "/" + ver + " examples=" + String.valueOf(examples.size()))
+        return "Dataset versionado criado: " + dir + "\n"
+            + "Exemplos: " + String.valueOf(examples.size()) + " (treino=" + String.valueOf(trainLines.size())
+            + ", avaliacao=" + String.valueOf(evalLines.size()) + ")\n"
+            + "Sanitizado: true; proveniencia registrada; status=ready_for_review; promocao de modelo=manual_required.\n"
+            + "Nenhum treinamento foi executado automaticamente. Para treinar externamente, use os arquivos train/eval e avalie antes/depois com promoteModel."
+    }
+
+    // Promoção controlada: nunca automática; exige aprovador explícito, melhoria
+    // mensurável e zero regressões.
+    String promoteModel(String currentVersion, String candidateVersion, Double scoreBefore, Double scoreAfter, Int regressions, String approvedBy) {
+        if (approvedBy == null || approvedBy.trim().length() == 0) {
+            return "REJECTED: promocao exige aprovacao explicita (approvedBy). Modelo atual mantido (" + currentVersion + ")."
+        }
+        if (regressions > 0) {
+            return "REJECTED: candidato " + candidateVersion + " apresentou " + String.valueOf(regressions) + " regressao(oes). Modelo atual mantido (" + currentVersion + ")."
+        }
+        if (scoreAfter <= scoreBefore) {
+            return "REJECTED: candidato " + candidateVersion + " nao melhorou a avaliacao (" + String.valueOf(scoreBefore) + " -> " + String.valueOf(scoreAfter) + "). Modelo atual mantido (" + currentVersion + ")."
+        }
+        return "APPROVED: promocao autorizada por " + approvedBy.trim() + " (" + currentVersion + " -> " + candidateVersion + ", score "
+            + String.valueOf(scoreBefore) + " -> " + String.valueOf(scoreAfter) + ", 0 regressoes). Rollback deve manter a versao anterior."
+    }
+}

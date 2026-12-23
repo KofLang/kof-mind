@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: |
+          bash -n bin/kof
+          bash -n scripts/install-cli.sh
+          bash -n scripts/test-cli.sh
+          bash -n scripts/maintenance.sh
+          bash -n scripts/test-all.sh
+      - name: Knowledge base and docs integrity
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path('.')
+          idx = root / 'knowledge/index.jsonl'
+          ids = set()
+          for line in idx.read_text().splitlines():
+              if not line.strip():
+                  continue
+              d = json.loads(line)
+              for k in ('id','domain','path','title','sources','source_urls','license','version','indexed_at','reliability'):
+                  assert d.get(k), f'{d.get("id")}: campo {k} vazio'
+              assert (root / 'knowledge' / d['path']).is_file(), f'doc ausente: {d["path"]}'
+              assert d['id'] not in ids, f'id duplicado: {d["id"]}'
+              ids.add(d['id'])
+          for f in ('docs/EVOLUTION_LOG.md', 'docs/CLI_REFERENCE.md', 'docs/architecture.md', 'docs/kof-security-2026-12.md'):
+              assert (root / f).is_file(), f'doc ausente: {f}'
+          print(f'KB ok: {len(ids)} documentos com metadados e arquivos presentes')
+          PY
+      - name: Maintenance dry-run self-test
+        run: |
+          TMP="$(mktemp -d)"
+          mkdir -p "$TMP/home/security/self"
+          seq 1 20 > "$TMP/home/security/self/usage.jsonl"
+          ./scripts/maintenance.sh --home "$TMP/home" --max-lines 5 --tmp-root "$TMP/empty" --json > "$TMP/out.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["mode"]=="dry-run" and d["rotated"]==1 and d["freed_lines"]==15, d' "$TMP/out.json"
+          test "$(wc -l < "$TMP/home/security/self/usage.jsonl")" -eq 20
+          rm -rf "$TMP"
+      - name: Kof-Mind runtime suite (when Kof runtime is provided)
+        run: |
+          if command -v kof >/dev/null 2>&1 && [ -f kof.toml ]; then
+            KOFMIND_HOME="$(mktemp -d)" KOFMIND_RESEARCH=0 ./scripts/test-all.sh --quick --skip-e2e --skip-smoke
+          else
+            echo "::notice::Runtime Kof 0.8.1 não disponível neste runner; suíte Kof/CLI completa roda localmente via scripts/test-all.sh e scripts/test-cli.sh"
+          fi

@@ -124,3 +124,87 @@ Sondas executadas de verdade com `~/Kof4j/bin/kof run` / `kof test`:
 ~/Kof4j/bin/kof test src/kofmind --tests-only   # suíte
 ~/Kof4j/bin/kof run src/kofmind/cli/Main.kf     # REPL
 ```
+
+## Especialização de segurança (22/12/2026)
+
+- `src/kofmind/security/`: `Models`, `Support`, `Manifest` (manifesto de
+  autorização + `DestructiveTestController`), `KnowledgeBase` (RAG local
+  híbrido com citações e metadados), `Knowledge` (`SecurityLearningEngine`
+  por projeto, estados de evidência, FP suppression, remediação validada,
+  feedback), `Reasoning` (diferencial/endpoint/JWT/contexto), `Analysis`
+  (modos do laboratório autorizado com harness Node), `Engine`
+  (`SecurityEngineeringEngine`, relatórios, RPC JSON), `Finetune` (dataset
+  sanitizado/versionado + promoção manual), `SelfImprove` (política logística
+  treinada a cada uso + pesquisa MITRE CWE/Wikipédia com cache e KB aprendida)
+  e `Benchmark`.
+- O HEXRA Recon consome `/security/*` e inicia o Kof-Mind automaticamente
+  quando necessário (`internal/intelligence/kofmind` no HEXRA), sem exigir
+  servidor manual nem runtimes Ollama/OpenAI.
+- `knowledge/` — 36 documentos autorais (Ciclo 3) com referências OWASP/CWE/RFC/
+  metodologias, `index.jsonl` com fonte, URL, licença, versão, data de
+  indexação e confiabilidade.
+- `labs/disposable-vulnapp/` — primeiro laboratório descartável (Node.js
+  loopback, manifesto, 6 falhas plantadas, candidato ruidoso, harness
+  `scripts/verify.js` e regressão `scripts/legit_test.js`).
+- Integração no núcleo: `DialogueEngine.useSecurity/respond` (linguagem
+  natural), CLI `--security`, API HTTP `/security/*` (sessão/token existentes),
+  `kof.toml` para resolução da raiz `src` no Kof 0.8.1.
+- Ver `docs/kof-security-2026-12.md` para auditoria, decisões e números.
+
+
+---
+
+## Ciclo 2 — novos componentes (22/12/2026)
+
+- `SecretIntel.kf` — Secret Intelligence passivo (chaves privadas, cloud, tokens,
+  JWT, URL creds, atribuições genéricas), redação obrigatória, distinção
+  público×privado/placeholder, `CANDIDATE` sem validação.
+- `StructuredFindings.kf` — achados estruturados com os 13 campos da diretriz
+  (categoria, ativo, evidência, descrição, hipótese, impacto, confiança,
+  informação faltante, validação manual, ferramentas, sintaxe, prioridade,
+  status) e Investigation Assistant.
+- `ConfidenceCalibration.kf` — Brier/ECE, bins de confiabilidade, abstenção e
+  métricas por classe; usado na avaliação, não altera a política do usuário.
+- `Reasoning.kf` — parser JSON recursivo por caminhos, headers duplicados,
+  multipart/binário, decodificação profunda, novos sinais (XXE/open redirect/
+  upload/GraphQL/WebSocket/cache), sequência de requisições e matriz de
+  autorização multi-identidade.
+- `Eval.kf` — avaliação v2 balanceada, holdout, per-class, calibração, histórico
+  comparativo/regressão, labs locais (SKIP), Secret Intelligence + redação.
+- `SelfImprove.kf` — política 80d retrocompatível, holdout rotativo, snapshots
+  versionados, rollback manual, histórico; cache de pesquisa com TTL.
+- `KnowledgeBase.kf`/`Knowledge.kf` — confiabilidade/dedup por hash, dedup
+  semântica/hipóteses, decay/TTL, resolução de contradições.
+- KB: 32 documentos / 131 chunks (novos: Secret Intelligence e Investigation
+  Assistant). Documento de diretriz: `docs/DIRETRIZ_ARQUITETURAL-KOF-MIND.md`.
+- HTTP: novas rotas `/security/secrets|sequence|matrix|jwt|evaluate|evaluation|
+  benchmark|policy/history|policy/rollback`; status com campos de qualidade.
+- HEXRA: cliente/Registry/Status/CLI/backend/GUI (aba Kof-Mind); fronteira de
+  responsabilidade preservada (sem ações ativas).
+
+---
+
+## Ciclo 3 — Lab Training e calibração (23/12/2026)
+
+- `scripts/lab_training/run_labs.py`: runner paralelo seguro por portas, estado
+  JSONL sanitizado (`docs/lab_training_state.jsonl`), cleanup obrigatório,
+  exclusão de `85_protobuf` externo.
+- `scripts/lab_training/build_training_data.py` + `build_docs.py`: geram
+  dataset (66 casos, splits estritos por lab) e docs persistentes
+  (`LAB_TRAINING_INVENTORY.md`, `LAB_TRAINING_PROGRESS.md`,
+  `TRAINING_DATASETS.md`).
+- `LabTrainingData.kf`: casos sanitizados com procedência/`expectedPositive`;
+  `Eval.kf` integra `secLabCasesBySplit("calibration")` ao `SecCalibrator`,
+  `secLabCasesBySplit("holdout")` à avaliação independente, `train` à política
+  e expõe `calibration`/`lab_training` no JSON e `secEvaluationHistoryJson`.
+- `ConfidenceCalibration.kf`: `SecCalibrator` Platt com regularização leve;
+  métricas brutas × calibradas em autoral e holdout de labs.
+- `SecretIntel.kf`: Secret Intelligence v3 (parser de configs, serviço,
+  Base64/hex sem conteúdo, metadados públicos ignorados).
+- `Reasoning.kf`/`Eval.kf`: redução de FP (`chatbot`/`mass assignment`/RFI
+  labels), `structured_findings` também em `/security/analyze` e rota
+  `/security/evaluations`; KB **36 docs/149 chunks**.
+- HEXRA: `integrations.KofMindClient` + Registry para `SecuritySecrets`/
+  `SecurityEvaluations`, `StructuredFinding` em `Analysis`, rotas backend
+  `/api/intelligence/secrets|evaluations`, CLI `secrets|history`, GUI com
+  calibração/histórico/secret scan/achados estruturados.

@@ -1,8 +1,8 @@
 package kofmind.learning
 
-import kofmind.core.Text
-import kofmind.memory.MemoryStore
-import kofmind.runtime.Json
+import kofmind.core.*
+import kofmind.memory.*
+import kofmind.runtime.*
 
 // Fase 5 da missão Evolução de Conhecimento: RETOMADA DE PESQUISA.
 //

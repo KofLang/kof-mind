@@ -1,16 +1,10 @@
 package kofmind.core
 
-import kofmind.core.DialogueEngine
-import kofmind.learning.Engine
-import kofmind.learning.Profile
-import kofmind.learning.LearningBenchTest
-import kofmind.memory.MemoryStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
-import kofmind.research.Provider
-import kofmind.research.ProviderHit
-import kofmind.runtime.Fs
+import kofmind.learning.*
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.research.*
+import kofmind.runtime.*
 
 DialogueEngine learnEng(String d) {
     var dir = "/tmp/" + d + "-" + String.valueOf(time.now())

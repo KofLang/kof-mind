@@ -7,3 +7,7 @@ data/runtime/
 
 build/
 build*/
+
+# Python cache (lab training scripts)
+__pycache__/
+*.pyc

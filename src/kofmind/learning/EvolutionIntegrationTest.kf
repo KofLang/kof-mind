@@ -1,10 +1,7 @@
 package kofmind.learning
 
-import kofmind.learning.Engine
-import kofmind.learning.Profile
-import kofmind.learning.LearningBenchTest
-import kofmind.memory.MemoryStore
-import kofmind.research.ProviderHit
+import kofmind.memory.*
+import kofmind.research.*
 
 // Fase 1 integrada ao AutonomousLearningEngine: ao aprender, o motor classifica
 // a relação com o que já existe e conta contradições.

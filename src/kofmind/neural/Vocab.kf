@@ -1,7 +1,6 @@
 package kofmind.neural
 
-import kofmind.core.Text
-import kofmind.neural.Vec
+import kofmind.core.*
 
 // Vocabulário com palavras + subpalavras (prefixos de 3 a 5 caracteres):
 // dá robustez a palavras novas por composição morfológica parcial.

@@ -1,8 +1,5 @@
 package kofmind.neural
 
-import kofmind.neural.Vec
-import kofmind.neural.WordVocab
-import kofmind.neural.Gru
 
 // ATENÇÃO ADITIVA (Bahdanau 2014), Kof puro, sem Transformer.
 //

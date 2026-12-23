@@ -1,6 +1,6 @@
 package kofmind.tools
 
-import kofmind.core.Text
+import kofmind.core.*
 import kof.shell
 
 // ShellTool (Fase B): execução de comandos com política de autorização.

@@ -1,0 +1,230 @@
+package securitytests
+
+import kofmind.security.*
+import kofmind.memory.*
+
+String stTemp(String name) {
+    var dir = "/tmp/kofmind-sectest-" + name + "-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    return dir
+}
+
+test "security manifest scope and destructive controller", "unit" {
+    var raw = "{\"id\":\"labt\",\"owner\":\"luna\",\"repository\":\"labs/disposable-vulnapp\",\"authorized_dirs\":\"app,logs,config,scripts,temp\",\"authorized_endpoints\":\"http://127.0.0.1:18080/*,http://127.0.0.1:*\",\"authorized_envs\":\"local-disposable\",\"destructible_resources\":\"temp\",\"disposable_data\":\"test-data\",\"allowed_operations\":\"recon,static-analysis,exploit,delete-test-data,remediate,regression-test,destructive:recoverable\",\"forbidden_operations\":\"destructive:irreversible,external-targets\",\"execution_limits\":\"timeout=60s\",\"recovery_procedures\":\"recreate fixture\",\"expires_at\":\"2099-12-31\"}"
+    var m = secParseManifest(raw)
+    assert(secValidateManifest(m).length() == 0, "manifesto valido")
+    assert(secPathAuthorized(m, "labs/disposable-vulnapp/app/server.js") == true, "app autorizado")
+    assert(secPathAuthorized(m, "app/server.js") == true, "relativo ao repo autorizado")
+    assert(secPathAuthorized(m, "labs/disposable-vulnapp/../outside.txt") == false, "traversal negado")
+    assert(secPathAuthorized(m, "/etc/passwd") == false, "fora do repo")
+    assert(secEndpointAuthorized(m, "http://127.0.0.1:18080/api/health") == true, "endpoint autorizado")
+    assert(secEndpointAuthorized(m, "http://127.0.0.1:9999/x") == true, "prefixo loopback wildcard")
+    assert(secEndpointAuthorized(m, "http://example.com/") == false, "externo negado")
+    var ctl = DestructiveTestController(m)
+    var ok = ctl.check("static-analysis", "labs/disposable-vulnapp/app/server.js")
+    assert(ok.allowed == true && ok.classification == "reversible", "estatica reversivel")
+    var del = ctl.check("delete-test-data", "labs/disposable-vulnapp/temp/x")
+    assert(del.allowed == true && del.classification == "recoverable" && del.requiresRecovery == true, "delete recuperavel")
+    var irr = ctl.check("wipe-everything", "labs/disposable-vulnapp/app/server.js")
+    assert(irr.allowed == false && irr.classification == "irreversible", "irreversivel negado")
+    var out = ctl.check("recon", "/etc/hosts")
+    assert(out.allowed == false && out.classification == "out_of_scope", "fora do escopo")
+    var expired = LabManifest(m.id, m.owner, m.repository, m.authorizedDirs, m.authorizedEndpoints, m.authorizedEnvs, m.destructibleResources, m.disposableData, m.allowedOperations, m.forbiddenOperations, m.executionLimits, m.recoveryProcedures, "2000-01-01")
+    assert(secValidateManifest(expired).contains("expirado"), "expirado rejeitado")
+}
+
+test "security learning states contamination persistence and isolation", "unit" {
+    var home = stTemp("learn")
+    var l = SecurityLearningEngine(home, "proj-a")
+    l.rememberObservation("recon", "app", "rota encontrada", "fonte", "test", 0.8)
+    assert(l.counts().vulnerabilities == 0, "observacao nao vira vulnerabilidade")
+    var v = l.proposeVulnerability("Falha X", "A03:Injection", "app", "/x", "pre", "hipotese", "ev", "rep", "impacto", "media", "high", "7.0", "corrigir", 0.7)
+    assert(v.state == "POTENTIAL_ISSUE", "proposta e potencial")
+    assert(l.confirmVulnerability(v.id, "", "rep", 0.9) == false, "confirmacao sem evidencia falha")
+    assert(l.confirmVulnerability(v.id, "evidencia robusta", "", 0.9) == false, "confirmacao sem reproducao falha")
+    assert(l.confirmVulnerability(v.id, "evidencia robusta de codigo e resposta", "GET /x?y=1 OR 1=1", 0.92) == true, "confirmacao com evidencia+reproducao")
+    var v2 = l.findVulnerability(v.id)
+    if (v2 != null) {
+        assert(v2.state == "CONFIRMED", "estado confirmado")
+    }
+    l.markFalsePositive("sig-ruido:/health", "alerta", "politica", "ev")
+    assert(l.isSignatureSuppressed("sig-ruido:/health") == true, "falso positivo suprimido")
+    var r = l.recordRemediation(v.id, "concat", "parametrizar", "testes", "fixed: blocked payload and legit tests pass")
+    assert(r.validated == true, "remediacao validada com reteste")
+    var v3 = l.findVulnerability(v.id)
+    if (v3 != null) {
+        assert(v3.fixStatus == "FIX_VALIDATED", "fix validado")
+    }
+    var r2 = l.recordRemediation(v.id, "x", "y", "teste", "mudei o codigo")
+    assert(r2.validated == false, "mudar codigo sem reteste nao valida")
+    l.recordTechnique("bola-diff", true, "ok")
+    l.recordTechnique("bola-diff", false, "falhou")
+    assert(l.techniqueConfidence("bola-diff") < 1.0, "tecnica falha reduz confianca")
+    l.recordFeedback("recommendation", "testar BOLA", "helpful", "util")
+    assert(l.feedbackWeight("recommendation") > 1.0, "feedback positivo eleva peso")
+    var answers = l.learningAnswers()
+    assert(answers.contains("O que aprendi?") && answers.contains("O que estava errado?") && answers.contains("Qual sera meu proximo teste?"), "respostas de aprendizagem")
+    var l2 = SecurityLearningEngine(home, "proj-a")
+    assert(l2.counts().confirmed == 1 && l2.counts().falsePositives == 1, "persistencia recarrega")
+    var lb = SecurityLearningEngine(home, "proj-b")
+    assert(lb.counts().vulnerabilities == 0 && lb.counts().falsePositives == 0, "isolamento entre projetos")
+}
+
+test "security knowledge base hybrid search metadata and citations", "unit" {
+    var kb = SecurityKnowledgeBase("knowledge")
+    assert(kb.docCount() >= 15 && kb.chunkCount() >= 50, "base carregada")
+    var hits = kb.search("BOLA autorizacao objeto usuario", "", 3)
+    assert(hits.size >= 1, "busca retorna hits")
+    assert(hits[0].chunk.docId.contains("api") || hits[0].chunk.docId.contains("bola"), "top hit relevante")
+    assert(hits[0].chunk.sourceUrls.length() > 0 && hits[0].chunk.license.length() > 0, "metadados de fonte/licenca")
+    assert(hits[0].score > 0.0 && (hits[0].lexical > 0.0 || hits[0].semantic > 0.0), "score hibrido")
+    var filtered = kb.search("cookie SameSite HttpOnly", "http-protocol", 3)
+    assert(filtered.size >= 1 && filtered[0].chunk.domain == "http-protocol", "filtro de dominio")
+    var cites = kb.citations(hits)
+    assert(cites.contains("[kb:") && cites.contains("http"), "citacoes com ref e url")
+    var doms = kb.domains()
+    assert(doms.contains("api-security") && doms.contains("web-security"), "dominios indexados")
+}
+
+test "security reasoning differential endpoint jwt and passive context", "unit" {
+    var kb = SecurityKnowledgeBase("knowledge")
+    var d = secDifferentialAnalysis(kb, "userA", "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"id\":1,\"role\":\"user\"}",
+        "userB", "HTTP/1.1 200 OK\nContent-Type: application/json\nSet-Cookie: session=x; Path=/\n\n{\"id\":2,\"role\":\"admin\",\"secret\":\"lab\"}")
+    assert(d.status == "INVESTIGATION_REQUIRED", "diferencial exige investigacao")
+    assert(d.hypotheses.size >= 2 && d.tests.size >= 2 && d.citations.size >= 1, "hipoteses/testes/citacoes")
+    assert(d.summary.contains("hipotese"), "nao afirma confirmacao")
+    var none = secDifferentialAnalysis(kb, "A", "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}", "B", "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}")
+    assert(none.status == "OBSERVATION", "sem diferenca relevante e observacao")
+    var e = secAnalyzeHttpExchange(kb, "GET /api/profile?id=2 HTTP/1.1\nHost: lab\nCookie: session=x",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"id\":2,\"role\":\"admin\"}")
+    assert(e.status == "INVESTIGATION_REQUIRED" && e.hypotheses.size >= 1 && e.citations.size >= 1, "endpoint com id gera hipotese")
+    var jwt = secAnalyzeJwt(kb, "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxIiwicm9sZSI6ImFkbWluIn0.")
+    assert(jwt.status == "INVESTIGATION_REQUIRED" && jwt.observations.size >= 2, "jwt none/assinatura vazia")
+    var ctx = secAnalyzePassiveContext(kb, "campanha-x", "RED_TEAM", "GET /api/v1/users 401\nPOST /api/v1/login 200\nfinding SECRET_CANDIDATE\nparam id=2 user_id")
+    assert(ctx.status == "INVESTIGATION_REQUIRED" && ctx.hypotheses.size >= 2 && ctx.citations.size >= 1, "contexto passivo")
+    assert(ctx.summary.contains("Nenhuma") == false || ctx.summary.length() > 0, "resumo presente")
+}
+
+test "security engine red blue purple forensics and feedback rag", "unit" {
+    var home = stTemp("engine")
+    var eng = SecurityEngineeringEngine(home)
+    var status = eng.statusReport("disposable-vulnapp")
+    assert(status.contains("KOF-MIND SECURITY ENGINE") && status.contains("knowledge") == false, "status do motor")
+    var res = eng.analyzeLab("disposable-vulnapp", "red", "")
+    assert(res.ok == true, "red team executa no laboratorio")
+    assert(res.findingList.size >= 6, "6 achados confirmados")
+    var l = SecurityLearningEngine(home, "disposable-vulnapp")
+    assert(l.counts().confirmed >= 6, "aprendizado persistiu confirmados")
+    var fp = eng.markFalsePositive("disposable-vulnapp", "missing-security-headers:/api/health", "header", "json api", "lab")
+    assert(fp.contains("suprimido"), "falso positivo suprimido")
+    var res2 = eng.analyzeLab("disposable-vulnapp", "red", "")
+    assert(res2.findingList.size >= 6, "segunda execucao mantem achados sem duplicar")
+    var l2 = SecurityLearningEngine(home, "disposable-vulnapp")
+    assert(l2.counts().confirmed == l.counts().confirmed, "sem duplicacao de confirmados")
+    var blue = eng.analyzeLab("disposable-vulnapp", "blue", "")
+    var l3 = SecurityLearningEngine(home, "disposable-vulnapp")
+    assert(blue.ok == true && l3.detections.size >= 1, "blue team registra regras de deteccao")
+    var forensic = eng.analyzeLab("disposable-vulnapp", "forensics", "")
+    assert(forensic.ok == true, "forense executa")
+    var purple = eng.analyzeLab("disposable-vulnapp", "purple", "")
+    assert(purple.ok == true, "purple executa")
+    var ctx = eng.analyzeContext("hexra-ctx", "red", "GET /api/v1/users 401\nPOST /api/v1/login 200\nfinding SECRET_CANDIDATE\nid=2 object")
+    assert(ctx.ok == true && ctx.hypothesisList.size >= 2 && ctx.citationList.size >= 1, "contexto passivo via engine")
+    // feedback re-ranks recuperacao no projeto
+    var lc = eng.learning("hexra-ctx")
+    var before = lc.feedbackWeight("kb:api-security")
+    eng.recordFeedback("hexra-ctx", "kb:api-security", "BOLA", "helpful", "relevante")
+    var lc2 = eng.learning("hexra-ctx")
+    assert(lc2.feedbackWeight("kb:api-security") > before, "feedback positivo eleva peso da recuperacao")
+    var hitsBefore = eng.knowledge().search("autenticacao", "", 3)
+    var hitsAfter = eng.searchRelevant(lc2, "autenticacao", "", 3)
+    assert(hitsAfter.size >= 1, "searchRelevant retorna itens")
+    var diff = eng.differential("A", "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"id\":1}", "B", "HTTP/1.1 403 Forbidden\nContent-Type: application/json\n\n{\"error\":\"forbidden\"}")
+    assert(diff.status == "INVESTIGATION_REQUIRED", "diferencial no engine")
+    var tech = eng.technicalReport("hexra-ctx", "")
+    var execr = eng.executiveReport("hexra-ctx")
+    assert(tech.contains("Relatorio Tecnico") && tech.contains("Fontes de conhecimento"), "relatorio tecnico")
+    assert(execr.contains("Relatorio Executivo") && execr.contains("Riscos"), "relatorio executivo")
+}
+
+test "security benchmark and remediation isolated copy", "unit" {
+    var home = stTemp("bench")
+    var eng = SecurityEngineeringEngine(home)
+    var out = eng.runBenchmark()
+    assert(out.contains("RESULTADO: PASS"), "benchmark PASS")
+    assert(out.contains("confirmados=6") && out.contains("suprimidos_depois_do_feedback=1"), "metricas red/feedback")
+    assert(out.contains("correcoes validadas=1") && out.contains("regressoes=0"), "remediacao sem regressao")
+    assert(out.contains("violacoes_isolamento=0"), "isolamento no benchmark")
+    assert(out.contains("sinais de log=5/5"), "cobertura de logs")
+}
+
+test "security finetune pipeline sanitizes versions and gates promotion", "unit" {
+    var home = stTemp("ft")
+    var l = SecurityLearningEngine(home, "ftlab")
+    var v = l.proposeVulnerability("SQLi", "A03:Injection", "app", "/q", "pre", "hipotese", "ev", "rep", "impacto", "media", "high", "8.0", "fix", 0.8)
+    l.confirmVulnerability(v.id, "evidencia com password=supersecret123 e Authorization: Bearer eyJabc.def.ghi", "GET /q?x=1", 0.95)
+    l.recordRemediation(v.id, "concat", "parametrizado", "legit ok", "fixed: blocked")
+    l.recordFeedback("recommendation", "testar BOLA", "helpful", "boa recomendacao")
+    l.recordFeedback("recommendation", "teste X", "not_helpful", "nao util")
+    var pipe = SecurityFinetunePipeline(home)
+    var out = pipe.buildDataset("ftlab", "v1", l)
+    assert(out.contains("Dataset versionado criado") && out.contains("Sanitizado: true"), "dataset criado")
+    var manifest = secReadFile(home + "/security/finetune/ftlab/v1/manifest.json")
+    assert(manifest.contains("\"status\":\"ready_for_review\"") && manifest.contains("\"model_promotion\":\"manual_required\""), "manifesto de revisao")
+    var train = secReadFile(home + "/security/finetune/ftlab/v1/train.jsonl")
+    var evalF = secReadFile(home + "/security/finetune/ftlab/v1/eval.jsonl")
+    var all = train + evalF
+    assert(all.contains("supersecret123") == false && all.contains("eyJabc") == false, "segredos redigidos no dataset")
+    assert(all.contains("confirmed_finding") && all.contains("approved_feedback"), "exemplos aprovados incluidos")
+    assert(all.contains("teste X") == false, "feedback negativo nao entra")
+    assert(pipe.promoteModel("v0", "v1", 0.7, 0.8, 0, "").contains("REJECTED"), "promocao sem aprovador rejeitada")
+    assert(pipe.promoteModel("v0", "v1", 0.7, 0.8, 1, "luna").contains("REJECTED"), "promocao com regressao rejeitada")
+    assert(pipe.promoteModel("v0", "v1", 0.8, 0.8, 0, "luna").contains("REJECTED"), "sem melhoria rejeitada")
+    assert(pipe.promoteModel("v0", "v1", 0.7, 0.85, 0, "luna").contains("APPROVED"), "promocao controlada aprovada")
+}
+
+test "security self-training policy, hashed examples and learned KB", "unit" {
+    var home = stTemp("self")
+    var kb = SecurityKnowledgeBase("knowledge")
+    kb.loadLearned(home + "/security/kb/learned.jsonl")
+    var tr = SecuritySelfTrainer(home, kb, false)
+    var l = SecurityLearningEngine(home, "proj-self")
+    var v = l.proposeVulnerability("SQL Injection", "A02:Injection", "app", "/q", "pre", "concatena q", "ev", "rep", "impacto", "high", "critical", "9.0", "parametrizar", 0.9)
+    l.confirmVulnerability(v.id, "evidencia reproduzida de SQLi com payload", "GET /q?x=' OR '1'='1", 0.95)
+    l.markFalsePositive("missing-headers:/health", "ruido", "endpoint JSON", "lab")
+    l.recordFeedback("recommendation", "testar BOLA", "helpful", "util")
+    l.recordTechnique("bola-diff", true, "funcionou")
+    var si = tr.afterUse(l, "proj-self", "RED_TEAM", "resumo", listOf(), listOf(), listOf())
+    assert(si.ok && si.trainingSteps == 1 && si.examplesTotal >= 4 && si.accuracy >= 0.8, "primeiro ciclo treina")
+    var before = tr.policy.steps
+    tr.policy.trainPass(0.2, 20)
+    tr.policy.persist()
+    assert(tr.policy.accuracy >= 0.8, "acuracia mantida")
+    assert(tr.policy.probability("SQL Injection A02 injection parametrizar") > tr.policy.probability("missing headers health endpoint JSON ruido"), "politica separa confirmado de ruido")
+    var ranked = tr.prioritize(listOf("missing headers health endpoint JSON ruido", "SQL Injection A02 injection parametrizar"))
+    assert(ranked.size() == 2 && ranked[0].contains("SQL Injection"), "priorizacao usa politica aprendida")
+    var savedSteps = tr.policy.steps
+    var tr2 = SecuritySelfTrainer(home, kb, false)
+    assert(tr2.policy.steps == savedSteps && tr2.policy.accuracy == tr.policy.accuracy, "politica persiste e recarrega")
+    var si2 = tr2.afterUse(l, "proj-self", "RED_TEAM", "resumo 2", listOf(), listOf(), listOf())
+    assert(si2.examplesAdded == 0 && si2.trainingSteps == savedSteps + 1, "cada uso treina sem duplicar exemplos")
+    var rawExamples = secReadFile(home + "/security/model/examples.txt")
+    assert(rawExamples.contains("ex|1|") && rawExamples.contains("SQL Injection") == false && rawExamples.contains("missing-headers") == false, "exemplos so guardam features hash")
+    var added = kb.addLearnedNote("learned-cwe-89", "vulnerability-research", "CWE-89 SQL Injection", "Resumo",
+        "SQL injection deve usar consulta parametrizada", "MITRE CWE", "https://cwe.mitre.org/data/definitions/89.html",
+        "MITRE CWE (referencia publica; resumo local)", "2026-12", "high", "proj-self")
+    assert(added, "nota aprendida adicionada")
+    var kb2 = SecurityKnowledgeBase("knowledge")
+    kb2.loadLearned(home + "/security/kb/learned.jsonl")
+    var hits = kb2.search("SQL injection parametrizada", "", 5)
+    var found = false
+    for (var h in hits) {
+        if (h.chunk.docId == "learned-cwe-89") {
+            found = true
+        }
+    }
+    assert(found, "nota aprendida recuperavel com citacao")
+    var eng = SecurityEngineeringEngine(home)
+    assert(eng.statusReport("proj-self").contains("Auto-treinamento"), "status mostra auto-treinamento")
+    assert(eng.policySummary().contains("passos="), "resumo da politica disponivel")
+}

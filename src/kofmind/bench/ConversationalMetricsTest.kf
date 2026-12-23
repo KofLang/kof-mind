@@ -1,6 +1,5 @@
 package kofmind.bench
 
-import kofmind.bench.ConversationalMetrics
 
 test "metricas conversacionais: todas as categorias em 100%", "unit" {
     var rep = runConversationalMetrics()

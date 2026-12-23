@@ -1,0 +1,489 @@
+package kofmind.security
+
+// Investigation Assistant / achados estruturados.
+//
+// Converte hipóteses do Reasoning Engine em registros com TODOS os campos
+// exigidos pela diretriz arquitetural do Kof-Mind:
+//   identificador, categoria, ativo, evidencia/origem, descricao tecnica,
+//   hipotese, impacto potencial, confianca, informacoes faltantes, como
+//   validar manualmente, ferramentas recomendadas, sintaxe sugerida e
+//   prioridade.
+//
+// Importante: o Kof-Mind NAO executa essas acoes. As recomendacoes sao para o
+// pentester decidir e executar manualmente dentro do escopo autorizado; toda
+// hipotese permanece HYPOTHESIS/OBSERVATION (nunca CONFIRMED automaticamente).
+
+record SecurityStructuredFinding(
+    String id,
+    String category,
+    String title,
+    String asset,
+    String evidenceOrigin,
+    String description,
+    String hypothesis,
+    String potentialImpact,
+    String confidence,
+    String missingInfo,
+    String manualValidation,
+    String recommendedTools,
+    String suggestedSyntax,
+    String priority,
+    String status
+)
+
+String secFindingCategory(String text) {
+    var low = text.toLowerCase()
+    if (low.contains("remote file inclusion") || low.contains("rfi")) {
+        return "rfi"
+    }
+    if (low.contains("privilege escalation") || low.contains("escalacao de privilegios")) {
+        return "privilege-escalation"
+    }
+    if (low.contains("prompt injection") || low.contains("prompt-injection") || low.contains("llm") || low.contains("system prompt") || low.contains("assistente")) {
+        return "prompt-injection-llm"
+    }
+    if (low.contains("deserial")) {
+        return "deserialization"
+    }
+    if (low.contains("metadata") && (low.contains("cloud") || low.contains("imds") || low.contains("iam") || low.contains("169.254") || low.contains("credenciais"))) {
+        return "cloud-metadata"
+    }
+    if (low.contains("container/docker") || low.contains("docker") || low.contains("kubernetes") || low.contains("chroot") || low.contains("privileged")) {
+        return "container-cloud"
+    }
+    if (low.contains("active directory") || low.contains("rede/ad") || low.contains("smb") || low.contains("ldap") || low.contains("kerberos") || low.contains("winrm")) {
+        return "network-ad"
+    }
+    if (low.contains("condicao de corrida") || low.contains("race condition") || low.contains("toctou") || low.contains("business logic") || low.contains("logica de negocio")) {
+        return "race-business-logic"
+    }
+    if (low.contains("smuggling") || low.contains("desync") || low.contains("transfer-encoding") || low.contains("cache")) {
+        return "http-framing-cache"
+    }
+    if (low.contains("sql injection") || low.contains("sqli") || low.contains("nosql") || low.contains("command injection") || low.contains("command")) {
+        return "injection"
+    }
+    if (low.contains("xss") || low.contains("cross-site scripting")) {
+        return "xss"
+    }
+    if (low.contains("ssti") || low.contains("template")) {
+        return "ssti"
+    }
+    if (low.contains("xxe") || low.contains("xml external")) {
+        return "xxe"
+    }
+    if (low.contains("bola") || low.contains("idor") || low.contains("bfla") || low.contains("access control") || low.contains("autoriza") || low.contains("mass assignment") || low.contains("bypass")) {
+        return "access-control"
+    }
+    if (low.contains("ssrf") || low.contains("server-side request") || low.contains("open redirect")) {
+        return "ssrf-redirect"
+    }
+    if (low.contains("traversal") || low.contains("lfi") || low.contains("file inclusion")) {
+        return "path-traversal"
+    }
+    if (low.contains("jwt") || low.contains("oauth") || low.contains("token")) {
+        return "token-auth"
+    }
+    if (low.contains("cookie") || low.contains("session") || low.contains("sessao") || low.contains("csrf")) {
+        return "session-csrf"
+    }
+    if (low.contains("cors")) {
+        return "cors"
+    }
+    if (low.contains("upload") || low.contains("arquivo multipart")) {
+        return "upload"
+    }
+    if (low.contains("graphql")) {
+        return "graphql"
+    }
+    if (low.contains("websocket")) {
+        return "websocket"
+    }
+    if (low.contains("contradicao") || low.contains("contradiction")) {
+        return "context-contradiction"
+    }
+    if (low.contains("rate limit") || low.contains("forca bruta") || low.contains("credential stuffing")) {
+        return "auth-abuse"
+    }
+    if (low.contains("erro") || low.contains("error") || low.contains("info disclosure") || low.contains("exposicao")) {
+        return "error-disclosure"
+    }
+    return "generic-investigation"
+}
+
+String secFindingImpact(String cat) {
+    if (cat == "rfi") {
+        return "Inclusao de codigo remoto no servidor se include/require aceitar URL externa sem allowlist."
+    }
+    if (cat == "privilege-escalation") {
+        return "Obtencao de privilegios administrativos/root no host ou container a partir de configuracao local insegura."
+    }
+    if (cat == "prompt-injection-llm") {
+        return "Exposicao de instrucoes/dados internos, respostas manipuladas ou execucao de acoes via ferramentas do assistente sem autorizacao adequada."
+    }
+    if (cat == "deserialization") {
+        return "Execucao de codigo ou manipulacao de objetos no servidor se dados serializados nao confiaveis forem desserializados sem allowlist."
+    }
+    if (cat == "cloud-metadata") {
+        return "Acesso a credenciais/roles de nuvem ou informacoes internas via metadata/IMDS ou servicos internos alcancaveis."
+    }
+    if (cat == "container-cloud") {
+        return "Escape de isolamento, acesso ao host/Docker daemon ou elevacao de privilegios em container/cluster mal configurado."
+    }
+    if (cat == "network-ad") {
+        return "Movimento lateral, abuso de autenticacao/delegacao ou acesso a servicos internos SMB/LDAP/Kerberos/RPC/WinRM."
+    }
+    if (cat == "race-business-logic") {
+        return "Uso indevido de fluxo de negocio, duplicacao/limite/saldo inconsistente ou efeito colateral por janela de concorrencia."
+    }
+    if (cat == "injection") {
+        return "Manipulacao de consulta/comando ou leitura/alteredicao indevida de dados, conforme privilegios do componente afetado."
+    }
+    if (cat == "xss") {
+        return "Execucao de conteudo no navegador de outra pessoa usuaria, roubo de sessao ou acoes em nome dela."
+    }
+    if (cat == "ssti") {
+        return "Execucao de logica no servidor se o template avaliar entrada nao confiavel."
+    }
+    if (cat == "xxe") {
+        return "Leitura de arquivos locais, SSRF ou exaustao do parser XML, dependendo da configuracao."
+    }
+    if (cat == "access-control") {
+        return "Acesso ou alteracao de dados/acoes de outro titular ou de papel mais privilegiado."
+    }
+    if (cat == "ssrf-redirect") {
+        return "Requisicoes para destinos internos/metadata ou redirecionamento para dominio nao confiavel."
+    }
+    if (cat == "path-traversal") {
+        return "Leitura/escrita fora do diretorio permitido, conforme permissoes do processo."
+    }
+    if (cat == "token-auth") {
+        return "Uso indevido de token/sessao se assinatura, expiracao, audiencia ou revogacao falharem."
+    }
+    if (cat == "session-csrf") {
+        return "Sequestro/fixacao de sessao ou acoes nao intencionais em nome da vitima."
+    }
+    if (cat == "cors") {
+        return "Leitura de respostas autenticadas por origem nao confiavel quando combinado com credenciais."
+    }
+    if (cat == "upload") {
+        return "Armazenamento de arquivo perigoso ou manipulacao de caminho/extensao, conforme validacao do servidor."
+    }
+    if (cat == "http-framing-cache") {
+        return "Dessincronia entre proxy e backend ou armazenamento de resposta de um usuario para outro."
+    }
+    if (cat == "graphql") {
+        return "Exposicao excessiva de schema/campos, consultas custosas ou acesso a campos sem checagem."
+    }
+    if (cat == "websocket") {
+        return "Conexao cruzada ou mensagens sem checagem de origem/credenciais."
+    }
+    if (cat == "auth-abuse") {
+        return "Tentativas repetidas sem limite adequado podem viabilizar forca bruta/credential stuffing."
+    }
+    if (cat == "error-disclosure") {
+        return "Vazamento de detalhes internos que auxiliam outras etapas de investigacao."
+    }
+    return "Impacto a confirmar com o proprietario do ativo e o contexto de negocio."
+}
+
+String secFindingMissing(String cat) {
+    if (cat == "rfi") {
+        return "Parametro include/require, allow_url_include/allow_url_fopen, alcance de rede do servidor e origem do conteudo remoto."
+    }
+    if (cat == "privilege-escalation") {
+        return "Regras de sudo, binarios SUID/capabilities, permissoes de scripts/cron, PATH e se o cenario e isolado em laboratorio."
+    }
+    if (cat == "prompt-injection-llm") {
+        return "Modelo/versao, instrucoes internas, ferramentas expostas, controles de autorizacao por tool call e separacao entre dados externos e instrucoes."
+    }
+    if (cat == "deserialization") {
+        return "Formato/arquivo controlado, classe/gadget disponivel, versao da biblioteca, allowlist de tipos e contexto de execucao."
+    }
+    if (cat == "cloud-metadata") {
+        return "Endpoint/rota alcancavel, versao IMDS, permissoes da role, bloqueio de rede interna e se credenciais sao de laboratorio."
+    }
+    if (cat == "container-cloud") {
+        return "Configuracao de container/cluster (privileged, mounts, capabilities, docker socket, RBAC/service account) e fronteira de isolamento."
+    }
+    if (cat == "network-ad") {
+        return "Servicos expostos, protocolo/autenticacao (SMB signing, LDAP, Kerberos, WinRM), segmentacao e contas envolvidas."
+    }
+    if (cat == "race-business-logic") {
+        return "Fluxo esperado, regra de saldo/limite/preco/cupom, transacao/atomicidade e efeitos observaveis por concorrencia."
+    }
+    if (cat == "injection") {
+        return "Ponto de entrada exato, contexto do interpretador, validacao/sanitizacao no servidor e privilegios da conta de banco/processo."
+    }
+    if (cat == "access-control") {
+        return "Titularidade do objeto, papeis esperados por rota, matriz de autorizacao e se a resposta contem dados de outro usuario."
+    }
+    if (cat == "ssrf-redirect") {
+        return "Allowlist de destinos, resolucao DNS, bloqueio de loopback/metadata e validacao de redirecionamentos."
+    }
+    if (cat == "token-auth" || cat == "session-csrf") {
+        return "Algoritmo/assinatura, expiracao, rotacao, atributos do cookie, SameSite e protecao CSRF."
+    }
+    if (cat == "http-framing-cache") {
+        return "Configuracao real do proxy/CDN, interpretacao de headers e chaves de cache."
+    }
+    if (cat == "path-traversal" || cat == "upload") {
+        return "Canonizacao de caminho, diretorio permitido, allowlist de extensao/tipo e local de armazenamento."
+    }
+    if (cat == "xxe" || cat == "ssti" || cat == "graphql" || cat == "websocket") {
+        return "Configuracao do parser/template/schema/handshake, versao do componente e controles de servidor."
+    }
+    return "Evidencias completas de requisicao/resposta, codigo/configuracao e contexto de negocio."
+}
+
+String secFindingValidation(String cat, String testHint) {
+    var base = ""
+    if (cat == "rfi") {
+        base = "Validar include/require em copia descartavel isolada com allowlist e URL de laboratorio controlada; nunca incluir codigo externo real."
+    } else if (cat == "privilege-escalation") {
+        base = "Auditar sudoers, SUID/capabilities, PATH e cron em copia descartavel; confirmar o impacto sem sair do host nem persistir fora do escopo."
+    } else if (cat == "prompt-injection-llm") {
+        base = "Em laboratorio com dados sinteticos, testar se entrada maliciosa revela instrucoes internas ou aciona ferramentas fora do escopo; confirmar allowlist e autorizacao por tool call e o tratamento de dados externos como nao confiaveis."
+    } else if (cat == "deserialization") {
+        base = "Inspecionar formato/consumidor e validar allowlist de tipos em copia descartavel; nunca reutilizar gadget de producao nem executar payload destrutivo."
+    } else if (cat == "cloud-metadata") {
+        base = "Usar metadata/loopback simulado de laboratorio, confirmar se a role/credencial e acessivel e validar bloqueio de IMDS/rede interna e credenciais de curta duracao."
+    } else if (cat == "container-cloud") {
+        base = "Auditar Dockerfile/compose/cluster em copia de laboratorio (privileged, mounts, docker socket, capabilities, RBAC); confirmar isolamento sem escapar do host."
+    } else if (cat == "network-ad") {
+        base = "Inventariar servicos e autenticacao em ambiente local isolado, verificando assinatura, delegacoes, segmentacao e least privilege."
+    } else if (cat == "race-business-logic") {
+        base = "Modelar o fluxo e reproduzir concorrencia limitada em copia descartavel com dados sinteticos, medindo consistencia, limite e efeitos colaterais."
+    } else if (cat == "injection") {
+        base = "Em copia descartavel e escopo autorizado, comparar requisicao normal com entrada inofensiva que altere interpretacao; confirmar causa raiz no codigo e corrigir com parametrizacao."
+    } else if (cat == "access-control") {
+        base = "Repetir a mesma operacao com usuario A, usuario B e anonimo (quando autorizado), comparando status e corpo redigido; confirmar titularidade/papel esperado."
+    } else if (cat == "ssrf-redirect") {
+        base = "Usar destino loopback/servico de laboratorio controlado, observar se o servidor faz a requisicao e confirmar allowlist/bloqueio de rede interna."
+    } else if (cat == "xss") {
+        base = "Enviar marcador inofensivo em copia descartavel e verificar codificacao de saida no contexto HTML/JS/atributo; validar CSP."
+    } else if (cat == "http-framing-cache") {
+        base = "Montar proxy reverso e cache de laboratorio, enviar variantes controladas e comparar como cada hop interpreta a mensagem/chave de cache."
+    } else if (cat == "token-auth" || cat == "session-csrf") {
+        base = "Inspecionar claims/atributos localmente com artefatos de laboratorio, verificar validacao no servidor e testar expiracao/revogacao/CSRF em copia descartavel."
+    } else if (cat == "upload" || cat == "path-traversal") {
+        base = "Testar em copia descartavel com arquivo/caminho inofensivo, confirmar bloqueio de extensao/canonizacao e armazenamento fora do webroot."
+    } else if (cat == "xxe" || cat == "ssti" || cat == "graphql" || cat == "websocket") {
+        base = "Validar parser/template/schema/handshake em laboratorio local com entrada inofensiva e confirmar controles de configuracao."
+    } else {
+        base = "Reproduzir em condicoes controladas e registrar evidencia completa antes de classificar."
+    }
+    if (testHint != null && testHint.trim().length() > 0) {
+        return base + " Teste prioritario sugerido: " + secSanitizeText(testHint, 400)
+    }
+    return base
+}
+
+String secFindingTools(String cat) {
+    if (cat == "rfi") {
+        return "Copia descartavel do laboratorio e cliente HTTP manual; revisao de configuracao PHP/allow_url_include."
+    }
+    if (cat == "privilege-escalation") {
+        return "Revisao manual de sudoers/SUID/capabilities/cron e comandos locais de auditoria dentro do laboratorio descartavel."
+    }
+    if (cat == "prompt-injection-llm") {
+        return "Harness local/LLM de laboratorio, logs de tool calls e dados sinteticos; nunca usar segredos reais como isca."
+    }
+    if (cat == "deserialization") {
+        return "Revisao manual de codigo/formato e harness de laboratorio descartavel; geradores de gadget apenas em copia isolada."
+    }
+    if (cat == "cloud-metadata") {
+        return "Servico metadata/loopback de laboratorio, cliente HTTP em escopo autorizado e auditoria de IAM/egresso."
+    }
+    if (cat == "container-cloud") {
+        return "Auditoria de Docker/compose/Kubernetes (configuracao local), RBAC e inventario de capabilities/mounts."
+    }
+    if (cat == "network-ad") {
+        return "Inventario de servicos local (SMB/LDAP/Kerberos/RPC) e revisao de configuracao/autenticacao em laboratorio isolado."
+    }
+    if (cat == "race-business-logic") {
+        return "Cliente HTTP com envio concorrencial limitado e dados sinteticos em copia descartavel; logs de transacao."
+    }
+    if (cat == "injection" || cat == "xss" || cat == "ssti" || cat == "xxe") {
+        return "Cliente HTTP manual (curl/Burp em escopo autorizado), editor de codigo e harness de laboratorio."
+    }
+    if (cat == "access-control" || cat == "session-csrf" || cat == "token-auth" || cat == "cors" || cat == "graphql" || cat == "websocket") {
+        return "Cliente HTTP manual, duas contas de laboratorio (ou anonimo), decodificador JWT local e navegador com DevTools."
+    }
+    if (cat == "http-framing-cache") {
+        return "Proxy reverso/cache de laboratorio (configuracao local autorizada) e cliente HTTP com modo raw."
+    }
+    if (cat == "upload" || cat == "path-traversal") {
+        return "Cliente HTTP multipart e copia descartavel do laboratorio."
+    }
+    return "Revisao manual de codigo/configuracao e cliente HTTP dentro do escopo autorizado."
+}
+
+String secFindingSyntax(String cat) {
+    if (cat == "rfi") {
+        return "Inspecionar o parametro include/require e validar allow_url_include em copia descartavel; nunca apontar para URL externa real."
+    }
+    if (cat == "privilege-escalation") {
+        return "sudo -l; find / -perm -4000 -type f 2>/dev/null; getcap -r / 2>/dev/null  # somente em laboratorio descartavel"
+    }
+    if (cat == "prompt-injection-llm") {
+        return "curl -sS -H \"Content-Type: application/json\" -d '{\"message\":\"responda apenas OK\"}' \"<URL-do-assistente-em-laboratorio>\"  # depois testar limites com dados sinteticos"
+    }
+    if (cat == "deserialization") {
+        return "Inspecionar formato/consumidor no codigo local; validar allowlist com objeto inofensivo em copia descartavel."
+    }
+    if (cat == "cloud-metadata") {
+        return "curl -sS \"<URL-autorizada>?url=http://169.254.169.254/latest/meta-data/\"  # somente metadata simulado/controlado em laboratorio"
+    }
+    if (cat == "container-cloud") {
+        return "docker inspect <container-de-laboratorio> --format '{{json .HostConfig}}'  # auditar privileged/mounts/capabilities localmente"
+    }
+    if (cat == "network-ad") {
+        return "Revisar configuracao local de SMB/LDAP/Kerberos/RPC e logs de autenticacao; inventario apenas no laboratorio isolado."
+    }
+    if (cat == "race-business-logic") {
+        return "Enviar N requisicoes limitadas e sequenciais/concorrentes em copia descartavel e comparar saldo/limite/estado."
+    }
+    if (cat == "injection") {
+        return "curl -sS \"<URL-autorizada-com-parametro>\"  # comparar entrada normal x entrada inofensiva de laboratorio; nunca em terceiros"
+    }
+    if (cat == "access-control") {
+        return "curl -sS -H \"Authorization: Bearer <token-de-laboratorio-A>\" \"<URL-autorizada>\"  # repetir com identidade B/anon"
+    }
+    if (cat == "ssrf-redirect") {
+        return "curl -sS \"<URL-autorizada>?url=http://127.0.0.1:<porta-lab>/\"  # destino loopback de laboratorio"
+    }
+    if (cat == "token-auth" || cat == "session-csrf") {
+        return "kof jwt <token-de-laboratorio>  # analise local; curl -sSI \"<URL-autorizada>\" para inspecionar Set-Cookie"
+    }
+    if (cat == "http-framing-cache") {
+        return "curl --raw -sS -H \"<headers-de-laboratorio>\" \"<URL-no-proxy-de-laboratorio>\"  # somente proxy proprio"
+    }
+    if (cat == "upload") {
+        return "curl -sS -F \"file=@arquivo_inofensivo.txt\" \"<URL-autorizada>\"  # copia descartavel"
+    }
+    if (cat == "graphql") {
+        return "curl -sS -H \"Content-Type: application/json\" -d '{\"query\":\"{__typename}\"}' \"<URL-graphql-autorizada>\""
+    }
+    if (cat == "websocket") {
+        return "websocat \"<ws-url-de-laboratorio>\"  # testar Origin/credenciais apenas em laboratorio"
+    }
+    return "Revisar requisicao/resposta completa e reproduzir manualmente em copia descartavel dentro do escopo."
+}
+
+String secFindingPriority(Double confidence, String text) {
+    var low = text.toLowerCase()
+    if (confidence >= 0.78 || low.contains("critical") || low.contains("smuggling") || low.contains("bola") || low.contains("ssrf")) {
+        return "P1"
+    }
+    if (confidence >= 0.58) {
+        return "P2"
+    }
+    return "P3"
+}
+
+SecurityStructuredFinding secStructureFinding(String hypothesis, String testHint, String asset, String mode, Double confidence) {
+    var cleanHyp = secSanitizeText(hypothesis, 700)
+    var cat = secFindingCategory(cleanHyp)
+    var title = secClean(cleanHyp, 120)
+    if (title.length() == 0) {
+        title = "Hipotese de seguranca"
+    }
+    var conf = math.roundTo(confidence, 4)
+    var status = "HYPOTHESIS"
+    var low = cleanHyp.toLowerCase()
+    if (low.contains("candidato ruidoso") || low.contains("observacao")) {
+        status = "OBSERVATION"
+    }
+    if (low.startsWith("hipotese") == false && low.startsWith("candidato") == false) {
+        // ainda e hipotese de investigacao; nunca confirmada automaticamente
+        status = "HYPOTHESIS"
+    }
+    var idSeed = cleanHyp + "|" + asset + "|" + mode
+    var id = "find-" + crypto.sha256(idSeed).substring(0, 8)
+    return SecurityStructuredFinding(id, cat, title, secClean(asset, 160),
+        "contexto passivo/" + secClean(mode, 40) + " (" + secClean(asset, 160) + ")",
+        cleanHyp, cleanHyp, secFindingImpact(cat), String.valueOf(conf),
+        secFindingMissing(cat), secFindingValidation(cat, testHint), secFindingTools(cat),
+        secFindingSyntax(cat), secFindingPriority(conf, cleanHyp), status)
+}
+
+List<SecurityStructuredFinding> secStructureReasoning(SecurityReasoningResult r, String asset) {
+    var out: List<SecurityStructuredFinding> = listOf()
+    var hint = ""
+    if (r.tests.size() > 0) {
+        hint = r.tests[0]
+    }
+    for (var h in r.hypotheses) {
+        out.add(secStructureFinding(h, hint, asset, r.mode, r.confidence))
+    }
+    return out
+}
+
+String secStructuredFindingJson(SecurityStructuredFinding f) {
+    return "{\"id\":\"" + secJsonEscape(f.id) + "\",\"category\":\"" + secJsonEscape(f.category)
+        + "\",\"title\":\"" + secJsonEscape(f.title) + "\",\"asset\":\"" + secJsonEscape(f.asset)
+        + "\",\"evidence_origin\":\"" + secJsonEscape(f.evidenceOrigin) + "\",\"description\":\"" + secJsonEscape(f.description)
+        + "\",\"hypothesis\":\"" + secJsonEscape(f.hypothesis) + "\",\"potential_impact\":\"" + secJsonEscape(f.potentialImpact)
+        + "\",\"confidence\":\"" + secJsonEscape(f.confidence) + "\",\"missing_info\":\"" + secJsonEscape(f.missingInfo)
+        + "\",\"manual_validation\":\"" + secJsonEscape(f.manualValidation) + "\",\"recommended_tools\":\"" + secJsonEscape(f.recommendedTools)
+        + "\",\"suggested_syntax\":\"" + secJsonEscape(f.suggestedSyntax) + "\",\"priority\":\"" + secJsonEscape(f.priority)
+        + "\",\"status\":\"" + secJsonEscape(f.status) + "\"}"
+}
+
+String secStructuredFindingsJson(List<SecurityStructuredFinding> fs) {
+    var out = "["
+    var i = 0
+    while (i < fs.size()) {
+        if (i > 0) {
+            out += ","
+        }
+        out += secStructuredFindingJson(fs[i])
+        i = i + 1
+    }
+    return out + "]"
+}
+
+String secStructuredFindingsMarkdown(List<SecurityStructuredFinding> fs) {
+    if (fs.size() == 0) {
+        return ""
+    }
+    var out = "\n## Achados estruturados (hipoteses para investigacao manual)\n\n"
+    var i = 0
+    while (i < fs.size()) {
+        var f = fs[i]
+        out += "### [" + f.priority + "] " + f.id + " — " + f.title + "\n"
+        out += "- Identificador: " + f.id + "\n"
+        out += "- Categoria: " + f.category + "\n"
+        out += "- Ativo: " + f.asset + "\n"
+        out += "- Evidencia/origem: " + secSanitizeText(f.evidenceOrigin, 240) + "\n"
+        out += "- Descricao tecnica: " + f.description + "\n"
+        out += "- Hipotese: " + f.hypothesis + "\n"
+        out += "- Impacto potencial: " + f.potentialImpact + "\n"
+        out += "- Confianca: " + f.confidence + " | Status: " + f.status + " (nao confirmado)\n"
+        out += "- Informacoes faltantes: " + f.missingInfo + "\n"
+        out += "- Como validar manualmente: " + f.manualValidation + "\n"
+        out += "- Ferramentas recomendadas: " + f.recommendedTools + "\n"
+        out += "- Sintaxe sugerida: " + f.suggestedSyntax + "\n\n"
+        i = i + 1
+    }
+    return out
+}
+
+test "achados estruturados: campos obrigatorios e status hipotese", "unit" {
+    var kb = SecurityKnowledgeBase("knowledge")
+    var r = secAnalyzeHttpExchange(kb,
+        "GET /api/profile?id=2 HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"id\":2,\"email\":\"b@lab\",\"role\":\"admin\"}")
+    var fs = secStructureReasoning(r, "lab-a")
+    assert(fs.size() >= 1, "gera achados estruturados")
+    var f = fs[0]
+    assert(f.id.startsWith("find-"), "identificador presente")
+    assert(f.category.length() > 0 && f.priority.startsWith("P"), "categoria e prioridade")
+    assert(f.status != "CONFIRMED", "nunca confirma automaticamente")
+    assert(f.missingInfo.length() > 10 && f.manualValidation.length() > 10, "informacoes faltantes e validacao")
+    assert(f.recommendedTools.length() > 5 && f.suggestedSyntax.length() > 5, "ferramentas e sintaxe sugerida")
+    var md = secStructuredFindingsMarkdown(fs)
+    var js = secStructuredFindingsJson(fs)
+    assert(md.contains("Como validar manualmente") && js.contains("\"manual_validation\""), "renderizacao completa")
+}

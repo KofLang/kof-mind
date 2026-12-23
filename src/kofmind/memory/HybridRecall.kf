@@ -1,9 +1,6 @@
 package kofmind.memory
 
-import kofmind.core.Text
-import kofmind.memory.MemoryStore
-import kofmind.memory.MemoryEntry
-import kofmind.memory.ScoredEntry
+import kofmind.core.*
 
 // B7 — recuperação HÍBRIDA sobre o MemoryStore.
 //

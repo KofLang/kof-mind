@@ -1,7 +1,6 @@
 package kofmind.tools
 
-import kofmind.core.Text
-import kofmind.tools.ToolSpec
+import kofmind.core.*
 
 
 // Agente programador: trabalha em arquivos-fonte .kf dentro de um workspace

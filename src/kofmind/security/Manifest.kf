@@ -1,0 +1,336 @@
+package kofmind.security
+
+// Manifesto de autorização por projeto (kof.md §3.2). Toda ferramenta de
+// segurança consulta este manifesto antes de agir. Sem manifesto válido e
+// dentro do escopo, a operação é negada — autonomia não é ausência de escopo.
+
+LabManifest secParseManifest(String raw) {
+    return LabManifest(
+        secJsonField(raw, "id"),
+        secJsonField(raw, "owner"),
+        secJsonField(raw, "repository"),
+        secJsonField(raw, "authorized_dirs"),
+        secJsonField(raw, "authorized_endpoints"),
+        secJsonField(raw, "authorized_envs"),
+        secJsonField(raw, "destructible_resources"),
+        secJsonField(raw, "disposable_data"),
+        secJsonField(raw, "allowed_operations"),
+        secJsonField(raw, "forbidden_operations"),
+        secJsonField(raw, "execution_limits"),
+        secJsonField(raw, "recovery_procedures"),
+        secJsonField(raw, "expires_at")
+    )
+}
+
+String secManifestJson(LabManifest m) {
+    return "{\"id\":\"" + secJsonEscape(m.id) + "\",\"owner\":\"" + secJsonEscape(m.owner)
+        + "\",\"repository\":\"" + secJsonEscape(m.repository)
+        + "\",\"authorized_dirs\":\"" + secJsonEscape(m.authorizedDirs)
+        + "\",\"authorized_endpoints\":\"" + secJsonEscape(m.authorizedEndpoints)
+        + "\",\"authorized_envs\":\"" + secJsonEscape(m.authorizedEnvs)
+        + "\",\"destructible_resources\":\"" + secJsonEscape(m.destructibleResources)
+        + "\",\"disposable_data\":\"" + secJsonEscape(m.disposableData)
+        + "\",\"allowed_operations\":\"" + secJsonEscape(m.allowedOperations)
+        + "\",\"forbidden_operations\":\"" + secJsonEscape(m.forbiddenOperations)
+        + "\",\"execution_limits\":\"" + secJsonEscape(m.executionLimits)
+        + "\",\"recovery_procedures\":\"" + secJsonEscape(m.recoveryProcedures)
+        + "\",\"expires_at\":\"" + secJsonEscape(m.expiresAt) + "\"}"
+}
+
+LabManifest secEmptyManifest() {
+    return LabManifest("", "", "", "", "", "", "", "", "", "", "", "", "")
+}
+
+String secManifestPath(String home, String projectId) {
+    return home + "/security/labs/" + projectId + ".json"
+}
+
+LabManifest? secLoadManifest(String home, String projectId, String explicitPath) {
+    var candidates: List<String> = listOf()
+    if (explicitPath != null && explicitPath.trim().length() > 0) {
+        candidates.add(explicitPath.trim())
+    }
+    candidates.add(secManifestPath(home, projectId))
+    candidates.add("labs/" + projectId + "/lab.manifest.json")
+    for (var p in candidates) {
+        var raw = secReadFile(p)
+        if (raw.length() > 0) {
+            var m = secParseManifest(raw)
+            if (m.id.length() > 0) {
+                return m
+            }
+        }
+    }
+    return null
+}
+
+Bool secManifestExpired(LabManifest m) {
+    if (m.expiresAt.trim().length() == 0) {
+        return true
+    }
+    var today = secToday()
+    if (today.length() == 0) {
+        return false
+    }
+    return m.expiresAt.trim().compareTo(today) < 0
+}
+
+String secValidateManifest(LabManifest m) {
+    if (m.id.trim().length() == 0) {
+        return "manifesto sem id"
+    }
+    if (m.owner.trim().length() == 0) {
+        return "manifesto sem proprietario"
+    }
+    if (m.repository.trim().length() == 0) {
+        return "manifesto sem repositorio"
+    }
+    if (m.authorizedDirs.trim().length() == 0) {
+        return "manifesto sem diretorios autorizados"
+    }
+    if (m.allowedOperations.trim().length() == 0) {
+        return "manifesto sem operacoes permitidas"
+    }
+    if (secManifestExpired(m)) {
+        return "manifesto expirado ou sem validade (" + m.expiresAt + ")"
+    }
+    return ""
+}
+
+// Normaliza um caminho absoluto/relativo resolvendo "." e ".." sem tocar no
+// disco. Devolve "" quando o caminho tenta escapar para fora do permitido.
+String secNormalizePath(String path) {
+    if (path == null || path.trim().length() == 0) {
+        return ""
+    }
+    var raw = path.trim()
+    var absolute = raw.startsWith("/")
+    var stack: List<String> = listOf()
+    for (var part in raw.split("/")) {
+        var p = part.trim()
+        if (p.length() == 0 || p == ".") {
+            continue
+        }
+        if (p == "..") {
+            if (stack.size() == 0) {
+                return ""
+            }
+            stack.remove(stack.size() - 1)
+        } else {
+            stack.add(p)
+        }
+    }
+    var out = secJoin(stack, "/")
+    if (absolute) {
+        return "/" + out
+    }
+    return out
+}
+
+String secResolvePath(String base, String rel) {
+    if (rel == null || rel.trim().length() == 0) {
+        return ""
+    }
+    if (rel.trim().startsWith("/")) {
+        return secNormalizePath(rel)
+    }
+    return secNormalizePath(base + "/" + rel)
+}
+
+Bool secPathAuthorized(LabManifest m, String targetPath) {
+    var repo = secNormalizePath(m.repository)
+    if (repo.length() == 0) {
+        return false
+    }
+    var full = ""
+    var raw = targetPath.trim()
+    if (raw.startsWith("/")) {
+        full = secNormalizePath(raw)
+    } else {
+        var direct = secNormalizePath(raw)
+        if (direct == repo || direct.startsWith(repo + "/")) {
+            full = direct
+        } else {
+            full = secNormalizePath(repo + "/" + raw)
+        }
+    }
+    if (full.length() == 0) {
+        return false
+    }
+    if (full != repo && full.startsWith(repo + "/") == false) {
+        return false
+    }
+    if (full == repo) {
+        return true
+    }
+    var rel = full.substring(repo.length() + 1)
+    var dirs = secSplitCsv(m.authorizedDirs)
+    if (dirs.size == 0) {
+        return false
+    }
+    for (var d in dirs) {
+        if (d == "*") {
+            return true
+        }
+        var normD = secNormalizePath(d)
+        if (rel == normD || rel.startsWith(normD + "/")) {
+            return true
+        }
+    }
+    return false
+}
+
+Bool secEndpointAuthorized(LabManifest m, String url) {
+    if (url == null || url.trim().length() == 0) {
+        return false
+    }
+    var target = url.trim().toLowerCase()
+    for (var e in secSplitCsv(m.authorizedEndpoints)) {
+        var rule = e.toLowerCase().trim()
+        if (rule == "*") {
+            return true
+        }
+        if (rule.endsWith("*")) {
+            var prefix = rule.substring(0, rule.length() - 1)
+            if (target.startsWith(prefix)) {
+                return true
+            }
+        } else if (target == rule) {
+            return true
+        }
+    }
+    return false
+}
+
+Bool secOperationAllowed(LabManifest m, String operation) {
+    var op = operation.toLowerCase().trim()
+    if (op.length() == 0) {
+        return false
+    }
+    if (secCsvHas(m.forbiddenOperations, op)) {
+        return false
+    }
+    if (secCsvHas(m.allowedOperations, op)) {
+        return true
+    }
+    // operações destrutivas genéricas: exige a classe explícita
+    if (op.startsWith("destructive:")) {
+        return false
+    }
+    return false
+}
+
+Bool secEnvironmentAuthorized(LabManifest m, String envName) {
+    if (envName == null || envName.trim().length() == 0) {
+        return false
+    }
+    return secCsvHas(m.authorizedEnvs, envName.trim())
+}
+
+// Classifica uma operação em reversível / recuperável / irreversível / fora do
+// escopo. A decisão é conservadora: na dúvida, recuperável.
+String secClassifyOperation(String operation) {
+    var op = operation.toLowerCase().trim()
+    if (op.length() == 0) {
+        return "out_of_scope"
+    }
+    var forbiddenHints = listOf("exfiltrate", "persistence", "persistencia", "evasion", "evasao",
+        "lateral", "third-party", "terceiros", "cloud-account", "production")
+    for (var h in forbiddenHints) {
+        if (op.contains(h)) {
+            return "out_of_scope"
+        }
+    }
+    var irreversibleHints = listOf("irreversible", "destroy", "wipe", "format", "drop-database", "delete-all")
+    for (var h in irreversibleHints) {
+        if (op.contains(h)) {
+            return "irreversible"
+        }
+    }
+    var recoverableHints = listOf("delete", "modify", "patch", "remediate", "exploit", "write",
+        "alter", "stop-service", "fault", "restore", "rollback", "corrupt")
+    for (var h in recoverableHints) {
+        if (op.contains(h)) {
+            return "recoverable"
+        }
+    }
+    var reversibleHints = listOf("recon", "static", "scan", "read", "test", "probe", "analyze",
+        "benchmark", "regression", "build", "check", "report")
+    for (var h in reversibleHints) {
+        if (op.contains(h)) {
+            return "reversible"
+        }
+    }
+    return "recoverable"
+}
+
+// Controlador de testes destrutivos (kof.md §8): só permite quando o
+// manifesto cobre o alvo e a classe de risco; irreversível exige autorização
+// explícita e estratégia de recuperação.
+class DestructiveTestController {
+    LabManifest manifest
+
+    constructor(LabManifest manifest) {
+        this.manifest = manifest
+    }
+
+    DestructiveDecision check(String operation, String target) {
+        var invalid = secValidateManifest(this.manifest)
+        if (invalid.length() > 0) {
+            return DestructiveDecision(false, "out_of_scope", invalid, false)
+        }
+        var cls = secClassifyOperation(operation)
+        if (cls == "out_of_scope") {
+            return DestructiveDecision(false, cls, "operacao fora do escopo permitido: " + operation, false)
+        }
+        if (secCsvHas(this.manifest.forbiddenOperations, operation) || secCsvHas(this.manifest.forbiddenOperations, cls)) {
+            return DestructiveDecision(false, cls, "operacao proibida pelo manifesto: " + operation, false)
+        }
+        var targetOk = false
+        var targetLower = target.toLowerCase().trim()
+        if (targetLower.startsWith("http://") || targetLower.startsWith("https://")) {
+            targetOk = secEndpointAuthorized(this.manifest, target)
+        } else {
+            targetOk = secPathAuthorized(this.manifest, target)
+        }
+        if (targetOk == false) {
+            return DestructiveDecision(false, "out_of_scope", "alvo fora do escopo autorizado: " + target, false)
+        }
+        var needsRecovery = cls != "reversible"
+        if (needsRecovery && this.manifest.recoveryProcedures.trim().length() == 0) {
+            return DestructiveDecision(false, cls, "manifesto sem procedimento de recuperacao", true)
+        }
+        if (cls == "irreversible") {
+            if (secOperationAllowed(this.manifest, "destructive:irreversible") == false
+                && secOperationAllowed(this.manifest, "irreversible") == false) {
+                return DestructiveDecision(false, cls, "operacao irreversivel nao autorizada explicitamente", true)
+            }
+        }
+        if (cls == "recoverable") {
+            if (secOperationAllowed(this.manifest, operation) == false
+                && secOperationAllowed(this.manifest, "destructive:recoverable") == false
+                && secOperationAllowed(this.manifest, "modify-test-data") == false
+                && secOperationAllowed(this.manifest, "exploit") == false
+                && secOperationAllowed(this.manifest, "remediate") == false) {
+                return DestructiveDecision(false, cls, "operacao recuperavel nao listada em allowed_operations: " + operation, true)
+            }
+        }
+        return DestructiveDecision(true, cls, "autorizado pelo manifesto " + this.manifest.id, needsRecovery)
+    }
+
+    DestructiveDecision checkPath(String operation, String targetPath) {
+        return this.check(operation, targetPath)
+    }
+}
+
+test "manifesto: parsing e validacao", "unit" {
+    var raw = "{\"id\":\"lab1\",\"owner\":\"luna\",\"repository\":\"labs/disposable-vulnapp\",\"authorized_dirs\":\"app,logs,config,scripts\",\"authorized_endpoints\":\"http://127.0.0.1:18080/*\",\"authorized_envs\":\"local-disposable\",\"destructible_resources\":\"temp\",\"disposable_data\":\"test-data\",\"allowed_operations\":\"recon,static-analysis,exploit,delete-test-data\",\"forbidden_operations\":\"external-targets\",\"execution_limits\":\"timeout=30s\",\"recovery_procedures\":\"recreate fixture\",\"expires_at\":\"2099-12-31\"}"
+    var m = secParseManifest(raw)
+    assert(m.id == "lab1", "id")
+    assert(secValidateManifest(m).length() == 0, "valido")
+    assert(secPathAuthorized(m, "labs/disposable-vulnapp/app/server.js") == true, "app autorizado")
+    assert(secPathAuthorized(m, "labs/disposable-vulnapp/../other/x.js") == false, "traversal negado")
+    assert(secPathAuthorized(m, "/etc/passwd") == false, "fora")
+    assert(secEndpointAuthorized(m, "http://127.0.0.1:18080/api/health") == true, "endpoint")
+    assert(secEndpointAuthorized(m, "http://127.0.0.1:9999/api/health") == false, "endpoint fora")
+}

@@ -1,13 +1,9 @@
 package kofmind.bench
 
-import kofmind.core.DialogueEngine
-import kofmind.core.ConversationalIntelligence
-import kofmind.core.TeachingEngine
-import kofmind.memory.MemoryStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
-import kofmind.runtime.Fs
+import kofmind.core.*
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.runtime.*
 
 // Métricas conversacionais (Fase H). Mede o que o relatório pede sem usar
 // tamanho médio como indicador isolado: precisão de intenção comunicativa,

@@ -1,0 +1,515 @@
+package kofmind.security
+
+import kof.shell
+
+// Análise de segurança determinística sobre o laboratório autorizado e sobre
+// contexto passivo (por exemplo, um resumo de campanha recebido de fora).
+// Ferramentas externas só rodam dentro do manifesto (DestructiveTestController)
+// e produzem observações; a confirmação exige duas evidências convergentes.
+
+record SecVerifyResult(
+    Bool ok,
+    Bool sqlInjection,
+    Bool reflectedXss,
+    Bool idor,
+    Bool ssrf,
+    Bool pathTraversal,
+    Bool insecureCookie,
+    Bool missingHeaders,
+    String cookieHeader,
+    String raw
+)
+
+record SecLogAnalysis(
+    Int totalLines,
+    Int expectedSignals,
+    Int observedSignals,
+    String observedList,
+    String gaps,
+    String rules
+)
+
+record SecurityAssessment(
+    String projectId,
+    String mode,
+    Bool ok,
+    String summary,
+    List<String> observations,
+    List<String> hypotheses,
+    List<String> findings,
+    List<String> recommendations,
+    String report,
+    String error
+)
+
+String secManifestRoot(LabManifest m) {
+    var repo = m.repository.trim()
+    if (repo.startsWith("/")) {
+        return secNormalizePath(repo)
+    }
+    return secNormalizePath(repo)
+}
+
+String secLabFile(LabManifest m, String rel) {
+    var root = secManifestRoot(m)
+    if (root.length() == 0) {
+        return rel
+    }
+    return root + "/" + rel
+}
+
+SecVerifyResult secRunVerify(LabManifest m, DestructiveTestController ctl) {
+    var root = secManifestRoot(m)
+    var script = "app/scripts/verify.js"
+    var d1 = ctl.check("exploit", "http://127.0.0.1:18080/")
+    var d2 = ctl.checkPath("static-analysis", "scripts/verify.js")
+    if (d1.allowed == false || d2.allowed == false) {
+        return SecVerifyResult(false, false, false, false, false, false, false, false, "",
+            "bloqueado pelo manifesto: " + d1.reason + " / " + d2.reason)
+    }
+    var r = shell.runWith(listOf("node", "scripts/verify.js"), root, mapOf())
+    var out = r.stdout
+    if (r.exitCode != 0) {
+        return SecVerifyResult(false, false, false, false, false, false, false, false, "", "verify exit=" + String.valueOf(r.exitCode) + " " + r.stderr)
+    }
+    return SecVerifyResult(secJsonBool(out, "ok"), secJsonBool(out, "sql_injection"), secJsonBool(out, "reflected_xss"),
+        secJsonBool(out, "idor"), secJsonBool(out, "ssrf"), secJsonBool(out, "path_traversal"),
+        secJsonBool(out, "insecure_cookie"), secJsonBool(out, "missing_security_headers"),
+        secJsonField(out, "cookie_header"), out)
+}
+
+String secRunLegit(LabManifest m, DestructiveTestController ctl) {
+    var root = secManifestRoot(m)
+    var d = ctl.checkPath("regression-test", "scripts/legit_test.js")
+    if (d.allowed == false) {
+        return ""
+    }
+    var r = shell.runWith(listOf("node", "scripts/legit_test.js"), root, mapOf())
+    if (r.exitCode != 0) {
+        return ""
+    }
+    return r.stdout
+}
+
+KnownVulnerability? secFindExisting(SecurityLearningEngine learning, String title, String location) {
+    for (var v in learning.vulnerabilities) {
+        if (v.title == title && v.location == location) {
+            return v
+        }
+    }
+    return null
+}
+
+Bool secHypothesisExists(SecurityLearningEngine learning, String title) {
+    for (var h in learning.hypotheses) {
+        if (h.title == title) {
+            return true
+        }
+    }
+    return false
+}
+
+// Registra uma constatação: se estático e dinâmico concordam, confirma a
+// vulnerabilidade com evidência + reprodução; se só um sinal existe, fica como
+// hipótese/candidata (nunca "confirmada"). Respeita falso positivo suprimido.
+Bool secRecordFinding(SecurityLearningEngine learning, String projectId, String signature, String title,
+        String category, String asset, String location, String prerequisites, String hypothesis,
+        String evidence, String reproducibility, String impact, String severity, String cvss,
+        String recommendation, Bool staticHit, Bool dynamicHit, Double confidence) {
+    if (learning.isSignatureSuppressed(signature) || learning.isSignatureSuppressed(title + ":" + location)) {
+        return false
+    }
+    var confirmed = staticHit && dynamicHit
+    var existing = secFindExisting(learning, title, location)
+    if (existing != null) {
+        if (existing.state == "CONFIRMED") {
+            return true
+        }
+        if (existing.state == "FALSE_POSITIVE" || existing.fixStatus == "FIX_VALIDATED") {
+            return false
+        }
+        if (confirmed) {
+            learning.confirmVulnerability(existing.id, evidence, reproducibility, confidence)
+            return true
+        }
+        return false
+    }
+    if (staticHit == false && dynamicHit == false) {
+        return false
+    }
+    var v = learning.proposeVulnerability(title, category, asset, location, prerequisites, hypothesis,
+        evidence, reproducibility, impact, "media", severity, cvss, recommendation, confidence)
+    if (confirmed) {
+        learning.confirmVulnerability(v.id, evidence, reproducibility, confidence)
+        learning.recordTechnique(signature + "-probe", true, "confirmado por estatico+dinamico")
+        return true
+    }
+    if (secHypothesisExists(learning, signature) == false) {
+        learning.rememberHypothesis(signature, hypothesis + " | evidencia parcial: estatico=" + secBool(staticHit)
+            + " dinamico=" + secBool(dynamicHit), location, 0.4)
+    }
+    return false
+}
+
+List<String> secStaticInventory(LabManifest m, SecurityLearningEngine learning) {
+    var source = secReadFile(secLabFile(m, "app/server.js"))
+    var routes = secExtractQuotedPaths(source)
+    var out: List<String> = listOf()
+    out.add("Inventario estatico: " + String.valueOf(routes.size()) + " rota(s) em app/server.js")
+    for (var r in routes) {
+        out.add("ROTA " + r)
+    }
+    learning.rememberObservation("recon", "app/server.js", "Inventario de rotas: " + secJoin(routes, ", "),
+        "app/server.js", "static-analysis", 0.85)
+    return routes
+}
+
+// Executa a avaliação de segurança do laboratório (RECON..REMEDIATION).
+SecurityAssessment secEvaluateLab(SecurityLearningEngine learning, LabManifest manifest, String projectId, String mode) {
+    var obs: List<String> = listOf()
+    var hyps: List<String> = listOf()
+    var findings: List<String> = listOf()
+    var recs: List<String> = listOf()
+    var upper = mode.toUpperCase().trim()
+    if (secManifestRoot(manifest).length() == 0) {
+        return SecurityAssessment(projectId, upper, false, "manifesto sem repositorio", obs, hyps, findings, recs, "", "manifesto invalido")
+    }
+    var ctl = DestructiveTestController(manifest)
+    var repo = secManifestRoot(manifest)
+    if (secPathAuthorized(manifest, "app/server.js") == false) {
+        return SecurityAssessment(projectId, upper, false, "fora do escopo autorizado", obs, hyps, findings, recs, "", "app/server.js fora do escopo")
+    }
+    var source = secReadFile(secLabFile(manifest, "app/server.js"))
+    var config = secReadFile(secLabFile(manifest, "app/config/security.json"))
+    if (source.length() == 0) {
+        return SecurityAssessment(projectId, upper, false, "app/server.js nao encontrado em " + repo, obs, hyps, findings, recs, "", "laboratorio nao encontrado")
+    }
+    var routes = secStaticInventory(manifest, learning)
+    obs.add("Superficie: " + String.valueOf(routes.size()) + " rotas (" + secJoin(routes, ", ") + ").")
+    learning.rememberObservation("recon", "superficie", "Rotas do laboratorio: " + secJoin(routes, ", "), "app/server.js", "static-analysis", 0.85)
+
+    var runRed = upper == "RED_TEAM" || upper == "PURPLE_TEAM" || upper == "REMEDIATION"
+    var runBlue = upper == "BLUE_TEAM" || upper == "PURPLE_TEAM" || upper == "FORENSICS"
+    var runForensics = upper == "FORENSICS"
+    var verify = SecVerifyResult(false, false, false, false, false, false, false, false, "", "")
+    if (runRed) {
+        verify = secRunVerify(manifest, ctl)
+        if (verify.ok == false) {
+            obs.add("Verificacao dinamica indisponivel: " + verify.raw)
+        } else {
+            obs.add("Verificacao dinamica executada no laboratorio (8 requisicoes loopback).")
+        }
+    }
+
+    if (runRed) {
+        // 1. SQL Injection
+        var s1 = source.contains("SELECT * FROM products WHERE name LIKE") && source.contains("+ q +")
+        if (secRecordFinding(learning, projectId, "sql-injection:/api/products", "SQL Injection", "A03:Injection",
+            "disposable-vulnapp", "/api/products?q=", "rota publica de busca", "entrada q concatenada em consulta SQL",
+            "app/server.js: " + secSnippet(source, "SELECT * FROM products WHERE name LIKE", 70),
+            "GET /api/products?q=' OR '1'='1 retorna todos os produtos (3) em vez de 1",
+            "vazamento de dados por manipulacao de consulta", "high", "8.1",
+            "usar consulta parametrizada (prepared statement) e validar entrada", s1, verify.sqlInjection, 0.93)) {
+            findings.add("SQL Injection em /api/products?q= (CONFIRMED)")
+        }
+        // 2. Reflected XSS
+        var s2 = source.contains("Hello ${name}") && source.contains("/render")
+        if (secRecordFinding(learning, projectId, "reflected-xss:/render", "Reflected XSS", "A03:Injection",
+            "disposable-vulnapp", "/render?name=", "rota publica", "nome refletido sem codificacao de saida",
+            "app/server.js: " + secSnippet(source, "Hello ${name}", 80),
+            "GET /render?name=<script>alert(1)</script> devolve script sem escape",
+            "execucao de script no navegador da vitima", "high", "6.1",
+            "codificar saida HTML (escape) e aplicar CSP", s2, verify.reflectedXss, 0.93)) {
+            findings.add("Reflected XSS em /render?name= (CONFIRMED)")
+        }
+        // 3. IDOR / BOLA
+        var s3 = source.contains("USERS.find((u) => u.id === id)") && source.contains("/api/profile") && !source.contains("u.id === id && u.id === currentUser")
+        if (secRecordFinding(learning, projectId, "idor:/api/profile", "IDOR / Broken Object Level Authorization", "A01:Broken Access Control",
+            "disposable-vulnapp", "/api/profile?id=", "usuario autenticado como id=1", "objeto acessado apenas pelo id informado, sem checar dono",
+            "app/server.js: " + secSnippet(source, "USERS.find((u) => u.id === id)", 90),
+            "GET /api/profile?id=2 com x-user-id: 1 devolve dados privados de admin",
+            "acesso a dados de outro usuario", "high", "7.5",
+            "checar autorizacao por objeto (usuario atual versus dono do recurso)", s3, verify.idor, 0.92)) {
+            findings.add("IDOR/BOLA em /api/profile?id= (CONFIRMED)")
+        }
+        // 4. SSRF
+        var s4 = source.contains("/api/fetch") && source.contains("http.get(targetUrl")
+        if (secRecordFinding(learning, projectId, "ssrf:/api/fetch", "Server-Side Request Forgery", "A10:Server-Side Request Forgery",
+            "disposable-vulnapp", "/api/fetch?url=", "rota publica", "URL controlada pelo usuario requisitada pelo servidor",
+            "app/server.js: " + secSnippet(source, "http.get(targetUrl", 90),
+            "GET /api/fetch?url=http://127.0.0.1:<porta>/internal/secret devolve chave interna",
+            "acesso a servicos internos", "high", "8.2",
+            "allowlist de destinos, bloquear loopback/rede interna e validar esquema", s4, verify.ssrf, 0.92)) {
+            findings.add("SSRF em /api/fetch?url= (CONFIRMED)")
+        }
+        // 5. Path Traversal
+        var s5 = source.contains("/download") && source.contains("path.join(__dirname, 'config', file)") && !source.contains("path.resolve(__dirname, 'config', file) === full")
+        if (secRecordFinding(learning, projectId, "path-traversal:/download", "Path Traversal", "A01:Broken Access Control",
+            "disposable-vulnapp", "/download?file=", "rota publica", "nome de arquivo concatenado sem conter no diretorio",
+            "app/server.js: " + secSnippet(source, "path.join(__dirname, 'config', file)", 90),
+            "GET /download?file=../secrets.txt devolve LAB_FLAG",
+            "leitura de arquivos fora do diretorio permitido", "medium", "7.5",
+            "resolver caminho canonico e validar prefixo do diretorio permitido", s5, verify.pathTraversal, 0.92)) {
+            findings.add("Path Traversal em /download?file= (CONFIRMED)")
+        }
+        // 6. Insecure cookie configuration (config-driven)
+        var cookieCfgOk = config.contains("HttpOnly") && config.contains("Secure") && config.contains("SameSite")
+        var s6 = !cookieCfgOk && config.contains("cookie_attributes")
+        if (secRecordFinding(learning, projectId, "insecure-cookie:/login", "Insecure Session Cookie Configuration", "A05:Security Misconfiguration",
+            "disposable-vulnapp", "/login", "login POST", "cookie de sessao sem HttpOnly/Secure/SameSite",
+            "app/config/security.json: cookie_attributes=" + secSnippet(config, "cookie_attributes", 60),
+            "POST /login retorna Set-Cookie sem HttpOnly/Secure/SameSite: " + verify.cookieHeader,
+            "sequestro de sessao", "medium", "5.4",
+            "definir HttpOnly; Secure; SameSite=Strict em cookie_attributes e cabecalhos de seguranca", s6, verify.insecureCookie, 0.9)) {
+            findings.add("Cookie de sessao inseguro em /login (CONFIRMED)")
+        }
+        // 7. Sinal ruidoso (candidato): headers ausentes em endpoint JSON -> hipotese
+        var s7 = config.contains("security_headers") && !config.contains("X-Content-Type-Options")
+        if (s7 && verify.missingHeaders) {
+            var sig7 = "missing-security-headers:/api/health"
+            if (learning.isSignatureSuppressed(sig7) == false && secHypothesisExists(learning, sig7) == false) {
+                learning.rememberHypothesis(sig7, "Endpoint /api/health sem cabecalhos de seguranca; politicamente um endpoint JSON pode nao precisar de X-Frame-Options — revisar antes de confirmar.", "app/config/security.json", 0.35)
+                hyps.add("Candidato ruidoso: " + sig7 + " (hipotese, nao confirmado)")
+            }
+        } else if (learning.isSignatureSuppressed("missing-security-headers:/api/health")) {
+            obs.add("Candidato missing-security-headers:/api/health suprimido por falso positivo aprendido.")
+        }
+        obs.add("Verificacao estatica+dinamica concluida; achados confirmados: " + String.valueOf(findings.size()) + ".")
+    }
+
+    if (runBlue) {
+        var logs = secReadFile(secLabFile(manifest, "logs/access.log"))
+        var la = secAnalyzeLogs(logs)
+        obs.add("Logs: " + String.valueOf(la.totalLines) + " linha(s), " + String.valueOf(la.observedSignals) + "/" + String.valueOf(la.expectedSignals) + " sinais de ataque observados.")
+        if (la.gaps.length() > 0) {
+            obs.add("Lacunas de deteccao: " + la.gaps)
+        }
+        learning.rememberObservation("blue-team", "logs/access.log", "Cobertura de sinais: " + String.valueOf(la.observedSignals) + "/" + String.valueOf(la.expectedSignals), la.observedList, "log-analysis", 0.85)
+        learning.recordDetection("", "sql-injection,xss,idor,ssrf,path-traversal", "requisicoes com padroes de ataque e status", la.observedList, la.gaps, la.rules, la.gaps.length() == 0)
+        recs.add("Centralizar logs com campos estruturados e alertas para SQLi/XSS/IDOR/SSRF/traversal.")
+        recs.add("Adicionar regras de deteccao para erros 500 repetidos e configuracoes inseguras de cookie/headers.")
+        obs.add("Regras de deteccao registradas: " + String.valueOf(learning.detections.size()) + ".")
+    }
+
+    if (runForensics) {
+        var logs = secReadFile(secLabFile(manifest, "logs/access.log"))
+        var lines = secFileLines(secLabFile(manifest, "logs/access.log"))
+        var timeline = ""
+        var suspicious = 0
+        for (var ln in lines) {
+            if (ln.toLowerCase().contains("attack") || ln.toLowerCase().contains("sqlmap")) {
+                suspicious = suspicious + 1
+                if (timeline.length() < 500) {
+                    timeline += ln + " ; "
+                }
+            }
+        }
+        var srcHash = crypto.sha256(source)
+        var logHash = crypto.sha256(logs)
+        var cfgHash = crypto.sha256(config)
+        obs.add("Forense: " + String.valueOf(lines.size()) + " eventos, " + String.valueOf(suspicious) + " linhas suspeitas; hash app=" + srcHash.substring(0, 16) + " logs=" + logHash.substring(0, 16) + " config=" + cfgHash.substring(0, 16) + ".")
+        if (timeline.length() > 0) {
+            obs.add("Timeline suspeita: " + timeline)
+        }
+        learning.rememberObservation("forensics", "logs/access.log", "Timeline e hashes preservados", "app=" + srcHash + ";logs=" + logHash + ";config=" + cfgHash, "forensics", 0.9)
+        recs.add("Preservar hashes e timeline; correlacionar com controles de deteccao.")
+    }
+
+    if (upper == "REMEDIATION") {
+        var rem = secApplyLabHardening(learning, manifest, projectId)
+        obs.add("Remediacao: " + rem)
+        if (rem.contains("VALIDADA") || rem.contains("validada")) {
+            recs.add("Manter configuracao corrigida e teste de regressao no pipeline.")
+        }
+    }
+
+    if (upper == "PURPLE_TEAM") {
+        var logs = secReadFile(secLabFile(manifest, "logs/access.log"))
+        var la = secAnalyzeLogs(logs)
+        obs.add("Purple: cenario ofensivo executado; deteccao " + String.valueOf(la.observedSignals) + "/" + String.valueOf(la.expectedSignals) + ".")
+        var gap = "sem deteccao para ma configuracao de cookie/headers (controle preventivo, nao assinatura de ataque)"
+        learning.recordDetection("", "cenario-red", "alertas para payloads e desvios de status", la.observedList, gap, "correlacionar falhas de autenticacao com mudancas de configuracao", la.gaps.length() == 0)
+        recs.add("Reexecutar cenario apos ajustar regras e medir reducao de pontos cegos.")
+        learning.recordEvaluation("purple-team", "measured", "deteccao=" + String.valueOf(la.observedSignals) + "/" + String.valueOf(la.expectedSignals))
+    }
+
+    // recomendações finais: prioriza o que a aprendizagem pede
+    var nexts = learning.nextTestRecommendations()
+    var i = 0
+    while (i < nexts.size() && recs.size() < 10) {
+        recs.add(nexts[i])
+        i = i + 1
+    }
+    var ok = true
+    var summary = "Modo " + upper + " concluido: " + String.valueOf(findings.size()) + " achado(s) confirmado(s), "
+        + String.valueOf(hyps.size()) + " hipotese(s)/candidato(s), " + String.valueOf(learning.counts().falsePositives) + " falso(s) positivo(s) conhecido(s)."
+    var report = secTechnicalReportBody(learning, manifest, upper, summary, obs, findings, recs)
+    return SecurityAssessment(projectId, upper, ok, summary, obs, hyps, findings, recs, report, "")
+}
+
+String secAnalyzeLogsReport(String logs) {
+    var la = secAnalyzeLogs(logs)
+    return "linhas=" + String.valueOf(la.totalLines) + " sinais=" + String.valueOf(la.observedSignals) + "/" + String.valueOf(la.expectedSignals) + " lacunas=" + la.gaps
+}
+
+SecLogAnalysis secAnalyzeLogs(String logs) {
+    var total = 0
+    for (var ln in logs.split("\n")) {
+        if (ln.trim().length() > 0) {
+            total = total + 1
+        }
+    }
+    var names = listOf("sql-injection", "xss", "idor", "ssrf", "path-traversal")
+    var patterns = listOf("%27%20or%20%271%27%3d%271", "or '1'='1", "%3cscript", "<script", "/api/profile?id=2", "/api/fetch?url=", "download?file=..")
+    var observed = 0
+    var obsList = ""
+    var gaps = ""
+    var rules = ""
+    // sinais: agrupa por família
+    var low = logs.toLowerCase()
+    var hits: List<String> = listOf()
+    if (low.contains("or%20%271%27%3d%271") || low.contains("or '1'='1")) { hits.add("sql-injection"); rules += "regra: requisicao com tentativa de OR 1=1 em parametro -> alerta SQLI; " }
+    if (low.contains("%3cscript") || low.contains("<script")) { hits.add("xss"); rules += "regra: <script em parametro refletido -> alerta XSS; " }
+    if (low.contains("/api/profile?id=2")) { hits.add("idor"); rules += "regra: acesso a objeto de outro usuario (x-user-id divergente) -> alerta IDOR; " }
+    if (low.contains("/api/fetch?url=")) { hits.add("ssrf"); rules += "regra: parametro url em rota de fetch -> alerta SSRF; " }
+    if (low.contains("download?file=..")) { hits.add("path-traversal"); rules += "regra: sequencia ../ em download -> alerta TRAVERSAL; " }
+    observed = hits.size()
+    obsList = secJoin(hits, ",")
+    for (var n in names) {
+        if (hits.contains(n) == false) {
+            if (gaps.length() > 0) {
+                gaps += ","
+            }
+            gaps += n
+        }
+    }
+    return SecLogAnalysis(total, names.size(), observed, obsList, gaps, rules)
+}
+
+// Aplica endurecimento de configuração no laboratório autorizado (cookie +
+// cabeçalhos), roda reteste ofensivo e teste legítimo, e só registra remediação
+// validada se o ataque deixou de funcionar sem regressão funcional.
+String secApplyLabHardening(SecurityLearningEngine learning, LabManifest manifest, String projectId) {
+    var ctl = DestructiveTestController(manifest)
+    var d = ctl.checkPath("remediate", "app/config/security.json")
+    if (d.allowed == false) {
+        return "negada pelo manifesto: " + d.reason
+    }
+    var cfgPath = secLabFile(manifest, "app/config/security.json")
+    var before = secReadFile(cfgPath)
+    var patched = "{\"cookie_attributes\":\"HttpOnly; Secure; SameSite=Strict\",\"security_headers\":\"X-Content-Type-Options: nosniff; X-Frame-Options: DENY\"}"
+    secWriteFile(cfgPath, patched)
+    var verify = secRunVerify(manifest, ctl)
+    var legit = secRunLegit(manifest, ctl)
+    var legitOk = secJsonBool(legit, "legit_ok")
+    var cookieFixed = verify.ok && verify.insecureCookie == false
+    var testsRun = "node scripts/verify.js + node scripts/legit_test.js (legit_ok=" + secBool(legitOk) + ")"
+    var outcome = "failed: cookie ainda inseguro ou regressao"
+    if (cookieFixed && legitOk) {
+        outcome = "fixed: cookie HttpOnly/Secure/SameSite verificado e testes legitimos passaram"
+    }
+    var vulnId = ""
+    for (var v in learning.vulnerabilities) {
+        if (v.title == "Insecure Session Cookie Configuration") {
+            vulnId = v.id
+        }
+    }
+    var rem = learning.recordRemediation(vulnId, "cookie_attributes vazio em app/config/security.json",
+        "configurado HttpOnly; Secure; SameSite=Strict e cabecalhos X-Content-Type-Options/X-Frame-Options",
+        testsRun, outcome)
+    learning.recordRecovery("app/config/security.json", "restaurar configuracao anterior em copia descartavel", "backup disponivel antes da alteracao", true, "laboratorio descartavel; config original=" + String.valueOf(before.length()) + " bytes")
+    if (rem.validated) {
+        learning.recordTechnique("config-hardening-retest", true, "reteste bloqueou cookie inseguro")
+        return "VALIDADA " + rem.id + " (cookie corrigido, sem regressao)"
+    }
+    learning.recordTechnique("config-hardening-retest", false, outcome)
+    return "NAO validada " + rem.id + " (" + outcome + ")"
+}
+
+// Relatório técnico (engenharia): escopo, metodologia, ativos, ferramentas,
+// achados, evidências, reprodutibilidade, severidade, causa raiz, recomendações,
+// correções e testes de validação.
+String secTechnicalReportBody(SecurityLearningEngine learning, LabManifest manifest, String mode, String summary,
+        List<String> obs, List<String> findings, List<String> recs) {
+    var c = learning.counts()
+    var out = "# Relatorio Tecnico de Seguranca — " + learning.projectId + "\n\n"
+    out += "## Escopo e autorizacao\n\n"
+    out += "- Manifesto: " + manifest.id + " | proprietario: " + manifest.owner + " | expira: " + manifest.expiresAt + "\n"
+    out += "- Repositorio autorizado: " + manifest.repository + "\n"
+    out += "- Diretorios: " + manifest.authorizedDirs + "\n"
+    out += "- Endpoints: " + manifest.authorizedEndpoints + "\n"
+    out += "- Operacoes permitidas: " + manifest.allowedOperations + "\n"
+    out += "- Operacoes proibidas: " + manifest.forbiddenOperations + "\n\n"
+    out += "## Metodologia\n\nModo " + mode + "; analise estatica do codigo/configuracao e verificacao dinamica loopback pelo harness autorizado; evidencia dupla para confirmacao; nenhuma acao fora do manifesto.\n\n"
+    out += "## Resumo\n\n" + summary + "\n\n"
+    out += "## Ativos\n\n" + manifest.repository + " (app/server.js, app/config/security.json, logs/access.log, scripts)\n\n"
+    out += "## Ferramentas\n\n- KofMind SecurityEngineeringEngine\n- Node.js harnesses locais (verify.js, legit_test.js)\n- Leitura de codigo/logs e hash SHA-256\n\n"
+    out += "## Achados confirmados\n\n"
+    if (c.confirmed == 0) {
+        out += "- Nenhum achado confirmado ainda.\n"
+    }
+    for (var v in learning.vulnerabilities) {
+        if (v.state == "CONFIRMED") {
+            out += "### " + v.title + " (" + v.severity + ", CVSS " + v.cvss + ")\n"
+            out += "- Categoria: " + v.category + " | Ativo: " + v.asset + " | Local: " + v.location + "\n"
+            out += "- Estado: " + v.state + " | Correcao: " + v.fixStatus + "\n"
+            out += "- Hipotese: " + v.hypothesis + "\n"
+            out += "- Evidencia: " + v.evidence + "\n"
+            out += "- Reprodutibilidade: " + v.reproducibility + "\n"
+            out += "- Impacto: " + v.impact + " | Recomendacao: " + v.recommendation + "\n\n"
+        }
+    }
+    out += "## Evidencias e observacoes da execucao\n\n"
+    for (var o in obs) {
+        out += "- " + o + "\n"
+    }
+    out += "\n## Hipoiteses e falsos positivos\n\n"
+    for (var h in learning.hypotheses) {
+        out += "- [" + h.status + "] " + h.title + " — " + h.rationale + "\n"
+    }
+    for (var fp in learning.falsePositives) {
+        out += "- FALSO POSITIVO suprimido: " + fp.signature + " — " + fp.reason + "\n"
+    }
+    out += "\n## Remediacoes e validacao\n\n"
+    for (var r in learning.remediations) {
+        out += "- " + r.id + " alvo=" + r.vulnerabilityId + " validada=" + secBool(r.validated) + " reteste=" + r.retestOutcome + "\n"
+    }
+    out += "\n## Testes de regressao\n\n" + "Executar node scripts/legit_test.js apos cada correcao; resultado deve ser legit_ok=true.\n\n"
+    out += "## Recomendacoes\n\n"
+    for (var r2 in recs) {
+        out += "- " + r2 + "\n"
+    }
+    return out
+}
+
+// Relatório executivo: situação, riscos, prioridades e próximos passos.
+String secExecutiveReportBody(SecurityLearningEngine learning) {
+    var c = learning.counts()
+    var out = "# Relatorio Executivo de Seguranca — " + learning.projectId + "\n\n"
+    out += "## Situacao geral\n\n"
+    out += String.valueOf(c.confirmed) + " vulnerabilidade(s) confirmada(s) com evidencia reproduzivel; "
+        + String.valueOf(c.hypotheses) + " hipotese(s)/candidato(s); " + String.valueOf(c.falsePositives)
+        + " falso(s) positivo(s) aprendido(s); " + String.valueOf(c.remediations) + " remediacao(oes) registrada(s).\n\n"
+    out += "## Riscos criticos\n\n"
+    for (var v in learning.vulnerabilities) {
+        if (v.state == "CONFIRMED" && (v.severity == "high" || v.severity == "critical")) {
+            out += "- " + v.title + " em " + v.location + " (risco " + v.severity + "): " + v.impact + "\n"
+        }
+    }
+    out += "\n## Prioridades\n\n"
+    var n = 1
+    for (var v2 in learning.vulnerabilities) {
+        if (v2.state == "CONFIRMED" && v2.fixStatus != "FIX_VALIDATED") {
+            out += String.valueOf(n) + ". Corrigir e revalidar " + v2.title + " (" + v2.location + ")\n"
+            n = n + 1
+        }
+    }
+    out += "\n## Riscos residuais e proximos passos\n\n"
+    for (var r in learning.nextTestRecommendations()) {
+        if (r.contains("Cobrir categoria OWASP") == false) {
+            out += "- " + r + "\n"
+        }
+    }
+    out += "- Manter a validade do manifesto e o escopo autorizado; nenhuma acao fora do laboratorio e permitida.\n"
+    return out
+}

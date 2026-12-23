@@ -1,9 +1,6 @@
 package kofmind.tools
 
-import kofmind.tools.EngineeringAgent
-import kofmind.memory.OpsMemory
-import kofmind.memory.EpisodeStore
-import kofmind.memory.MemoryStore
+import kofmind.memory.*
 import kof.shell
 
 // Testes da Fase F+G: EngineeringAgent (loop + memória operacional + workspace).

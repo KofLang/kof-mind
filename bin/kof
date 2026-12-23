@@ -1,0 +1,516 @@
+#!/usr/bin/env bash
+# Kof-Mind CLI wrapper.
+#
+# - Preserva o runtime Kof 0.8.1: qualquer comando que não seja um atalho do
+#   Kof-Mind é repassado intacto ao launcher oficial (`kof run`, `kof build`,
+#   `kof test arquivo.kf`, `kof serve`, `kof version`, ...).
+# - Oferece comandos curtos: kof sec ..., kof ask, kof analyze, kof diff,
+#   kof jwt, kof learn, kof train, kof research, kof policy, kof bench,
+#   kof eval, kof report, kof lab ..., kof test (suíte de segurança).
+# - Toda a lógica de negócio permanece no Kof-Mind; aqui só há despacho de
+#   argumentos, resolução de caminhos e apresentação (tempo/exit code).
+set -uo pipefail
+
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  SDIR="$(cd -P "$(dirname "$SELF")" >/dev/null 2>&1 && pwd)"
+  STARGET="$(readlink "$SELF")"
+  case "$STARGET" in
+    /*) SELF="$STARGET" ;;
+    *) SELF="$SDIR/$STARGET" ;;
+  esac
+done
+BIN_DIR="$(cd -P "$(dirname "$SELF")" >/dev/null 2>&1 && pwd)"
+ROOT="$(cd "$BIN_DIR/.." >/dev/null 2>&1 && pwd)"
+if [ ! -f "$ROOT/src/Main.kf" ]; then
+  for _cand in "${KOF_MIND_DIR:-}" "$HOME/Documentos/kof-mind" "$HOME/kof-mind"; do
+    if [ -n "$_cand" ] && [ -f "$_cand/src/Main.kf" ]; then ROOT="$_cand"; break; fi
+  done
+fi
+
+find_runtime() {
+  local cand d
+  for cand in "${KOF_RUNTIME_BIN:-}" "${KOF_REAL_BIN:-}" "$HOME/.local/share/kof/current/bin/kof" "$HOME/Kof4j/bin/kof" "$HOME/.kof/bin/kof" "/usr/local/bin/kof"; do
+    [ -n "$cand" ] || continue
+    [ -x "$cand" ] || continue
+    if [ "$(readlink -f "$cand" 2>/dev/null)" = "$(readlink -f "$SELF" 2>/dev/null)" ]; then continue; fi
+    printf '%s\n' "$cand"
+    return 0
+  done
+  local IFS=:
+  for d in $PATH; do
+    cand="$d/kof"
+    [ -x "$cand" ] || continue
+    if [ "$(readlink -f "$cand" 2>/dev/null)" = "$(readlink -f "$SELF" 2>/dev/null)" ]; then continue; fi
+    printf '%s\n' "$cand"
+    return 0
+  done
+  return 1
+}
+RT="$(find_runtime || true)"
+if [ -z "$RT" ]; then
+  echo "kof: runtime Kof 0.8.1 não encontrado (defina KOF_RUNTIME_BIN)" >&2
+  exit 127
+fi
+if [ ! -f "$ROOT/src/Main.kf" ]; then
+  echo "kof: repositório Kof-Mind não encontrado (defina KOF_MIND_DIR ou use scripts/install-cli.sh)" >&2
+  exit 127
+fi
+
+DEFAULT_PROJECT="disposable-vulnapp"
+OUT_PROJECT="$DEFAULT_PROJECT"
+OUT_HAS_PROJECT=0
+OUT_FLAGS=()
+OUT_TEXT=""
+OUT_TOPIC=""
+
+# Divide argumentos de comandos com projeto posicional/opcional e flags.
+parse_proj_flags() {
+  OUT_PROJECT="${KOFMIND_PROJECT:-$DEFAULT_PROJECT}"
+  OUT_HAS_PROJECT=0
+  OUT_FLAGS=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json|--quiet) OUT_FLAGS+=("$1"); shift ;;
+      --format=*) OUT_FLAGS+=("$1"); shift ;;
+      --format)
+        if [ $# -lt 2 ]; then echo "kof: --format exige um valor" >&2; return 2; fi
+        OUT_FLAGS+=("$1" "$2"); shift 2 ;;
+      --project=*) OUT_PROJECT="${1#*=}"; OUT_HAS_PROJECT=1; shift ;;
+      --project)
+        if [ $# -lt 2 ]; then echo "kof: --project exige um valor" >&2; return 2; fi
+        OUT_PROJECT="$2"; OUT_HAS_PROJECT=1; shift 2 ;;
+      -*) OUT_FLAGS+=("$1"); shift ;;
+      *)
+        if [ "$OUT_HAS_PROJECT" -eq 0 ]; then
+          OUT_PROJECT="$1"; OUT_HAS_PROJECT=1
+        else
+          OUT_FLAGS+=("$1")
+        fi
+        shift ;;
+    esac
+  done
+  return 0
+}
+
+# Texto livre (kof ask "..." [--project p] [--json]).
+parse_text_flags() {
+  OUT_PROJECT="$DEFAULT_PROJECT"
+  OUT_FLAGS=()
+  local _words=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json|--quiet) OUT_FLAGS+=("$1"); shift ;;
+      --format=*) OUT_FLAGS+=("$1"); shift ;;
+      --format)
+        if [ $# -lt 2 ]; then echo "kof: --format exige um valor" >&2; return 2; fi
+        OUT_FLAGS+=("$1" "$2"); shift 2 ;;
+      --project=*) OUT_PROJECT="${1#*=}"; shift ;;
+      --project)
+        if [ $# -lt 2 ]; then echo "kof: --project exige um valor" >&2; return 2; fi
+        OUT_PROJECT="$2"; shift 2 ;;
+      *) _words+=("$1"); shift ;;
+    esac
+  done
+  OUT_TEXT="${_words[*]:-}"
+  return 0
+}
+
+# Tema (kof research "SQL Injection" [--project p] [--json]).
+parse_topic_flags() {
+  OUT_PROJECT="$DEFAULT_PROJECT"
+  OUT_FLAGS=()
+  local _words=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json|--quiet) OUT_FLAGS+=("$1"); shift ;;
+      --format=*) OUT_FLAGS+=("$1"); shift ;;
+      --format)
+        if [ $# -lt 2 ]; then echo "kof: --format exige um valor" >&2; return 2; fi
+        OUT_FLAGS+=("$1" "$2"); shift 2 ;;
+      --project=*) OUT_PROJECT="${1#*=}"; shift ;;
+      --project)
+        if [ $# -lt 2 ]; then echo "kof: --project exige um valor" >&2; return 2; fi
+        OUT_PROJECT="$2"; shift 2 ;;
+      *) _words+=("$1"); shift ;;
+    esac
+  done
+  OUT_TOPIC="${_words[*]:-}"
+  return 0
+}
+
+abspath() {
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "$PWD" "$1" ;;
+  esac
+}
+
+time_seconds() {
+  LC_ALL=C awk -v s="$1" -v e="$2" 'BEGIN { printf "%.2f", (e - s) / 1000000000 }'
+}
+
+# Executa `--sec` no runtime, mede tempo real e normaliza exit code por ERRO:/ok:false.
+# Flags do wrapper: --quiet (sem Tempo:) e --format text|json|md (json -> --json).
+sec_run() {
+  local json=0 started end output rc secs quiet=0 fmt=""
+  local -a args=()
+  local -a input=("$@")
+  local k=0 a n=${#input[@]}
+  while [ "$k" -lt "$n" ]; do
+    a="${input[$k]}"
+    case "$a" in
+      --quiet) quiet=1 ;;
+      --format)
+        k=$((k + 1))
+        if [ "$k" -ge "$n" ]; then
+          echo "kof: --format exige text|json|md" >&2
+          return 2
+        fi
+        fmt="${input[$k]}"
+        case "$fmt" in
+          json) args+=("--json") ;;
+          text|md|markdown|human) ;;
+          *) echo "kof: --format inválido: $fmt (use text|json|md)" >&2; return 2 ;;
+        esac
+        ;;
+      --format=*)
+        fmt="${a#*=}"
+        case "$fmt" in
+          json) args+=("--json") ;;
+          text|md|markdown|human) ;;
+          *) echo "kof: --format inválido: $fmt (use text|json|md)" >&2; return 2 ;;
+        esac
+        ;;
+      *) args+=("$a") ;;
+    esac
+    k=$((k + 1))
+  done
+  for a in "${args[@]}"; do
+    [ "$a" = "--json" ] && json=1
+  done
+  started="$(date +%s%N)"
+  output="$(cd "$ROOT" && "$RT" run src/Main.kf --sec "${args[@]}")"
+  rc=$?
+  end="$(date +%s%N)"
+  if [ -n "$output" ]; then printf '%s\n' "$output"; fi
+  if [ "$json" -eq 1 ]; then
+    if [ $rc -ne 0 ]; then return $rc; fi
+    case "$output" in
+      *'"ok":false'*) return 1 ;;
+    esac
+    return 0
+  fi
+  secs="$(time_seconds "$started" "$end")"
+  if [ "$quiet" -eq 0 ]; then
+    printf '\nTempo: %ss\n' "$secs"
+  fi
+  if [ $rc -ne 0 ]; then return $rc; fi
+  case "$output" in
+    ERRO:*|*'
+ERRO:'*) return 1 ;;
+  esac
+  return 0
+}
+
+map_mode() {
+  case "$1" in
+    recon|reconhecimento) printf 'recon' ;;
+    red|red_team|red-team|ofensivo|analyze) printf 'red' ;;
+    blue|blue_team|blue-team|defensivo) printf 'blue' ;;
+    purple|purple_team|purple-team) printf 'purple' ;;
+    forensic|forensics|forense) printf 'forensics' ;;
+    remediation|remediate|remediar|remediacao) printf 'remediation' ;;
+    *) printf '' ;;
+  esac
+}
+
+cmd="${1:-}"
+if [ $# -gt 0 ]; then shift; fi
+
+case "$cmd" in
+  "")
+    sec_run help
+    exit $?
+    ;;
+  --runtime)
+    exec "$RT" "$@"
+    ;;
+  help|-h|--help)
+    sec_run help
+    exit $?
+    ;;
+  sec)
+    if [ $# -eq 0 ]; then
+      sec_run help
+      exit $?
+    fi
+    sub="$1"; shift
+    if [ "$sub" = "policy" ]; then
+      case "${1:-}" in
+        rollback|voltar|history|historico)
+          _pact="$1"; shift
+          if [ "$_pact" = "rollback" ] || [ "$_pact" = "voltar" ]; then
+            if [ $# -lt 1 ]; then
+              echo "kof: uso: kof sec policy rollback <versao> [--json]" >&2
+              exit 2
+            fi
+            _pver="$1"; shift
+            sec_run policy rollback "$_pver" "$@"
+            exit $?
+          fi
+          sec_run policy history "$@"
+          exit $?
+          ;;
+      esac
+    fi
+    case "$sub" in
+      help|-h|--help)
+        sec_run help
+        exit $? ;;
+      benchmark|bench|eval|evaluate|audit)
+        sec_run "$sub" "$@"
+        exit $? ;;
+      policy-history|policy_history|policy-rollback|policy_rollback|projects|projetos)
+        sec_run "$sub" "$@"
+        exit $? ;;
+      secrets|secret|secret-intel|sequence|seq|sequencia|matrix|matriz|authorization-matrix)
+        _pf=(); _pw=()
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --json|--quiet|--format|--format=*)
+              if [ "$1" = "--format" ]; then
+                _pf+=("$1"); shift
+                if [ $# -lt 1 ]; then echo "kof: --format exige valor" >&2; exit 2; fi
+                _pf+=("$1"); shift
+              else
+                _pf+=("$1"); shift
+              fi ;;
+            *) _pw+=("$1"); shift ;;
+          esac
+        done
+        if [ ${#_pw[@]} -eq 0 ]; then
+          echo "kof: uso: kof sec $sub [projeto] <arquivo|texto> [--json]" >&2
+          exit 2
+        fi
+        _pproj="$DEFAULT_PROJECT"
+        if [ ${#_pw[@]} -ge 2 ] && [ ! -e "${_pw[0]}" ]; then
+          _pproj="${_pw[0]}"
+          _pw=("${_pw[@]:1}")
+        fi
+        sec_run "$sub" "$_pproj" "${_pw[@]}" "${_pf[@]}"
+        exit $? ;;
+      research|pesquisar)
+        # kof sec research <projeto> <tema...> [--project p] [--json]
+        # ou kof sec research <tema...> [--project p] [--json]
+        _rf=()
+        _rp=()
+        _rproj="$DEFAULT_PROJECT"
+        _rproj_set=0
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --json) _rf+=("--json"); shift ;;
+            --project=*) _rproj="${1#*=}"; _rproj_set=1; shift ;;
+            --project) _rproj="${2:-$DEFAULT_PROJECT}"; _rproj_set=1; shift 2 ;;
+            *) _rp+=("$1"); shift ;;
+          esac
+        done
+        if [ ${#_rp[@]} -eq 0 ]; then
+          echo "kof: uso: kof sec research <projeto> <tema> | kof research \"<tema>\"" >&2
+          exit 2
+        fi
+        if [ "$_rproj_set" -eq 0 ]; then
+          if [ ${#_rp[@]} -ge 2 ]; then
+            _rproj="${_rp[0]}"
+            _rp=("${_rp[@]:1}")
+          fi
+        fi
+        _rtopic="${_rp[*]}"
+        sec_run research "$_rproj" "$_rtopic" "${_rf[@]}"
+        exit $? ;;
+      status|policy|learn|train|autotrain|reports|report-tech|report-exec|fp|feedback|finetune|context|differential|diff|jwt)
+        parse_proj_flags "$@"
+        rc=$?; [ $rc -ne 0 ] && exit $rc
+        if [ "$OUT_PROJECT" = "$DEFAULT_PROJECT" ] && [ ${#OUT_FLAGS[@]} -eq 0 ]; then
+          sec_run "$sub" "$OUT_PROJECT"
+        else
+          sec_run "$sub" "$OUT_PROJECT" "${OUT_FLAGS[@]}"
+        fi
+        exit $? ;;
+      *)
+        mapped="$(map_mode "$sub")"
+        if [ -n "$mapped" ]; then
+          parse_proj_flags "$@"
+          rc=$?; [ $rc -ne 0 ] && exit $rc
+          sec_run "$mapped" "$OUT_PROJECT" "${OUT_FLAGS[@]}"
+          exit $?
+        fi
+        # Comandos avançados (fp/feedback/context/...) e desconhecidos:
+        sec_run "$sub" "$@"
+        exit $? ;;
+    esac
+    ;;
+  ask)
+    parse_text_flags "$@"
+    rc=$?; [ $rc -ne 0 ] && exit $rc
+    if [ -z "$OUT_TEXT" ]; then
+      echo "kof: uso: kof ask \"<texto>\" [--project projeto] [--json]" >&2
+      exit 2
+    fi
+    if [ ${#OUT_FLAGS[@]} -gt 0 ]; then
+      sec_run ask "$OUT_PROJECT" "$OUT_TEXT" "${OUT_FLAGS[@]}"
+    else
+      sec_run ask "$OUT_PROJECT" "$OUT_TEXT"
+    fi
+    exit $?
+    ;;
+  analyze)
+    parse_proj_flags "$@"
+    rc=$?; [ $rc -ne 0 ] && exit $rc
+    sec_run red "$OUT_PROJECT" "${OUT_FLAGS[@]}"
+    exit $?
+    ;;
+  diff)
+    # kof diff <a.http> <b.http> [--project p] [--json]
+    OUT_PROJECT="$DEFAULT_PROJECT"
+    OUT_FLAGS=()
+    _files=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --json|--quiet) OUT_FLAGS+=("$1"); shift ;;
+        --format=*) OUT_FLAGS+=("$1"); shift ;;
+        --format)
+          if [ $# -lt 2 ]; then echo "kof: --format exige um valor" >&2; exit 2; fi
+          OUT_FLAGS+=("$1" "$2"); shift 2 ;;
+        --project=*) OUT_PROJECT="${1#*=}"; shift ;;
+        --project) OUT_PROJECT="${2:-$DEFAULT_PROJECT}"; shift 2 ;;
+        *) _files+=("$1"); shift ;;
+      esac
+    done
+    if [ ${#_files[@]} -lt 2 ]; then
+      echo "kof: uso: kof diff <arquivoA> <arquivoB> [--project projeto] [--json]" >&2
+      exit 2
+    fi
+    A="$(abspath "${_files[0]}")"
+    B="$(abspath "${_files[1]}")"
+    sec_run differential "$OUT_PROJECT" "$A" "$B" "${OUT_FLAGS[@]}"
+    exit $?
+    ;;
+  jwt)
+    OUT_PROJECT="$DEFAULT_PROJECT"
+    OUT_FLAGS=()
+    _tok=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --json|--quiet) OUT_FLAGS+=("$1"); shift ;;
+        --format=*) OUT_FLAGS+=("$1"); shift ;;
+        --format)
+          if [ $# -lt 2 ]; then echo "kof: --format exige um valor" >&2; exit 2; fi
+          OUT_FLAGS+=("$1" "$2"); shift 2 ;;
+        --project=*) OUT_PROJECT="${1#*=}"; shift ;;
+        --project) OUT_PROJECT="${2:-$DEFAULT_PROJECT}"; shift 2 ;;
+        *) if [ -z "$_tok" ]; then _tok="$1"; else echo "kof: argumento inesperado: $1" >&2; exit 2; fi; shift ;;
+      esac
+    done
+    if [ -z "$_tok" ]; then
+      echo "kof: uso: kof jwt <token> [--project projeto] [--json]" >&2
+      exit 2
+    fi
+    sec_run jwt "$OUT_PROJECT" "$_tok" "${OUT_FLAGS[@]}"
+    exit $?
+    ;;
+  learn|train)
+    parse_proj_flags "$@"
+    rc=$?; [ $rc -ne 0 ] && exit $rc
+    sec_run "$cmd" "$OUT_PROJECT" "${OUT_FLAGS[@]}"
+    exit $?
+    ;;
+  research)
+    parse_topic_flags "$@"
+    rc=$?; [ $rc -ne 0 ] && exit $rc
+    if [ -z "$OUT_TOPIC" ]; then
+      echo "kof: uso: kof research \"<tema>\" [--project projeto] [--json]" >&2
+      exit 2
+    fi
+    sec_run research "$OUT_PROJECT" "$OUT_TOPIC" "${OUT_FLAGS[@]}"
+    exit $?
+    ;;
+  policy)
+    parse_proj_flags "$@"
+    rc=$?; [ $rc -ne 0 ] && exit $rc
+    sec_run policy "$OUT_PROJECT" "${OUT_FLAGS[@]}"
+    exit $?
+    ;;
+  bench|benchmark)
+    sec_run benchmark "$@"
+    exit $?
+    ;;
+  eval|evaluate|audit)
+    sec_run eval "$@"
+    exit $?
+    ;;
+  report|reports)
+    kind="reports"
+    OUT_PROJECT="$DEFAULT_PROJECT"
+    OUT_FLAGS=()
+    _sub=""
+    _p=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --json|--quiet) OUT_FLAGS+=("$1"); shift ;;
+        --format=*) OUT_FLAGS+=("$1"); shift ;;
+        --format)
+          if [ $# -lt 2 ]; then echo "kof: --format exige um valor" >&2; exit 2; fi
+          OUT_FLAGS+=("$1" "$2"); shift 2 ;;
+        --project=*) _p="${1#*=}"; shift ;;
+        --project) _p="${2:-}"; shift 2 ;;
+        technical|tech) kind="report-tech"; shift ;;
+        executive|exec) kind="report-exec"; shift ;;
+        *) if [ -z "$_p" ]; then _p="$1"; else OUT_FLAGS+=("$1"); fi; shift ;;
+      esac
+    done
+    [ -n "$_p" ] && OUT_PROJECT="$_p"
+    sec_run "$kind" "$OUT_PROJECT" "${OUT_FLAGS[@]}"
+    exit $?
+    ;;
+  lab)
+    if [ $# -eq 0 ]; then
+      echo "kof: uso: kof lab <status|red|blue|purple|forensic|remediation> [projeto] [--json]" >&2
+      exit 2
+    fi
+    lsub="$1"; shift
+    if [ "$lsub" = "help" ] || [ "$lsub" = "-h" ] || [ "$lsub" = "--help" ]; then
+      sec_run help
+      exit $?
+    fi
+    mapped="$(map_mode "$lsub")"
+    if [ -z "$mapped" ]; then
+      case "$lsub" in
+        status|policy|learn|train) mapped="$lsub" ;;
+        *) echo "kof: subcomando de laboratório desconhecido: $lsub (use: kof lab help)" >&2; exit 2 ;;
+      esac
+    fi
+    parse_proj_flags "$@"
+    rc=$?; [ $rc -ne 0 ] && exit $rc
+    sec_run "$mapped" "$OUT_PROJECT" "${OUT_FLAGS[@]}"
+    exit $?
+    ;;
+  test)
+    # kof test           -> suíte de segurança do Kof-Mind (mesmo comando Kof)
+    # kof test security  -> idem
+    # kof test <arquivo> -> runtime Kof test (preservado)
+    if [ $# -eq 0 ] || [ "${1:-}" = "security" ]; then
+      [ "${1:-}" = "security" ] && shift
+      if [ -n "${KOF_TEST_EXTRA:-}" ]; then :; fi
+      exec "$RT" test "$ROOT/src/securitytests/SecurityEngineTest.kf" --module-root "$ROOT/src" "$@"
+    fi
+    exec "$RT" test "$@"
+    ;;
+  version|run|build|serve|check|md|script|repl|profile|inspect|decompile|translate|compare|migrate|config|info|lsp|install|connector|deps|deploy|workflow|editor|init|new|fmt|debug|legacy|makealive|c)
+    exec "$RT" "$cmd" "$@"
+    ;;
+  *)
+    # Comandos do runtime não listados acima continuam passando direto.
+    exec "$RT" "$cmd" "$@"
+    ;;
+esac

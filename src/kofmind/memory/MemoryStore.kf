@@ -1,7 +1,7 @@
 package kofmind.memory
 
-import kofmind.core.Text
-import kofmind.runtime.Json
+import kofmind.core.*
+import kofmind.runtime.*
 
 // Memória de longo prazo: entrada imutável com procedência.
 // kinds: episodic (interações) | declarative (fatos) | semantic (conceitos)

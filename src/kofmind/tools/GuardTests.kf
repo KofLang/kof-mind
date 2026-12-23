@@ -1,10 +1,5 @@
 package kofmind.tools
 
-import kofmind.tools.ToolRegistry
-import kofmind.tools.ToolSpec
-import kofmind.tools.ToolPolicy
-import kofmind.tools.AuditLog
-import kofmind.tools.RepoFs
 
 // Fase A+: autorização CENTRAL no ToolRegistry — chamadas diretas a execute()
 // não podem contornar a política.

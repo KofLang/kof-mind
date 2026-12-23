@@ -1,7 +1,5 @@
 package kofmind.core
 
-import kofmind.core.Text
-import kofmind.core.Intent
 
 // Conversational Intelligence (missão de inteligência conversacional, Fase B).
 //

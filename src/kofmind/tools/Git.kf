@@ -1,5 +1,4 @@
 package kofmind.tools
-import kofmind.tools.ToolSpec
 
 import kof.shell
 

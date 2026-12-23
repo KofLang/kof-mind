@@ -1,6 +1,5 @@
 package kofmind.core
 
-import kofmind.core.Text
 
 // Contexto conversacional da sessão: memória de trabalho do diálogo.
 // (A memória episódica de longo prazo fica em kofmind.memory.)

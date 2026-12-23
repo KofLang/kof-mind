@@ -1,8 +1,5 @@
 package kofmind.core
 
-import kofmind.core.Text
-import kofmind.core.Intent
-import kofmind.core.Context
 
 // Extração de fatos declarativos em PT-BR: padrões "X é/são/significa Y"
 // e "X fica em Y". Devolve pares (sujeito, predicado) normalizados.

@@ -1,15 +1,26 @@
 package kofmind.tools
 
-import kofmind.tools.ShellTool
-import kofmind.tools.ToolRuntime
-import kofmind.tools.ToolRegistry
-import kofmind.tools.ToolPolicy
 
 // Testes do ShellTool (Fase B): allowlist, argv direto, cwd confinado,
 // classificação de risco e execução real no workspace.
 
+String shellTestRoot() {
+    var env = config.env("KOFMIND_TEST_ROOT")
+    if (env != null && env.length() > 0) {
+        return env
+    }
+    var pwd = config.env("PWD")
+    if (pwd != null && pwd.length() > 0 && Path(pwd + "/src/kofmind").isDirectory()) {
+        return pwd
+    }
+    if (Path("/home/mel/kof-mind/src/kofmind").isDirectory()) {
+        return "/home/mel/kof-mind"
+    }
+    return "."
+}
+
 ShellTool shTool() {
-    return ShellTool("/home/mel/kof-mind")
+    return ShellTool(shellTestRoot())
 }
 
 test "shell: classifica binários", "unit" {
@@ -62,7 +73,7 @@ test "shell: env reporta workspace e ambiente", "unit" {
     var t = shTool()
     var r = t.run(mapOf("action", "env"))
     assert(r.ok, "ok")
-    assert(r.output.contains("workspace=/home/mel/kof-mind"), "workspace")
+    assert(r.output.contains("workspace=" + shellTestRoot()), "workspace")
     assert(r.output.contains("HOME="), "HOME")
 }
 

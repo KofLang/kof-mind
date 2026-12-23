@@ -1,6 +1,6 @@
 package kofmind.learning
 
-import kofmind.core.Text
+import kofmind.core.*
 
 // Fase 2.3 da missão: INDEPENDÊNCIA DAS FONTES.
 //

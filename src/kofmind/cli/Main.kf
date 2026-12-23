@@ -1,30 +1,12 @@
 package kofmind.cli
 
-import kofmind.core.DialogueEngine
-import kofmind.core.Reply
-import kofmind.memory.MemoryStore
-import kofmind.tools.ToolRegistry
-import kofmind.memory.EpisodeStore
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
-import kofmind.tools.MemoryTool
-import kofmind.tools.FileSystemTool
-import kofmind.tools.CodeTool
-import kofmind.tools.HttpClientTool
-import kofmind.research.SearchTools
-import kofmind.research.WebSearchTool
-import kofmind.research.WebReaderTool
-import kofmind.research.WikipediaPtBrProvider
-import kofmind.core.NeuralIntentBridge
-import kofmind.bench.Bench
-import kofmind.core.AutonomousAgent
-import kofmind.core.LongSession
-import kofmind.tools.EngineeringAgent
-import kofmind.memory.OpsMemory
-import kofmind.learning.Engine
-import kofmind.learning.Profile
-import kofmind.learning.AdaptiveResearch
-import kofmind.memory.EpisodeStore
+import kofmind.core.*
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.research.*
+import kofmind.bench.*
+import kofmind.learning.*
+import kofmind.security.*
 
 // Kof Mind — CLI REPL (entrypoint na raiz do módulo).
 //   kof run src/Main.kf                     REPL interativo
@@ -186,6 +168,8 @@ DialogueEngine kmEngine(String home) {
         engine.useEngineering(EngineeringAgent(wsRoot, opsMem, canWrite, canExec))
         log.debug("agente de engenharia: workspace=" + wsRoot)
     }
+    // especialização de segurança (kof.md + missão Offensive Security Intelligence)
+    engine.useSecurity(SecurityEngineeringEngine(home))
     return engine
 }
 
@@ -207,11 +191,528 @@ String kmHelp() {
     return "Comandos:\n  /objetivo <pedido>  modo agente: ele resolve em passos sozinho\n  /permitir write|network|exec  libera ferramentas de risco na sessão\n\nExemplos:\n  oi / quem é você\n  aprenda que a capital do Brasil é Brasília\n  qual é a capital do Brasil?\n  o que você sabe?\n  calcule 234 multiplicado por 18\n  pesquise energia solar\n  leia notas.txt\n  sair\n"
 }
 
+String securityCli(DialogueEngine engine, List<String> args) {
+    var eng = SecurityEngineeringEngine(engine.memory.dirPath)
+    if (args.size == 0) {
+        return eng.command("help", eng.defaultProject(), listOf())
+    }
+    var cmd = args[0]
+    var project = eng.defaultProject()
+    var extra: List<String> = listOf()
+    var start = 1
+    var noProject = listOf("benchmark", "bench", "help", "modes")
+    if (args.size >= 2 && noProject.contains(cmd) == false) {
+        project = args[1]
+        start = 2
+    }
+    var i = start
+    while (i < args.size) {
+        extra.add(args[i])
+        i = i + 1
+    }
+    return eng.command(cmd, project, extra)
+}
+
+String secCliHelp() {
+    return "KOF-MIND :: CLI simplificada\n\n" +
+        "Uso: kof <comando> [argumentos]  (via wrapper bin/kof)\n" +
+        "Tambem: kof run src/Main.kf --sec <comando> [args] [--json]\n\n" +
+        "SEGURANCA / LAB\n" +
+        "  kof sec status [projeto]        status do motor, KB e auto-treinamento\n" +
+        "  kof sec recon [projeto]         inventario passivo do laboratorio\n" +
+        "  kof sec red [projeto]           analise RED_TEAM (estatico + harness)\n" +
+        "  kof sec blue [projeto]          analise BLUE_TEAM (logs/deteccao)\n" +
+        "  kof sec purple [projeto]        PURPLE_TEAM (ofensivo x deteccao)\n" +
+        "  kof sec forensic [projeto]      FORENSICS (timeline + hashes)\n" +
+        "  kof sec remediation [projeto]   hardening + reteste + regressao\n" +
+        "  kof sec learn [projeto]         respostas de aprendizagem\n" +
+        "  kof sec train [projeto]         ciclo de auto-treinamento\n" +
+        "  kof sec research <proj> <tema>  pesquisa CWE/Wikipedia -> KB\n" +
+        "  kof sec policy [projeto]        resumo da politica e pesquisa\n" +
+        "  kof sec policy history          historico versionado da politica\n" +
+        "  kof sec policy rollback <v>     restaura snapshot <v> em nova versao\n" +
+        "  kof sec secrets [proj] <arq|texto>  Secret Intelligence passivo (redigido)\n" +
+        "  kof sec sequence [proj] <arq|texto> sequencia de requisicoes (sessao/auth)\n" +
+        "  kof sec matrix [proj] <arq|texto>   matriz de autorizacao multi-identidade\n" +
+        "  kof sec projects                projetos com estado persistido\n" +
+        "  kof sec benchmark               SecurityBenchmark em copia descartavel\n" +
+        "  kof sec eval                    avaliacao de raciocinio/KB/aprendizagem\n" +
+        "  kof sec help                    esta ajuda\n\n" +
+        "INTELIGENCIA / RELATORIOS / TESTES\n" +
+        "  kof ask \"<texto>\"               analise passiva de contexto/requisicao\n" +
+        "  kof analyze [projeto]           analise completa do laboratorio (RED_TEAM)\n" +
+        "  kof diff <a.http> <b.http>      analise diferencial de duas respostas\n" +
+        "  kof jwt <token>                 analise local de JWT\n" +
+        "  kof learn | train | policy      atalhos para kof sec ...\n" +
+        "  kof research \"<tema>\"           pesquisa para a Knowledge Base\n" +
+        "  kof bench                       benchmark\n" +
+        "  kof eval                        avaliacao com metricas\n" +
+        "  kof report [technical|executive] [projeto]\n" +
+        "  kof lab status|red|blue|purple|forensic [projeto]\n" +
+        "  kof test                        testes de seguranca (Kof test)\n\n" +
+        "Projeto padrao: disposable-vulnapp. Adicione --json para saida JSON.\n" +
+        "Flags do wrapper: --quiet (sem linha Tempo) e --format text|json|md.\n" +
+        "Os comandos antigos (kof run src/Main.kf --security ...) continuam validos."
+}
+
+String secCliBullets(List<String> items, Int maxItems) {
+    if (items == null || items.size() == 0) {
+        return "- (nenhum)\n"
+    }
+    var out = ""
+    var i = 0
+    while (i < items.size() && i < maxItems) {
+        out += "- " + secSanitizeText(items[i], 360) + "\n"
+        i = i + 1
+    }
+    return out
+}
+
+String secCliSimpleJson(String out) {
+    return "{\"ok\":true,\"output\":\"" + secJsonEscape(out) + "\"}"
+}
+
+String secCliPolicyJson(String project, SecurityEngineeringEngine eng) {
+    return "{\"ok\":true,\"project_id\":\"" + secJsonEscape(project) + "\",\"summary\":\""
+        + secJsonEscape(eng.policySummary()) + "\",\"research_enabled\":"
+        + secBool(eng.selfTrainer().researchAllowed()) + ",\"learned_notes\":"
+        + String.valueOf(eng.knowledge().learnedNoteCount()) + "}"
+}
+
+// CLI simplificada (--sec): presentation apenas; despacha para os mesmos
+// métodos do SecurityEngineeringEngine usados por --security e pela API HTTP.
+String runSecCli(DialogueEngine engine, List<String> rawArgs) {
+    var jsonOut = false
+    var args: List<String> = listOf()
+    for (var ra in rawArgs) {
+        if (ra == "--json") {
+            jsonOut = true
+        } else {
+            args.add(ra)
+        }
+    }
+    var eng = SecurityEngineeringEngine(engine.memory.dirPath)
+    if (args.size() == 0) {
+        return secCliHelp()
+    }
+    var cmd = args[0].toLowerCase().trim()
+    if (cmd == "help" || cmd == "--help" || cmd == "-h") {
+        return secCliHelp()
+    }
+    var project = eng.defaultProject()
+    var defaultMode = ""
+
+    if (cmd == "status") {
+        if (args.size >= 2 && secSafeId(args[1]).length() > 0) {
+            project = secSafeId(args[1])
+        }
+        if (jsonOut) {
+            return securityStatusJson(eng.statusOf(project))
+        }
+        return eng.statusReport(project)
+    }
+    if (cmd == "policy") {
+        if (args.size >= 2 && (args[1] == "history" || args[1] == "historico")) {
+            var hist = eng.trainer.policy.historySummary(12)
+            if (jsonOut) {
+                return "{\"ok\":true,\"summary\":\"" + secJsonEscape(eng.policySummary()) + "\",\"history\":\"" + secJsonEscape(hist) + "\"}"
+            }
+            return "KOF-MIND :: HISTORICO DA POLITICA\n\n" + eng.policySummary() + "\n\n" + hist
+        }
+        if (args.size >= 3 && (args[1] == "rollback" || args[1] == "voltar")) {
+            var tv = math.parseIntOrDefault(args[2], -1)
+            var okRb = eng.trainer.policy.rollbackTo(tv)
+            if (okRb == false) {
+                if (jsonOut) {
+                    return "{\"ok\":false,\"error\":\"snapshot inexistente ou versao invalida\"}"
+                }
+                return "ERRO: snapshot da versao " + args[2] + " nao encontrado"
+            }
+            eng.trainer.policy.persist()
+            if (jsonOut) {
+                return "{\"ok\":true,\"summary\":\"" + secJsonEscape(eng.policySummary()) + "\",\"rollback_to\":" + String.valueOf(tv) + "}"
+            }
+            return "KOF-MIND :: ROLLBACK DA POLITICA\n\nRestaurado snapshot v" + String.valueOf(tv) + " em nova versao.\n" + eng.policySummary()
+        }
+        if (args.size >= 2 && secSafeId(args[1]).length() > 0) {
+            project = secSafeId(args[1])
+        }
+        if (jsonOut) {
+            return secCliPolicyJson(project, eng)
+        }
+        return eng.command("policy", project, listOf())
+    }
+    if (cmd == "policy-history" || cmd == "policy_history") {
+        var hist2 = eng.trainer.policy.historySummary(12)
+        if (jsonOut) {
+            return "{\"ok\":true,\"summary\":\"" + secJsonEscape(eng.policySummary()) + "\",\"history\":\"" + secJsonEscape(hist2) + "\"}"
+        }
+        return "KOF-MIND :: HISTORICO DA POLITICA\n\n" + eng.policySummary() + "\n\n" + hist2
+    }
+    if (cmd == "policy-rollback" || cmd == "policy_rollback") {
+        if (args.size < 2) {
+            if (jsonOut) {
+                return "{\"ok\":false,\"error\":\"uso: policy-rollback <versao>\"}"
+            }
+            return "ERRO: uso: kof sec policy-rollback <versao>"
+        }
+        var tv2 = math.parseIntOrDefault(args[1], -1)
+        var okRb2 = eng.trainer.policy.rollbackTo(tv2)
+        if (okRb2 == false) {
+            if (jsonOut) {
+                return "{\"ok\":false,\"error\":\"snapshot inexistente ou versao invalida\"}"
+            }
+            return "ERRO: snapshot da versao " + args[1] + " nao encontrado"
+        }
+        eng.trainer.policy.persist()
+        if (jsonOut) {
+            return "{\"ok\":true,\"summary\":\"" + secJsonEscape(eng.policySummary()) + "\",\"rollback_to\":" + String.valueOf(tv2) + "}"
+        }
+        return "KOF-MIND :: ROLLBACK DA POLITICA\n\nRestaurado snapshot v" + String.valueOf(tv2) + " em nova versao.\n" + eng.policySummary()
+    }
+    if (cmd == "projects" || cmd == "projetos") {
+        var projRaw = eng.command("projects", project, listOf())
+        if (jsonOut) {
+            var plist: List<String> = listOf()
+            if (projRaw.startsWith("(") == false) {
+                for (var pl in projRaw.split("\n")) {
+                    var t = pl.trim()
+                    if (t.length() > 0) {
+                        plist.add(t)
+                    }
+                }
+            }
+            return "{\"ok\":true,\"projects\":" + secJsonList(plist) + "}"
+        }
+        return projRaw
+    }
+    if (cmd == "train" || cmd == "autotrain" || cmd == "treinar") {
+        if (args.size >= 2 && secSafeId(args[1]).length() > 0) {
+            project = secSafeId(args[1])
+        }
+        var r = eng.trainNow(project)
+        if (jsonOut) {
+            return securitySelfImproveJson(r)
+        }
+        return "KOF-MIND :: AUTO-TREINAMENTO\n\nProjeto: " + project + "\n\n" + r.detail
+            + "\nPolitica de triagem: " + eng.policySummary()
+    }
+    if (cmd == "research" || cmd == "pesquisar") {
+        var topic = ""
+        var topicStart = 1
+        if (args.size >= 3 && secSafeId(args[1]).length() > 0) {
+            project = secSafeId(args[1])
+            topicStart = 2
+        }
+        var parts: List<String> = listOf()
+        var ri = topicStart
+        while (ri < args.size()) {
+            parts.add(args[ri])
+            ri = ri + 1
+        }
+        topic = secJoin(parts, " ")
+        var r2 = eng.researchNow(project, topic, false)
+        if (jsonOut) {
+            return securitySelfImproveJson(r2)
+        }
+        return "KOF-MIND :: PESQUISA\n\nProjeto: " + project + "\n\n" + r2.detail
+    }
+    if (cmd == "learn" || cmd == "answers") {
+        if (args.size >= 2 && secSafeId(args[1]).length() > 0) {
+            project = secSafeId(args[1])
+        }
+        var text = eng.learningSummary(project)
+        if (jsonOut) {
+            return secCliSimpleJson(text)
+        }
+        return text
+    }
+    if (cmd == "benchmark" || cmd == "bench") {
+        var rep = eng.runBenchmark()
+        if (jsonOut) {
+            return secCliSimpleJson(rep)
+        }
+        return rep
+    }
+    if (cmd == "eval" || cmd == "evaluate" || cmd == "audit") {
+        var ev = eng.evaluate()
+        if (jsonOut) {
+            return ev.json
+        }
+        return ev.markdown
+    }
+    if (cmd == "secrets" || cmd == "secret" || cmd == "secret-intel") {
+        var sStart = 1
+        if (args.size >= 3 && secSafeId(args[1]).length() > 0 && File(args[1]).exists() == false) {
+            project = secSafeId(args[1])
+            sStart = 2
+        }
+        if (args.size <= sStart) {
+            if (jsonOut) {
+                return "{\"ok\":false,\"error\":\"informe arquivo ou texto para Secret Intelligence\"}"
+            }
+            return "ERRO: uso: kof sec secrets [projeto] <arquivo|texto>"
+        }
+        var sText = ""
+        var sAsset = "texto"
+        if (File(args[sStart]).exists()) {
+            sText = secReadFile(args[sStart])
+            sAsset = args[sStart]
+        } else {
+            var sparts: List<String> = listOf()
+            var si2 = sStart
+            while (si2 < args.size()) {
+                sparts.add(args[si2])
+                si2 = si2 + 1
+            }
+            sText = secJoin(sparts, " ")
+        }
+        var sres = eng.scanSecrets(project, sText, sAsset)
+        if (jsonOut) {
+            return secSecretFindingsJson(sres)
+        }
+        return "KOF-MIND :: SECRET INTELLIGENCE (passivo; candidatos nao validados)\n\n" + secSecretFindingsMarkdown(sres) + "\n" + sres.summary
+    }
+    if (cmd == "ask" || cmd == "context") {
+        var textStart = 1
+        if (cmd == "ask" && args.size >= 3 && secSafeId(args[1]).length() > 0) {
+            project = secSafeId(args[1])
+            textStart = 2
+        } else if (cmd == "context" && args.size >= 3) {
+            // contexto simplificado: context <modo> <texto...> no projeto padrao
+            textStart = 2
+        }
+        var parts2: List<String> = listOf()
+        var ai = textStart
+        while (ai < args.size()) {
+            parts2.add(args[ai])
+            ai = ai + 1
+        }
+        var ctxText = secJoin(parts2, " ")
+        if (ctxText.trim().length() == 0) {
+            return "ERRO: informe o texto/contexto para analise passiva."
+        }
+        var modeForAsk = "RED_TEAM"
+        if (cmd == "context" && args.size >= 2) {
+            modeForAsk = args[1].toUpperCase()
+        }
+        var res = eng.analyzeContext(project, modeForAsk, ctxText)
+        if (jsonOut) {
+            return securityResultJson(res)
+        }
+        var out = "KOF-MIND :: ANALISE DE CONTEXTO\n\nProjeto: " + res.projectId + "\nModo: " + res.mode
+            + "\n\n" + res.summary + "\n\nHipoteses:\n" + secCliBullets(res.hypothesisList, 8)
+            + "\nRecomendacoes:\n" + secCliBullets(res.recommendationList, 8)
+            + "\nFontes:\n" + secCliBullets(res.citationList, 6)
+            + "\nAuto-treinamento: " + eng.policySummary()
+        return out
+    }
+    if (cmd == "analyze") {
+        defaultMode = "RED_TEAM"
+    }
+    if (cmd == "recon" || cmd == "reconhecimento") {
+        defaultMode = "RECON"
+    } else if (cmd == "red" || cmd == "red_team" || cmd == "red-team" || cmd == "ofensivo") {
+        defaultMode = "RED_TEAM"
+    } else if (cmd == "blue" || cmd == "blue_team" || cmd == "blue-team" || cmd == "defensivo") {
+        defaultMode = "BLUE_TEAM"
+    } else if (cmd == "purple" || cmd == "purple_team" || cmd == "purple-team") {
+        defaultMode = "PURPLE_TEAM"
+    } else if (cmd == "forensic" || cmd == "forensics" || cmd == "forense") {
+        defaultMode = "FORENSICS"
+    } else if (cmd == "remediation" || cmd == "remediate" || cmd == "remediar" || cmd == "remediacao") {
+        defaultMode = "REMEDIATION"
+    }
+    if (defaultMode.length() > 0) {
+        if (args.size >= 2 && secSafeId(args[1]).length() > 0) {
+            project = secSafeId(args[1])
+        }
+        var res2 = eng.analyzeLab(project, defaultMode, "")
+        if (res2.ok == false) {
+            if (jsonOut) {
+                return "{\"ok\":false,\"error\":\"" + secJsonEscape(res2.error + " " + res2.summary) + "\"}"
+            }
+            return "ERRO: " + res2.error + " — " + res2.summary
+        }
+        if (jsonOut) {
+            return securityResultJson(res2)
+        }
+        var l = eng.learning(project)
+        var c = l.counts()
+        var out2 = "KOF-MIND :: " + defaultMode + "\n\n"
+        out2 += "Projeto: " + res2.projectId + "\n"
+        out2 += "Knowledge Base: " + String.valueOf(eng.knowledge().docCount()) + " docs / "
+            + String.valueOf(eng.knowledge().chunkCount()) + " chunks\n"
+        out2 += "Auto-treinamento: " + eng.policySummary() + "\n\n"
+        out2 += res2.summary + "\n\n"
+        out2 += "Confirmados: " + String.valueOf(c.confirmed) + "\n"
+        out2 += "Hipoteticos: " + String.valueOf(res2.hypothesisList.size()) + "\n"
+        out2 += "Falsos positivos: " + String.valueOf(c.falsePositives) + "\n"
+        out2 += "Achados/candidatos: " + String.valueOf(res2.findingList.size()) + "\n"
+        out2 += "Recomendacoes: " + String.valueOf(res2.recommendationList.size()) + "\n"
+        if (res2.findingList.size() > 0) {
+            out2 += "\nAchados confirmados/candidatos:\n" + secCliBullets(res2.findingList, 8)
+        }
+        if (res2.hypothesisList.size() > 0) {
+            out2 += "\nHipoteses:\n" + secCliBullets(res2.hypothesisList, 6)
+        }
+        return out2
+    }
+    if (cmd == "differential" || cmd == "diff") {
+        if (args.size < 4) {
+            return "ERRO: uso: kof diff <arquivoA> <arquivoB> (ou --sec differential <projeto> <A> <B>)"
+        }
+        project = secSafeId(args[1])
+        if (project.length() == 0) {
+            project = eng.defaultProject()
+        }
+        var rr = eng.differential("A", secReadFile(args[2]), "B", secReadFile(args[3]))
+        if (jsonOut) {
+            return securityReasoningJson(rr)
+        }
+        return "KOF-MIND :: ANALISE DIFERENCIAL\n\n" + rr.report
+    }
+    if (cmd == "jwt") {
+        if (args.size < 2) {
+            return "ERRO: uso: kof jwt <token>"
+        }
+        var jr = eng.analyzeJwt(args[args.size - 1])
+        if (jsonOut) {
+            return securityReasoningJson(jr)
+        }
+        return "KOF-MIND :: ANALISE JWT\n\n" + jr.report
+    }
+    if (cmd == "sequence" || cmd == "seq" || cmd == "matrix" || cmd == "matriz" || cmd == "authorization-matrix") {
+        // Uso: sec <sequence|matrix> [projeto] <arquivo|texto...>
+        var startArg = 1
+        if (args.size >= 3 && secSafeId(args[1]).length() > 0 && File(args[1]).exists() == false) {
+            project = secSafeId(args[1])
+            startArg = 2
+        }
+        if (args.size <= startArg) {
+            if (jsonOut) {
+                return "{\"ok\":false,\"error\":\"informe o arquivo ou texto da analise\"}"
+            }
+            return "ERRO: uso: kof sec " + cmd + " [projeto] <arquivo|texto>"
+        }
+        var payload = ""
+        var firstArg = args[startArg]
+        if (File(firstArg).exists()) {
+            payload = secReadFile(firstArg)
+        } else {
+            var pcs: List<String> = listOf()
+            var pi = startArg
+            while (pi < args.size()) {
+                pcs.add(args[pi])
+                pi = pi + 1
+            }
+            payload = secJoin(pcs, " ")
+        }
+        var sr = eng.analyzeSequence(project, payload)
+        if (cmd == "matrix" || cmd == "matriz" || cmd == "authorization-matrix") {
+            sr = eng.analyzeAuthorizationMatrix(project, payload)
+        }
+        if (jsonOut) {
+            return securityReasoningJson(sr)
+        }
+        var title = "ANALISE DE SEQUENCIA"
+        if (cmd == "matrix" || cmd == "matriz" || cmd == "authorization-matrix") {
+            title = "MATRIZ DE AUTORIZACAO"
+        }
+        return "KOF-MIND :: " + title + "\n\n" + sr.report
+    }
+    if (cmd == "report" || cmd == "reports" || cmd == "report-tech" || cmd == "report-exec" || cmd == "technical" || cmd == "executive") {
+        var kind = "reports"
+        var pArgIndex = 1
+        if (cmd == "report" || cmd == "reports") {
+            if (args.size >= 2) {
+                var sub = args[1].toLowerCase()
+                if (sub == "technical" || sub == "tech") {
+                    kind = "report-tech"
+                    pArgIndex = 2
+                } else if (sub == "executive" || sub == "exec") {
+                    kind = "report-exec"
+                    pArgIndex = 2
+                } else {
+                    pArgIndex = 1
+                }
+            }
+        } else if (cmd == "report-tech" || cmd == "technical") {
+            kind = "report-tech"
+        } else if (cmd == "report-exec" || cmd == "executive") {
+            kind = "report-exec"
+        }
+        if (args.size > pArgIndex && secSafeId(args[pArgIndex]).length() > 0) {
+            project = secSafeId(args[pArgIndex])
+        }
+        var repText = ""
+        if (kind == "report-tech") {
+            repText = eng.technicalReport(project, "")
+        } else if (kind == "report-exec") {
+            repText = eng.executiveReport(project)
+        } else {
+            repText = eng.command("reports", project, listOf())
+        }
+        if (jsonOut) {
+            return "{\"ok\":true,\"project_id\":\"" + secJsonEscape(project) + "\",\"kind\":\""
+                + secJsonEscape(kind) + "\",\"report\":\"" + secJsonEscape(repText) + "\"}"
+        }
+        return repText
+    }
+    if (cmd == "lab") {
+        if (args.size < 2) {
+            return "ERRO: uso: kof lab <status|red|blue|purple|forensic|remediation> [projeto]"
+        }
+        var sub2 = args[1].toLowerCase()
+        var mapped = sub2
+        if (sub2 == "forensic") {
+            mapped = "forensic"
+        }
+        var rest2: List<String> = listOf()
+        rest2.add(mapped)
+        if (args.size >= 3) {
+            rest2.add(args[2])
+        }
+        if (jsonOut) {
+            rest2.add("--json")
+        }
+        return runSecCli(engine, rest2)
+    }
+    // Fallback: mantém comandos avançados existentes via --security.
+    if (jsonOut) {
+        var raw = securityCli(engine, args)
+        return secCliSimpleJson(raw)
+    }
+    return securityCli(engine, args)
+}
+
 // entrypoint real do CLI (chamado por src/Main.kf: kof run exige entrada na
 // raiz do modulo — Kof4j#1227)
 void runCli(List<String> args) {
     var home = kmHomeDir()
     var engine = kmEngine(home)
+
+    if (args.size >= 1 && args[0] == "--sec") {
+        var srest: List<String> = listOf()
+        var ssi = 1
+        while (ssi < args.size) {
+            srest.add(args[ssi])
+            ssi = ssi + 1
+        }
+        println(runSecCli(engine, srest))
+        return
+    }
+
+    if (args.size >= 1 && args[0] == "--security") {
+        var rest: List<String> = listOf()
+        var si = 1
+        while (si < args.size) {
+            rest.add(args[si])
+            si = si + 1
+        }
+        println(securityCli(engine, rest))
+        return
+    }
 
     if (args.size >= 1 && args[0] == "--serve") {
         // O servidor HTTP vive em kofmind.http (kof.web), carregado por um

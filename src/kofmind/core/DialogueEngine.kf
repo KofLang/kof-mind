@@ -1,36 +1,13 @@
 package kofmind.core
 
-import kofmind.core.Text
-import kofmind.core.Intent
-import kofmind.core.Context
-import kofmind.core.Facts
-import kofmind.memory.MemoryStore
-import kofmind.memory.MemoryEntry
-import kofmind.memory.ScoredEntry
-import kofmind.memory.EpisodeStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.Planner
-import kofmind.tools.Permissions
-import kofmind.tools.ToolResult
-import kofmind.runtime.DialogueBank
-import kofmind.neural.CodeRetriever
-import kofmind.runtime.LivroIndex
-import kofmind.research.DeepResearch
-import kofmind.research.SourceEvidence
-import kofmind.neural.KofBlock
-import kofmind.tools.ToolResult
-import kofmind.tools.AuditLog
-import kofmind.neural.Classifier
-import kofmind.tools.EngineeringAgent
-import kofmind.learning.Engine
-import kofmind.learning.Profile
-import kofmind.learning.Planning
-import kofmind.learning.Consolidation
-import kofmind.learning.AdaptiveResearch
-import kofmind.learning.Calibration
-import kofmind.memory.HybridRecall
-import kofmind.tools.ToolPolicy
-import kofmind.core.TeachingEngine
+import kofmind.security.*
+
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.runtime.*
+import kofmind.neural.*
+import kofmind.research.*
+import kofmind.learning.*
 
 // Motor de diálogo: interpreta a mensagem, consulta a memória, decide se
 // usa uma ferramenta e compõe a resposta em PT-BR. Toda decisão é explícita
@@ -62,6 +39,9 @@ class DialogueEngine {
     // agente de engenharia (opcional): quando configurado, pedidos de
     // engenharia em linguagem natural rodam no ToolRuntime (Fases A-G)
     EngineeringAgent engineering
+    // especialização de segurança (opcional): modos RECON/RED/BLUE/PURPLE/
+    // FORENSICS/REMEDIATION, laboratório com manifesto e aprendizagem
+    SecurityEngineeringEngine security
     // política central aplicada pelo guard do ToolRegistry
     ToolPolicy guardPolicy
     // motor de aprendizagem autônoma (opcional): pesquisa, avalia relevância,
@@ -304,6 +284,14 @@ class DialogueEngine {
             this.ctx.addAssistant(convReply.text)
             this.episodes.recordTurn(userText, convReply.text, convReply.intent)
             return convReply
+        }
+        // Especialização de segurança: comandos técnicos explícitos primeiro
+        if (this.security != null && this.security.looksLikeSecurityRequest(userText)) {
+            var secText = this.security.respondNatural(userText)
+            var secReply = Reply(secText, "security", "security", false)
+            this.ctx.addAssistant(secReply.text)
+            this.episodes.recordTurn(userText, secReply.text, secReply.intent)
+            return secReply
         }
         // MULTICONTEXTO: o modo decide o tratamento antes da intenção
         var mode = detectMode(resolved, tokenize(resolved))
@@ -620,6 +608,11 @@ class DialogueEngine {
         this.engineering = agent
     }
 
+    void useSecurity(SecurityEngineeringEngine sec) {
+        this.security = sec
+    }
+
+
     // Perguntas de data/hora: conhecimento local do agente (não pesquisa).
     Reply dateTimeReply(String normalized) {
         var now = time.now()
@@ -673,8 +666,9 @@ class DialogueEngine {
     String capabilities() {
         return "Posso: aprender fatos ('aprenda que ...'), responder com o que sei, calcular contas, "
             + "pesquisar na Wikipédia, revisar código Kof (cole entre crases ou me dê um arquivo/URL), "
-            + "mostrar exemplos de código do meu corpus, dizer data e hora, e executar tarefas em cadeia "
-            + "('calcule X e salve no arquivo Y'). O que você quer?"
+            + "mostrar exemplos de código do meu corpus, dizer data e hora, executar tarefas em cadeia "
+            + "('calcule X e salve no arquivo Y') e atuar em segurança (modo red team/blue team/purple team/forense "
+            + "em laboratório autorizado com manifesto). O que você quer?"
     }
 
     Reply dispatch(Intent intent, String raw, String resolved) {

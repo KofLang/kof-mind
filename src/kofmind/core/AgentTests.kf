@@ -1,18 +1,8 @@
 package kofmind.core
 
-import kofmind.core.DialogueEngine
-import kofmind.core.AutonomousAgent
-import kofmind.core.AgentRun
-import kofmind.memory.MemoryStore
-import kofmind.memory.EpisodeStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
-import kofmind.tools.FileSystemTool
-import kofmind.tools.Permissions
-import kofmind.tools.Planner
-import kofmind.runtime.DialogueBank
-import kofmind.runtime.Fs
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.runtime.*
 
 AutonomousAgent agentFor(String d, Bool network) {
     var dir = "/tmp/" + d

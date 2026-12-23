@@ -1,9 +1,7 @@
 package kofmind.learning
 
-import kofmind.core.Text
-import kofmind.learning.Consolidation
-import kofmind.memory.MemoryStore
-import kofmind.memory.MemoryEntry
+import kofmind.core.*
+import kofmind.memory.*
 
 // Fase 1 da missão Evolução de Conhecimento: KnowledgeEvolutionEngine.
 //

@@ -1,8 +1,6 @@
 package kofmind.core
 
-import kofmind.core.Text
-import kofmind.memory.MemoryStore
-import kofmind.memory.ScoredEntry
+import kofmind.memory.*
 
 // B4 — KnowledgeCoverageAnalyzer.
 //

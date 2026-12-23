@@ -1,5 +1,4 @@
 package kofmind.tools
-import kofmind.tools.Runtime
 
 // Tool Selector + Planner estruturado (Fase C).
 //

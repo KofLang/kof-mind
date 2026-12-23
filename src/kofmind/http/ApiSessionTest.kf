@@ -1,12 +1,8 @@
 package kofmind.http
 
-import kofmind.http.HttpApi
-import kofmind.http.SessionTable
-import kofmind.core.DialogueEngine
-import kofmind.memory.MemoryStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
+import kofmind.core.*
+import kofmind.memory.*
+import kofmind.tools.*
 
 // Testes da Fase G (HTTP): autenticação opcional e isolamento de sessão.
 

@@ -1,0 +1,1598 @@
+package kofmind.security
+
+// SecurityEvaluation v2 — bateria de avaliação com gabaritos, métricas reais,
+// holdout determinístico, calibração por classe/faixa, abstenção, comparação
+// histórica e registro explícito de laboratórios locais ausentes (SKIP).
+//
+// Eixos medidos separadamente:
+//   A) Raciocínio: casos positivos + benignos + ambíguos/sem evidência
+//      (diferencial, endpoint, JWT, contexto passivo, sequência, matriz de
+//      autorização) -> precision/recall/F1 por rótulo e micro, Brier/ECE,
+//      reliability bins, abstenção e holdout (cada 3º caso, não cego).
+//   B) Knowledge Base: consultas com documento esperado -> Recall@3, MRR, Top1.
+//   C) Aprendizagem: política treinada antes (só positivos) e depois (com
+//      falsos positivos/negativos) avaliada em conjunto de teste SEPARADO,
+//      com holdout interno da política (eval_accuracy/eval_brier).
+//   D) Memória: confirmação com evidência, supressão de FP, deduplicação
+//      semântica/hipóteses, persistência, TTL e isolamento entre projetos.
+//
+// O conjunto é autoral e finito: mede regressão/aderência, não generalização
+// ampla. A avaliação não altera a política do usuário; relatórios ficam em
+// <home>/security/reports/eval-latest.md e eval-history.jsonl.
+
+record SecurityEvaluationReport(
+    String timestamp,
+    Int reasoningCases,
+    Int reasoningPassed,
+    Double reasoningPrecision,
+    Double reasoningRecall,
+    Double reasoningF1,
+    Double reasoningBrier,
+    Double reasoningEce,
+    Int kbCases,
+    Double kbRecallAt3,
+    Double kbMrr,
+    Double kbTop1,
+    Double learnAccuracyBefore,
+    Double learnPrecisionBefore,
+    Double learnRecallBefore,
+    Double learnF1Before,
+    Double learnFprBefore,
+    Double learnFnrBefore,
+    Double learnBrierBefore,
+    Double learnAccuracyAfter,
+    Double learnPrecisionAfter,
+    Double learnRecallAfter,
+    Double learnF1After,
+    Double learnFprAfter,
+    Double learnFnrAfter,
+    Double learnBrierAfter,
+    Int memoryChecks,
+    Int memoryPassed,
+    String markdown,
+    String json
+)
+
+record SecKbEvalCase(String query, String expectedDoc)
+
+record SecLearnMetrics(
+    Int count,
+    Double accuracy,
+    Double precision,
+    Double recall,
+    Double f1,
+    Double fpr,
+    Double fnr,
+    Double brier
+)
+
+// Extrai rótulos técnicos presentes em hipóteses. Usado apenas no gabarito da
+// avaliação; não interfere no raciocínio do motor.
+Bool secEvalIsWordChar(Int code) {
+    if (code >= 97 && code <= 122) {
+        return true
+    }
+    if (code >= 48 && code <= 57) {
+        return true
+    }
+    if (code >= 128) {
+        return true
+    }
+    return false
+}
+
+Bool secEvalHasWord(String low, String w) {
+    var from = 0
+    var n = low.length()
+    while (from < n) {
+        var p = low.indexOf(w, from)
+        if (p < 0) {
+            return false
+        }
+        var beforeOk = p == 0 || secEvalIsWordChar(low.charAt(p - 1) as Int) == false
+        var end = p + w.length()
+        var afterOk = end >= n || secEvalIsWordChar(low.charAt(end) as Int) == false
+        if (beforeOk && afterOk) {
+            return true
+        }
+        from = p + 1
+    }
+    return false
+}
+
+List<String> secEvalLabels(String text) {
+    var low = text.toLowerCase()
+    var out: List<String> = listOf()
+    if (secEvalHasWord(low, "bola") || secEvalHasWord(low, "idor") || secEvalHasWord(low, "bfla") || low.contains("broken object") || low.contains("autoriza") || low.contains("bypass de autenticacao") || low.contains("fixacao de autenticacao")) {
+        out.add("access_control")
+    }
+    if (secEvalHasWord(low, "cookie") || low.contains("cookies") || low.contains("sessao") || low.contains("session") || low.contains("samesite") || low.contains("httponly")) {
+        out.add("session")
+    }
+    if (secEvalHasWord(low, "cors") || low.contains("access-control-allow-origin")) {
+        out.add("cors")
+    }
+    if (secEvalHasWord(low, "jwt") || low.contains("alg=none") || low.contains("alg none") || low.contains("claims")) {
+        out.add("jwt")
+    }
+    if (secEvalHasWord(low, "ssrf") || low.contains("server-side request")) {
+        out.add("ssrf")
+    }
+    if (low.contains("sql injection") || secEvalHasWord(low, "sqli") || low.contains("union select") || low.contains("nosql") || low.contains("command injection")) {
+        out.add("injection")
+    }
+    if (secEvalHasWord(low, "xss") || low.contains("cross-site scripting") || low.contains("<script")) {
+        out.add("xss")
+    }
+    if (low.contains("traversal") || low.contains("lfi") || low.contains("local file inclusion")) {
+        out.add("traversal")
+    }
+    if (low.contains("mass assignment") || low.contains("mass_assignment")) {
+        out.add("mass_assignment")
+    }
+    if (low.contains("info disclosure") || low.contains("exposicao de informacao") || low.contains("vazamento de informacao") || low.contains("indicios de erro") || low.contains("mensagem de erro") || low.contains("stack trace")) {
+        out.add("info_disclosure")
+    }
+    if (low.contains("smuggling") || low.contains("request smuggling") || low.contains("contrabando")) {
+        out.add("smuggling")
+    }
+    if (low.contains("contradicao") || low.contains("contradiction") || low.contains("conflito")) {
+        out.add("contradiction")
+    }
+    if (low.contains("xxe") || low.contains("xml external entity")) {
+        out.add("xxe")
+    }
+    if (low.contains("ssti") || low.contains("server-side template")) {
+        out.add("ssti")
+    }
+    if (low.contains("csrf") || low.contains("cross-site request forgery")) {
+        out.add("csrf")
+    }
+    if (low.contains("cache poisoning") || low.contains("web cache")) {
+        out.add("cache")
+    }
+    if (low.contains("open redirect")) {
+        out.add("open_redirect")
+    }
+    if (low.contains("unrestricted file upload") || low.contains("upload/arquivo")) {
+        out.add("upload")
+    }
+    if (low.contains("graphql")) {
+        out.add("graphql")
+    }
+    if (low.contains("websocket")) {
+        out.add("websocket")
+    }
+    if (low.contains("rate limit") || low.contains("forca bruta") || low.contains("credential stuffing")) {
+        out.add("auth_abuse")
+    }
+    if (low.contains("prompt injection") || low.contains("superficie llm") || (low.contains("llm") && low.contains("assistente"))) {
+        out.add("prompt_injection")
+    }
+    if (low.contains("deserializ")) {
+        out.add("deserialization")
+    }
+    if (low.contains("metadata") && (low.contains("cloud") || low.contains("imds") || low.contains("iam") || low.contains("169.254"))) {
+        out.add("cloud_metadata")
+    }
+    if (low.contains("container/docker") || low.contains("docker.sock") || low.contains("kubernetes") || low.contains("chroot")) {
+        out.add("container_docker")
+    }
+    if (low.contains("rede/active directory") || low.contains("active directory") || low.contains("smb") || low.contains("ldap") || low.contains("kerberos") || low.contains("winrm")) {
+        out.add("network_ad")
+    }
+    if (low.contains("condicao de corrida") || low.contains("race condition") || low.contains("toctou") || low.contains("business logic") || low.contains("logica de negocio")) {
+        out.add("race_logic")
+    }
+    if (low.contains("remote file inclusion") || secEvalHasWord(low, "rfi")) {
+        out.add("rfi")
+    }
+    if (low.contains("privilege escalation") || low.contains("escalacao de privilegios")) {
+        out.add("privilege_escalation")
+    }
+    return out
+}
+
+SecCalPoint secEvalLabPoint(String label, SecurityReasoningResult r, Bool expectedPositive) {
+    var prob = 0.15
+    if (r.status == "INVESTIGATION_REQUIRED" || r.status == "POTENTIAL_ISSUE" || r.status == "HYPOTHESIS") {
+        prob = r.confidence
+    }
+    return SecCalPoint(label, prob, expectedPositive, prob >= 0.5, expectedPositive)
+}
+
+Bool secEvalSameLabelSet(List<String> a, List<String> b) {
+    if (a.size() != b.size()) {
+        return false
+    }
+    for (var x in a) {
+        if (b.contains(x) == false) {
+            return false
+        }
+    }
+    return true
+}
+
+class SecEvalReasonCounter {
+    Int cases
+    Int tp
+    Int fp
+    Int fnCount
+    Int passed
+    Int benignCases
+    Int abstained
+    Int holdoutCases
+    Int holdoutTp
+    Int holdoutFp
+    Int holdoutFn
+    Int holdoutPassed
+    Double brierSum
+    List<Double> probs
+    List<Int> labels
+    List<String> details
+    List<String> classNames
+    List<Int> classTp
+    List<Int> classFp
+    List<Int> classFn
+    List<SecCalPoint> classPoints
+    List<SecCalPoint> overallPoints
+
+    constructor() {
+        this.cases = 0
+        this.tp = 0
+        this.fp = 0
+        this.fnCount = 0
+        this.passed = 0
+        this.benignCases = 0
+        this.abstained = 0
+        this.holdoutCases = 0
+        this.holdoutTp = 0
+        this.holdoutFp = 0
+        this.holdoutFn = 0
+        this.holdoutPassed = 0
+        this.brierSum = 0.0
+        this.probs = listOf()
+        this.labels = listOf()
+        this.details = listOf()
+        this.classNames = listOf()
+        this.classTp = listOf()
+        this.classFp = listOf()
+        this.classFn = listOf()
+        this.classPoints = listOf()
+        this.overallPoints = listOf()
+    }
+
+    Int classIndex(String label) {
+        var i = 0
+        while (i < this.classNames.size()) {
+            if (this.classNames[i] == label) {
+                return i
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
+    void trackClass(String label, Bool pred, Bool expected, Double baseProb) {
+        var idx = this.classIndex(label)
+        if (idx < 0) {
+            this.classNames.add(label)
+            this.classTp.add(0)
+            this.classFp.add(0)
+            this.classFn.add(0)
+            idx = this.classNames.size() - 1
+        }
+        if (pred && expected) {
+            this.classTp.set(idx, this.classTp[idx] + 1)
+        } else if (pred && expected == false) {
+            this.classFp.set(idx, this.classFp[idx] + 1)
+        } else if (pred == false && expected) {
+            this.classFn.set(idx, this.classFn[idx] + 1)
+        }
+        var labelProb = 0.15
+        if (pred) {
+            labelProb = baseProb
+        }
+        this.classPoints.add(SecCalPoint(label, labelProb, expected, pred, expected))
+    }
+
+    void score(String id, List<String> expected, SecurityReasoningResult r) {
+        this.cases = this.cases + 1
+        var holdout = this.cases % 3 == 0
+        var text = secJoin(r.hypotheses, "\n")
+        var pred = secEvalLabels(text)
+        var exact = true
+        var caseTp = 0
+        var caseFp = 0
+        var caseFn = 0
+        for (var e in expected) {
+            if (pred.contains(e)) {
+                this.tp = this.tp + 1
+                caseTp = caseTp + 1
+            } else {
+                this.fnCount = this.fnCount + 1
+                caseFn = caseFn + 1
+                exact = false
+            }
+        }
+        for (var p in pred) {
+            if (expected.contains(p) == false) {
+                this.fp = this.fp + 1
+                caseFp = caseFp + 1
+                exact = false
+            }
+        }
+        if (exact && expected.size() == pred.size()) {
+            this.passed = this.passed + 1
+        }
+        if (expected.size() == 0) {
+            this.benignCases = this.benignCases + 1
+        }
+        if (holdout) {
+            this.holdoutCases = this.holdoutCases + 1
+            this.holdoutTp = this.holdoutTp + caseTp
+            this.holdoutFp = this.holdoutFp + caseFp
+            this.holdoutFn = this.holdoutFn + caseFn
+            if (exact && expected.size() == pred.size()) {
+                this.holdoutPassed = this.holdoutPassed + 1
+            }
+        }
+        var issue = 0
+        if (expected.size() > 0) {
+            issue = 1
+        }
+        var prob = 0.15
+        if (r.status == "INVESTIGATION_REQUIRED" || r.status == "POTENTIAL_ISSUE" || r.status == "HYPOTHESIS") {
+            prob = r.confidence
+        }
+        if (prob < 0.5) {
+            this.abstained = this.abstained + 1
+        }
+        var d = prob - issue * 1.0
+        this.brierSum = this.brierSum + d * d
+        this.probs.add(prob)
+        this.labels.add(issue)
+        this.overallPoints.add(SecCalPoint("overall", prob, issue == 1, prob >= 0.5, issue == 1))
+        var all: List<String> = listOf()
+        for (var e2 in expected) {
+            if (all.contains(e2) == false) {
+                all.add(e2)
+            }
+        }
+        for (var p2 in pred) {
+            if (all.contains(p2) == false) {
+                all.add(p2)
+            }
+        }
+        for (var lbl in all) {
+            var expHas = expected.contains(lbl)
+            var predHas = pred.contains(lbl)
+            this.trackClass(lbl, predHas, expHas, prob)
+        }
+        var missing: List<String> = listOf()
+        for (var e3 in expected) {
+            if (pred.contains(e3) == false) {
+                missing.add(e3)
+            }
+        }
+        var extra: List<String> = listOf()
+        for (var p3 in pred) {
+            if (expected.contains(p3) == false) {
+                extra.add(p3)
+            }
+        }
+        var holdTag = ""
+        if (holdout) {
+            holdTag = " [holdout]"
+        }
+        this.details.add("- " + id + holdTag + ": status=" + r.status + " conf=" + String.valueOf(math.roundTo(r.confidence, 2))
+            + " | esperado=[" + secJoin(expected, ",") + "] obtido=[" + secJoin(pred, ",")
+            + "] faltou=[" + secJoin(missing, ",") + "] extra=[" + secJoin(extra, ",") + "]")
+    }
+
+    Double precision() {
+        if (this.tp + this.fp == 0) {
+            return 0.0
+        }
+        return math.roundTo(this.tp * 1.0 / (this.tp + this.fp), 4)
+    }
+
+    Double recall() {
+        if (this.tp + this.fnCount == 0) {
+            return 0.0
+        }
+        return math.roundTo(this.tp * 1.0 / (this.tp + this.fnCount), 4)
+    }
+
+    Double f1From(Int tp, Int fp, Int fnCount) {
+        var p = 0.0
+        if (tp + fp > 0) {
+            p = tp * 1.0 / (tp + fp)
+        }
+        var r = 0.0
+        if (tp + fnCount > 0) {
+            r = tp * 1.0 / (tp + fnCount)
+        }
+        if (p + r == 0.0) {
+            return 0.0
+        }
+        return math.roundTo(2.0 * p * r / (p + r), 4)
+    }
+
+    Double f1() {
+        return this.f1From(this.tp, this.fp, this.fnCount)
+    }
+
+    Double holdoutF1() {
+        return this.f1From(this.holdoutTp, this.holdoutFp, this.holdoutFn)
+    }
+
+    Double holdoutPrecision() {
+        if (this.holdoutTp + this.holdoutFp == 0) {
+            return 0.0
+        }
+        return math.roundTo(this.holdoutTp * 1.0 / (this.holdoutTp + this.holdoutFp), 4)
+    }
+
+    Double holdoutRecall() {
+        if (this.holdoutTp + this.holdoutFn == 0) {
+            return 0.0
+        }
+        return math.roundTo(this.holdoutTp * 1.0 / (this.holdoutTp + this.holdoutFn), 4)
+    }
+
+    Double brier() {
+        if (this.cases == 0) {
+            return 0.0
+        }
+        return math.roundTo(this.brierSum / this.cases, 4)
+    }
+
+    Double minClassF1() {
+        var low = 1.0
+        var i = 0
+        while (i < this.classNames.size()) {
+            if (this.classTp[i] + this.classFn[i] > 0) {
+                var f = this.f1From(this.classTp[i], this.classFp[i], this.classFn[i])
+                if (f < low) {
+                    low = f
+                }
+            }
+            i = i + 1
+        }
+        return math.roundTo(low, 4)
+    }
+
+    String classReport() {
+        var out = ""
+        var i = 0
+        while (i < this.classNames.size()) {
+            var tp = this.classTp[i]
+            var fp = this.classFp[i]
+            var fnVal = this.classFn[i]
+            var p = 0.0
+            if (tp + fp > 0) {
+                p = tp * 1.0 / (tp + fp)
+            }
+            var r = 0.0
+            if (tp + fnVal > 0) {
+                r = tp * 1.0 / (tp + fnVal)
+            }
+            var f = this.f1From(tp, fp, fnVal)
+            var pts: List<SecCalPoint> = listOf()
+            for (var cp in this.classPoints) {
+                if (cp.label == this.classNames[i]) {
+                    pts.add(cp)
+                }
+            }
+            var cm = secCalEvaluate(pts, 0.5)
+            out += "- " + this.classNames[i] + ": P=" + String.valueOf(math.roundTo(p, 4)) + " R=" + String.valueOf(math.roundTo(r, 4))
+                + " F1=" + String.valueOf(f) + " TP=" + String.valueOf(tp) + " FP=" + String.valueOf(fp) + " FN=" + String.valueOf(fnVal)
+                + " Brier=" + String.valueOf(cm.brier) + " ECE=" + String.valueOf(cm.ece) + " n=" + String.valueOf(pts.size()) + "\n"
+            i = i + 1
+        }
+        if (out.length() == 0) {
+            return "- (sem classes)\n"
+        }
+        return out
+    }
+
+    String classJson() {
+        var out = "{"
+        var i = 0
+        while (i < this.classNames.size()) {
+            if (i > 0) {
+                out += ","
+            }
+            var tp = this.classTp[i]
+            var fp = this.classFp[i]
+            var fnVal = this.classFn[i]
+            var p = 0.0
+            if (tp + fp > 0) {
+                p = tp * 1.0 / (tp + fp)
+            }
+            var r = 0.0
+            if (tp + fnVal > 0) {
+                r = tp * 1.0 / (tp + fnVal)
+            }
+            var pts: List<SecCalPoint> = listOf()
+            for (var cp in this.classPoints) {
+                if (cp.label == this.classNames[i]) {
+                    pts.add(cp)
+                }
+            }
+            var cm = secCalEvaluate(pts, 0.5)
+            out += "\"" + secJsonEscape(this.classNames[i]) + "\":{\"precision\":" + String.valueOf(math.roundTo(p, 4))
+                + ",\"recall\":" + String.valueOf(math.roundTo(r, 4)) + ",\"f1\":" + String.valueOf(this.f1From(tp, fp, fnVal))
+                + ",\"tp\":" + String.valueOf(tp) + ",\"fp\":" + String.valueOf(fp) + ",\"fn\":" + String.valueOf(fnVal)
+                + ",\"brier\":" + String.valueOf(cm.brier) + ",\"ece\":" + String.valueOf(cm.ece) + ",\"n\":" + String.valueOf(pts.size()) + "}"
+            i = i + 1
+        }
+        return out + "}"
+    }
+}
+
+Double secEvalEce(List<Double> probs, List<Int> labels) {
+    var bins = 4
+    if (probs.size() == 0) {
+        return 0.0
+    }
+    var total = 0.0
+    var b = 0
+    while (b < bins) {
+        var lo = b * 1.0 / bins
+        var hi = (b + 1) * 1.0 / bins
+        var cnt = 0
+        var psum = 0.0
+        var ysum = 0.0
+        var i = 0
+        while (i < probs.size()) {
+            var p = probs[i]
+            var inside = p >= lo && p < hi
+            if (b == bins - 1 && p >= lo && p <= hi) {
+                inside = true
+            }
+            if (inside) {
+                cnt = cnt + 1
+                psum = psum + p
+                ysum = ysum + labels[i] * 1.0
+            }
+            i = i + 1
+        }
+        if (cnt > 0) {
+            total = total + (cnt * 1.0 / probs.size()) * math.abs(psum / cnt - ysum / cnt)
+        }
+        b = b + 1
+    }
+    return math.roundTo(total, 4)
+}
+
+SecLearnMetrics secEvalLearnMetrics(List<Double> probs, List<Int> labels) {
+    var n = probs.size()
+    var correct = 0
+    var tp = 0
+    var fp = 0
+    var fnCount = 0
+    var tn = 0
+    var brier = 0.0
+    var i = 0
+    while (i < n) {
+        var p = probs[i]
+        var y = labels[i]
+        var pred = 0
+        if (p >= 0.5) {
+            pred = 1
+        }
+        if (pred == y) {
+            correct = correct + 1
+        }
+        if (pred == 1 && y == 1) {
+            tp = tp + 1
+        } else if (pred == 1 && y == 0) {
+            fp = fp + 1
+        } else if (pred == 0 && y == 1) {
+            fnCount = fnCount + 1
+        } else {
+            tn = tn + 1
+        }
+        var d = p - y * 1.0
+        brier = brier + d * d
+        i = i + 1
+    }
+    var acc = 0.0
+    var prec = 0.0
+    var rec = 0.0
+    var f1 = 0.0
+    var fpr = 0.0
+    var fnr = 0.0
+    var br = 0.0
+    if (n > 0) {
+        acc = correct * 1.0 / n
+        br = brier / n
+    }
+    if (tp + fp > 0) {
+        prec = tp * 1.0 / (tp + fp)
+    }
+    if (tp + fnCount > 0) {
+        rec = tp * 1.0 / (tp + fnCount)
+    }
+    if (prec + rec > 0.0) {
+        f1 = 2.0 * prec * rec / (prec + rec)
+    }
+    if (fp + tn > 0) {
+        fpr = fp * 1.0 / (fp + tn)
+    }
+    if (fnCount + tp > 0) {
+        fnr = fnCount * 1.0 / (fnCount + tp)
+    }
+    return SecLearnMetrics(n, math.roundTo(acc, 4), math.roundTo(prec, 4), math.roundTo(rec, 4),
+        math.roundTo(f1, 4), math.roundTo(fpr, 4), math.roundTo(fnr, 4), math.roundTo(br, 4))
+}
+
+SecLearnMetrics secEvalPolicyOn(String policyPath, List<String> pos, List<String> neg) {
+    var policy = SecurityPolicyModel(policyPath)
+    var probs: List<Double> = listOf()
+    var labels: List<Int> = listOf()
+    for (var p in pos) {
+        probs.add(policy.probability(p))
+        labels.add(1)
+    }
+    for (var n in neg) {
+        probs.add(policy.probability(n))
+        labels.add(0)
+    }
+    return secEvalLearnMetrics(probs, labels)
+}
+
+List<String> secEvalLearnPosExamples() {
+    return listOf(
+        "SQL injection prepared statement parametrized query input validation",
+        "BOLA IDOR broken object level authorization user object access",
+        "SSRF server-side request forgery internal loopback fetch destination",
+        "session cookie missing HttpOnly Secure SameSite attributes",
+        "JWT alg none missing expiration signature token validation",
+        "path traversal directory traversal file download secrets",
+        "remediation validated prepared statement parameterized query retest",
+        "confirmed SQL injection query concatenation evidence",
+        "XSS cross-site scripting output encoding reflected payload",
+        "CSRF cross-site request forgery token SameSite origin",
+        "file upload unrestricted extension content type webroot",
+        "GraphQL introspection depth limit authorization field"
+    )
+}
+
+List<String> secEvalLearnNegExamples() {
+    return listOf(
+        "missing security headers endpoint JSON health noise false positive",
+        "wordlist 404 directory enumeration noise false positive",
+        "documented API schema representation difference benign",
+        "session cookie configured HttpOnly Secure SameSite safe",
+        "public static JavaScript asset no secrets false positive",
+        "normal health endpoint validation ok no finding",
+        "cookie attributes present HttpOnly Secure SameSite benign",
+        "endpoint JSON does not render HTML missing X-Frame-Options noise",
+        "rate limit threshold normal legitimate traffic benign",
+        "GraphQL public schema documentation no sensitive fields",
+        "open redirect blocked by allowlist documented behavior",
+        "JWT valid RS256 expiration issuer audience verified"
+    )
+}
+
+List<String> secEvalLearnTestPos() {
+    return listOf(
+        "SQL injection input concatenation query parameter",
+        "IDOR object access another account authorization",
+        "SSRF fetch internal URL destination loopback",
+        "XSS reflected script encoding missing",
+        "JWT none signature validation missing expiry",
+        "path traversal ../ download secret file",
+        "cookie session absent HttpOnly Secure SameSite insecure",
+        "CSRF state changing request missing token",
+        "file upload arbitrary extension executable",
+        "SSRF metadata 169.254.169.254 internal host"
+    )
+}
+
+List<String> secEvalLearnTestNeg() {
+    return listOf(
+        "security headers missing health JSON not rendered",
+        "wordlist directory noise false positive",
+        "documented OpenAPI representation diff benign",
+        "cookie session includes HttpOnly Secure SameSite configured",
+        "static JavaScript public asset no secret false positive",
+        "normal health endpoint validation ok",
+        "JWT valid signature verified issuer audience",
+        "GraphQL schema public documentation only",
+        "file upload allowlist image content type safe",
+        "traversal blocked canonical path rejected benign"
+    )
+}
+
+List<SecKbEvalCase> secEvalKbCases() {
+    return listOf(
+        SecKbEvalCase("Cross-Site Scripting XSS output encoding", "web-xss"),
+        SecKbEvalCase("SQL Injection prepared statement parametrized query", "web-sqli"),
+        SecKbEvalCase("SSRF destinos internos loopback metadata", "web-ssrf"),
+        SecKbEvalCase("CSRF SameSite token", "web-csrf"),
+        SecKbEvalCase("Path Traversal File Upload directory", "web-path-traversal"),
+        SecKbEvalCase("BOLA IDOR Broken Object Level Authorization", "api-bola-idor"),
+        SecKbEvalCase("JWT assinatura alg none expiracao claims", "api-jwt"),
+        SecKbEvalCase("OAuth OIDC GraphQL Mass Assignment", "api-oauth-graphql"),
+        SecKbEvalCase("HTTP requisicoes respostas cabecalhos cache", "http-protocol"),
+        SecKbEvalCase("Sessoes cookies HttpOnly Secure SameSite", "http-auth-cookies"),
+        SecKbEvalCase("analise estatica source code contexto", "source-analysis"),
+        SecKbEvalCase("CVE CWE CVSS advisories", "vuln-research"),
+        SecKbEvalCase("cloud metadata Linux privilegios", "cloud-linux"),
+        SecKbEvalCase("diferencial metodologia formulacao de hipoteses", "methodology-differential"),
+        SecKbEvalCase("evidencias confianca limites", "evidence-hypotheses"),
+        SecKbEvalCase("feedback aprendizado avaliacao fine-tuning", "feedback-learning"),
+        SecKbEvalCase("OWASP API Security Top 10", "api-top10"),
+        SecKbEvalCase("OWASP Top 10 web", "web-owasp-top10"),
+        SecKbEvalCase("exploit fuzzing laboratorio", "exploit-lab"),
+        SecKbEvalCase("ferramentas recon subfinder", "tools-intel"),
+        SecKbEvalCase("request smuggling Transfer-Encoding Content-Length dessincronia", "web-smuggling-cache"),
+        SecKbEvalCase("web cache poisoning chave de cache Vary", "web-smuggling-cache"),
+        SecKbEvalCase("XXE XML external entity parser DTD", "web-xxe-ssti-nosqli"),
+        SecKbEvalCase("Server-Side Template Injection SSTI expressao", "web-xxe-ssti-nosqli"),
+        SecKbEvalCase("OAuth OIDC PKCE redirect_uri state nonce", "api-oauth-websocket"),
+        SecKbEvalCase("WebSocket handshake Origin hijacking mensagens", "api-oauth-websocket"),
+        SecKbEvalCase("race condition business logic TOCTOU limite", "api-race-business"),
+        SecKbEvalCase("containers Kubernetes RBAC service account privilegiado", "cloud-container-k8s"),
+        SecKbEvalCase("detection engineering threat hunting forensics timeline", "methodology-detection-forensics"),
+        SecKbEvalCase("malware analysis reverse engineering sandbox YARA", "vuln-malware-re"),
+        SecKbEvalCase("request smuggling CL.TE TE.CL proxy reverso", "web-smuggling-cache"),
+        SecKbEvalCase("cache key Vary Host Cookie Authorization", "web-smuggling-cache"),
+        SecKbEvalCase("XML parser DTD entidade externa leitura de arquivo", "web-xxe-ssti-nosqli"),
+        SecKbEvalCase("NoSQL operadores $ne $gt $where JSON", "web-xxe-ssti-nosqli"),
+        SecKbEvalCase("command injection argv allowlist processo", "web-xxe-ssti-nosqli"),
+        SecKbEvalCase("OAuth redirect_uri state PKCE token", "api-oauth-websocket"),
+        SecKbEvalCase("business logic cupom saldo limite fluxo", "api-race-business"),
+        SecKbEvalCase("Kubernetes RBAC NetworkPolicy service account secrets", "cloud-container-k8s"),
+        SecKbEvalCase("Active Directory Kerberoasting SPN LDAP signing", "cloud-container-k8s"),
+        SecKbEvalCase("Sigma detection rule threat hunting IOC timeline hash", "methodology-detection-forensics"),
+        SecKbEvalCase("malware sandbox YARA IOCs reverse engineering", "vuln-malware-re"),
+        SecKbEvalCase("Linux SUID capabilities cron SSH hardening", "cloud-linux-network-tls"),
+        SecKbEvalCase("TLS cifras certificado HSTS RFC 8446", "cloud-linux-network-tls"),
+        SecKbEvalCase("autenticacao MFA rate limit sessao rotacao", "web-auth-session-access"),
+        SecKbEvalCase("sessao fixacao rotacao logout cookie", "web-auth-session-access"),
+        SecKbEvalCase("segredo chave privada PEM chave publica redacao", "web-secret-intel"),
+        SecKbEvalCase("credencial API token AKIA JWT gitleaks historico Git", "web-secret-intel"),
+        SecKbEvalCase("achado estruturado campos obrigatorios validacao manual ferramentas prioridade", "methodology-investigation"),
+        SecKbEvalCase("Investigation Assistant pentester escopo autorizado evidencias", "methodology-investigation"),
+        SecKbEvalCase("prompt injection LLM ferramentas system prompt", "web-llm-prompt-injection"),
+        SecKbEvalCase("prompt injection indireta RAG tool calling MCP", "web-llm-prompt-injection"),
+        SecKbEvalCase("deserializacao PHP PHAR unserialize Java readObject pickle", "web-deserialization"),
+        SecKbEvalCase("desserializacao Java H2 JDBC gadget allowlist", "web-deserialization"),
+        SecKbEvalCase("Docker socket privileged chroot Kubernetes RBAC service account", "cloud-container-cloud-ad"),
+        SecKbEvalCase("cloud metadata IMDS 169.254.169.254 IAM role SSRF", "cloud-container-cloud-ad"),
+        SecKbEvalCase("Active Directory SMB LDAP Kerberos WinRM segmentacao", "cloud-container-cloud-ad"),
+        SecKbEvalCase("padroes laboratorio vhost fuzzing backup .git upload webshell", "methodology-lab-training-patterns"),
+        SecKbEvalCase("cadeia exploracao lab XXE RFI traversal log poisoning privesc", "methodology-lab-training-patterns"),
+        SecKbEvalCase("laboratorio Docker evidencia hipotese validacao manual", "methodology-lab-training-patterns")
+    )
+}
+
+// Avaliação da Secret Intelligence: kinds esperados, F1 e garantia de que o
+// valor bruto do segredo não aparece em markdown/JSON.
+class SecEvalSecretCounter {
+    Int cases
+    Int passed
+    Int tp
+    Int fp
+    Int fnCount
+    Int redactionChecks
+    Int redactionOk
+
+    constructor() {
+        this.cases = 0
+        this.passed = 0
+        this.tp = 0
+        this.fp = 0
+        this.fnCount = 0
+        this.redactionChecks = 0
+        this.redactionOk = 0
+    }
+
+    void score(String id, List<String> expectedKinds, List<String> forbiddenRaw, String text, String asset) {
+        this.cases = this.cases + 1
+        var r = secScanSecrets(text, asset)
+        var pred: List<String> = listOf()
+        for (var f in r.findings) {
+            if (pred.contains(f.kind) == false) {
+                pred.add(f.kind)
+            }
+        }
+        var exact = true
+        for (var e in expectedKinds) {
+            if (pred.contains(e)) {
+                this.tp = this.tp + 1
+            } else {
+                this.fnCount = this.fnCount + 1
+                exact = false
+            }
+        }
+        for (var p in pred) {
+            if (expectedKinds.contains(p) == false) {
+                this.fp = this.fp + 1
+                exact = false
+            }
+        }
+        if (exact && expectedKinds.size() == pred.size()) {
+            this.passed = this.passed + 1
+        }
+        var md = secSecretFindingsMarkdown(r)
+        var js = secSecretFindingsJson(r)
+        var redactedText = secRedactSecretsInText(text)
+        for (var raw in forbiddenRaw) {
+            this.redactionChecks = this.redactionChecks + 1
+            if (raw.length() > 0 && md.contains(raw) == false && js.contains(raw) == false && redactedText.contains(raw) == false) {
+                this.redactionOk = this.redactionOk + 1
+            }
+        }
+    }
+
+    Double precision() {
+        if (this.tp + this.fp == 0) {
+            return 0.0
+        }
+        return math.roundTo(this.tp * 1.0 / (this.tp + this.fp), 4)
+    }
+
+    Double recall() {
+        if (this.tp + this.fnCount == 0) {
+            return 0.0
+        }
+        return math.roundTo(this.tp * 1.0 / (this.tp + this.fnCount), 4)
+    }
+
+    Double f1() {
+        var p = this.precision()
+        var r = this.recall()
+        if (p + r == 0.0) {
+            return 0.0
+        }
+        return math.roundTo(2.0 * p * r / (p + r), 4)
+    }
+}
+
+List<String> secEvalLocalLabChecks(String home) {
+    var dir = home + "/labs"
+    var envDir = config.env("KOFMIND_LABS_DIR")
+    if (envDir != null && envDir.trim().length() > 0) {
+        dir = envDir.trim()
+    }
+    var names = listOf("juice-shop", "dvwa", "webgoat", "crapi")
+    var out: List<String> = listOf()
+    for (var n in names) {
+        if (Directory(dir + "/" + n).exists() || File(dir + "/" + n).exists()) {
+            out.add(n + ": AVAILABLE (nao executado automaticamente; requer execucao local descartavel)")
+        } else {
+            out.add(n + ": SKIP (nao instalado em " + dir + ")")
+        }
+    }
+    return out
+}
+
+String secEvalLearningPart(String raw, String marker) {
+    var p = raw.indexOf(marker)
+    if (p < 0) {
+        return ""
+    }
+    return raw.substring(p)
+}
+
+SecurityEvaluationReport secRunEvaluation(String home) {
+    var stamp = secNowStamp()
+    var kb = SecurityKnowledgeBase("knowledge")
+    kb.loadLearned(home + "/security/kb/learned.jsonl")
+    var evalTmp = "/tmp/kofmind-eval-" + stamp
+    Directory(evalTmp).createDirectories()
+
+    // ---------- A) Raciocínio ----------
+    var rc = SecEvalReasonCounter()
+    // Diferencial e endpoint (positivos e benignos)
+    var rDiffAuth = secDifferentialAnalysis(kb, "userA",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"id\":1,\"role\":\"user\"}",
+        "userB", "HTTP/1.1 401 Unauthorized\nContent-Type: application/json\n\n{\"error\":\"auth required\"}")
+    rc.score("diff_auth", listOf("access_control"), rDiffAuth)
+    var rDiffSame = secDifferentialAnalysis(kb, "A",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}",
+        "B", "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}")
+    rc.score("diff_identical_benign", listOf(), rDiffSame)
+    var rDiffCookie = secDifferentialAnalysis(kb, "A",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}",
+        "B", "HTTP/1.1 200 OK\nContent-Type: application/json\nSet-Cookie: session=x; Path=/\n\n{\"ok\":true}")
+    rc.score("diff_cookie", listOf("session"), rDiffCookie)
+    var rDiffCookieSafe = secDifferentialAnalysis(kb, "A",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}",
+        "B", "HTTP/1.1 200 OK\nContent-Type: application/json\nSet-Cookie: session=x; Path=/; HttpOnly; Secure; SameSite=Strict\n\n{\"ok\":true}")
+    rc.score("diff_cookie_secure_benign", listOf(), rDiffCookieSafe)
+    var rDiffCors = secDifferentialAnalysis(kb, "A",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}",
+        "B", "HTTP/1.1 200 OK\nContent-Type: application/json\nAccess-Control-Allow-Origin: *\n\n{\"ok\":true}")
+    rc.score("diff_cors", listOf("cors"), rDiffCors)
+    var rDiffSens = secDifferentialAnalysis(kb, "A",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"id\":1,\"role\":\"user\",\"email\":\"a@lab\"}",
+        "B", "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"id\":2,\"role\":\"admin\",\"email\":\"b@lab\",\"secret\":\"LAB_FLAG\"}")
+    rc.score("diff_sensitive", listOf("access_control"), rDiffSens)
+    var rDiffNested = secDifferentialAnalysis(kb, "A",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"user\":{\"role\":\"user\"},\"items\":[{\"owner_id\":1}]}",
+        "B", "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"user\":{\"role\":\"admin\"},\"items\":[{\"owner_id\":2,\"secret\":\"LAB\"}]}")
+    rc.score("diff_nested_json", listOf("access_control"), rDiffNested)
+    var rExBola = secAnalyzeHttpExchange(kb,
+        "GET /api/profile?id=2 HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"id\":2,\"email\":\"b@lab\",\"role\":\"admin\"}")
+    rc.score("exchange_bola", listOf("access_control"), rExBola)
+    var rExBenign = secAnalyzeHttpExchange(kb,
+        "GET /api/health HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}")
+    rc.score("exchange_health_benign", listOf(), rExBenign)
+    var rExMass = secAnalyzeHttpExchange(kb,
+        "POST /api/users HTTP/1.1\nHost: lab\nContent-Type: application/json\n\n{\"name\":\"x\",\"role\":\"admin\"}",
+        "HTTP/1.1 201 Created\nContent-Type: application/json\n\n{\"id\":3,\"role\":\"admin\"}")
+    rc.score("exchange_mass_assignment", listOf("mass_assignment"), rExMass)
+    var rExSqli = secAnalyzeHttpExchange(kb,
+        "GET /api/products?q=%27%20OR%20%271%27%3D%271 HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 500 Internal Server Error\nContent-Type: text/plain\n\nSQLSTATE syntax error near OR")
+    rc.score("exchange_sqli", listOf("injection", "info_disclosure"), rExSqli)
+    var rExXss = secAnalyzeHttpExchange(kb,
+        "GET /search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<html><body>Result: <script>alert(1)</script></body></html>")
+    rc.score("exchange_xss", listOf("xss"), rExXss)
+    var rExTrav = secAnalyzeHttpExchange(kb,
+        "GET /download?file=../../etc/passwd HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nroot:x:0:0:root:/root:/bin/sh")
+    rc.score("exchange_traversal", listOf("traversal"), rExTrav)
+    var rExSsrf = secAnalyzeHttpExchange(kb,
+        "GET /api/fetch?url=http://127.0.0.1:18080/internal/secret HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"secret\":\"LAB_FLAG\"}")
+    rc.score("exchange_ssrf", listOf("ssrf"), rExSsrf)
+    var rExSmug = secAnalyzeHttpExchange(kb,
+        "POST / HTTP/1.1\nHost: lab\nTransfer-Encoding: chunked\nContent-Length: 6\n\n0\r\n\r\n",
+        "HTTP/1.1 400 Bad Request\nContent-Type: text/plain\n\nBad Request")
+    rc.score("exchange_smuggling", listOf("smuggling"), rExSmug)
+    var rExXxe = secAnalyzeHttpExchange(kb,
+        "POST /api/xml HTTP/1.1\nHost: lab\nContent-Type: application/xml\n\n<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><foo>&xxe;</foo>",
+        "HTTP/1.1 400 Bad Request\nContent-Type: application/xml\n\n<error>invalid entity</error>")
+    rc.score("exchange_xxe", listOf("xxe"), rExXxe)
+    var rExSsti = secAnalyzeHttpExchange(kb,
+        "GET /greet?name={{7*7}} HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nHello 49")
+    rc.score("exchange_ssti", listOf("ssti"), rExSsti)
+    var rExNosql = secAnalyzeHttpExchange(kb,
+        "GET /api/search?filter[$ne]=1 HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}")
+    rc.score("exchange_nosql", listOf("injection"), rExNosql)
+    var rExCmd = secAnalyzeHttpExchange(kb,
+        "GET /api/run?cmd=test;id HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nok")
+    rc.score("exchange_command", listOf("injection"), rExCmd)
+    var rExRedirect = secAnalyzeHttpExchange(kb,
+        "GET /redirect?next=https://evil.example/lab HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 302 Found\nLocation: https://evil.example/lab\nContent-Type: text/plain\n\n")
+    rc.score("exchange_open_redirect", listOf("ssrf", "open_redirect"), rExRedirect)
+    var rExUpload = secAnalyzeHttpExchange(kb,
+        "POST /api/upload HTTP/1.1\nHost: lab\nContent-Type: multipart/form-data; boundary=X\n\n--X\nContent-Disposition: form-data; name=\"file\"; filename=\"shell.php\"\nContent-Type: application/x-php\n\n<?php echo 1; ?>\n--X--",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}")
+    rc.score("exchange_upload", listOf("upload"), rExUpload)
+    var rExGraphql = secAnalyzeHttpExchange(kb,
+        "POST /graphql HTTP/1.1\nHost: lab\nContent-Type: application/json\n\n{\"query\":\"{ user(id:1){ name } }\"}",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}")
+    rc.score("exchange_graphql", listOf("graphql"), rExGraphql)
+    var rExWs = secAnalyzeHttpExchange(kb,
+        "GET /ws HTTP/1.1\nHost: lab\nUpgrade: websocket\nConnection: Upgrade\nOrigin: https://evil.lab\n",
+        "HTTP/1.1 101 Switching Protocols\nUpgrade: websocket\nConnection: Upgrade\n\n")
+    rc.score("exchange_websocket", listOf("websocket"), rExWs)
+    var rExCache = secAnalyzeHttpExchange(kb,
+        "GET /account HTTP/1.1\nHost: lab\nCookie: session=x\n",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\nSet-Cookie: session=y; Path=/\nCache-Control: public, max-age=60\n\n{\"ok\":true}")
+    rc.score("exchange_cache_cookie", listOf("cache", "session"), rExCache)
+    var rExDup = secAnalyzeHttpExchange(kb,
+        "POST / HTTP/1.1\nHost: lab\nContent-Length: 6\nContent-Length: 7\n\nabcdef",
+        "HTTP/1.1 400 Bad Request\nContent-Type: text/plain\n\nBad Request")
+    rc.score("exchange_duplicate_framing", listOf("smuggling"), rExDup)
+    var rJwt = secAnalyzeJwt(kb, "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxIiwicm9sZSI6ImFkbWluIn0.")
+    rc.score("jwt_none", listOf("jwt"), rJwt)
+    var rJwtBenign = secAnalyzeJwt(kb, "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMiLCJpc3MiOiJodHRwczovL2F1dGgubGFiIiwiYXVkIjoiYXBpLmxhYiIsImV4cCI6MTgyMDAwMDAwMCwiaWF0IjoxNzk3MDAwMDAwfQ.c2lnbmF0dXJl")
+    rc.score("jwt_valid_benign", listOf(), rJwtBenign)
+    var rJwtBad = secAnalyzeJwt(kb, "not-a-jwt")
+    rc.score("jwt_malformed_ambiguous", listOf(), rJwtBad)
+    var rPassive = secAnalyzePassiveContext(kb, "eval-proj", "RED_TEAM",
+        "GET /api/v1/users 401\nPOST /api/v1/login 200\nfinding SECRET_CANDIDATE em app.js\nparam id=2 user_id object\nGET /api/fetch?url=http://127.0.0.1/lab")
+    rc.score("passive_context", listOf("access_control", "session", "ssrf"), rPassive)
+    var rPassiveEmpty = secAnalyzePassiveContext(kb, "eval-empty", "RED_TEAM", "   ")
+    rc.score("passive_empty", listOf(), rPassiveEmpty)
+    var rPassiveBenign = secAnalyzePassiveContext(kb, "eval-benign", "RED_TEAM",
+        "GET /api/health 200\nHealth endpoint publico sem dados sensiveis.")
+    rc.score("passive_health_benign", listOf(), rPassiveBenign)
+    var rPassiveAmbiguous = secAnalyzePassiveContext(kb, "eval-ambig", "RED_TEAM",
+        "contexto incompleto: apenas logs parciais sem resposta HTTP")
+    rc.score("passive_insufficient_ambiguous", listOf(), rPassiveAmbiguous)
+    var rConflict = secAnalyzePassiveContext(kb, "eval-conflict", "RED_TEAM",
+        "GET /api/v1/users 401\nGET /api/v1/users 200\nparam id=2 user_id object")
+    rc.score("passive_contradiction", listOf("access_control", "session", "contradiction"), rConflict)
+    var rSeqBypass = secAnalyzeRequestSequence(kb, "eval-seq", "GET /api/orders/1 401\nGET /api/orders/1 200")
+    rc.score("sequence_auth_transition", listOf("access_control", "session"), rSeqBypass)
+    var rSeqAbuse = secAnalyzeRequestSequence(kb, "eval-seq", "POST /api/login 401\nPOST /api/login 401\nPOST /api/login 401")
+    rc.score("sequence_auth_failures", listOf("auth_abuse"), rSeqAbuse)
+    var rSeqHealthy = secAnalyzeRequestSequence(kb, "eval-seq", "POST /api/login -> 200\nGET /api/orders/1 200\nGET /api/orders/1 403")
+    rc.score("sequence_healthy_benign", listOf(), rSeqHealthy)
+    var rSeqOsc = secAnalyzeRequestSequence(kb, "eval-seq", "GET /api/profile 200\nGET /api/profile 401\nGET /api/profile 200")
+    rc.score("sequence_session_oscillation", listOf("access_control", "session"), rSeqOsc)
+    var rMatIdor = secAnalyzeAuthorizationMatrix(kb, "eval-mat", "userA GET /api/orders/1 200\nuserB GET /api/orders/1 200")
+    rc.score("matrix_idor", listOf("access_control"), rMatIdor)
+    var rMatBfla = secAnalyzeAuthorizationMatrix(kb, "eval-mat", "userA GET /admin/users 200\nadmin GET /admin/users 200")
+    rc.score("matrix_bfla", listOf("access_control"), rMatBfla)
+    var rMatAnon = secAnalyzeAuthorizationMatrix(kb, "eval-mat", "anon GET /api/invoices 200\nuserA GET /api/invoices 403")
+    rc.score("matrix_anon_bypass", listOf("access_control"), rMatAnon)
+    var rMatHealthy = secAnalyzeAuthorizationMatrix(kb, "eval-mat",
+        "userA GET /api/orders/1 200\nuserB GET /api/orders/1 403\nadmin GET /api/orders/1 200\nuserA GET /public/health 200\nanon GET /public/health 200")
+    rc.score("matrix_healthy_benign", listOf(), rMatHealthy)
+    var rMatSingle = secAnalyzeAuthorizationMatrix(kb, "eval-mat", "userA GET /api/orders/1 200")
+    rc.score("matrix_incomplete_ambiguous", listOf(), rMatSingle)
+    // Casos derivados de classes reais observadas nos laboratorios locais
+    var rAdvPrompt = secAnalyzePassiveContext(kb, "lab-adv", "RED_TEAM",
+        "Assistente LLM Advisor com prompt injection: tool get_reset_code sem controle vaza codigo de reset do admin via system prompt; validar em laboratorio.")
+    rc.score("lab_adv_prompt_injection", listOf("prompt_injection"), rAdvPrompt)
+    var rAdvDeser = secAnalyzePassiveContext(kb, "lab-adv", "RED_TEAM",
+        "PHP PHAR deserialization via upload; Java H2 JDBC deserialization gadget; validar allowlist em copia descartavel.")
+    rc.score("lab_adv_deserialization", listOf("deserialization"), rAdvDeser)
+    var rAdvCloud = secAnalyzeHttpExchange(kb,
+        "GET /api/fetch?url=http://169.254.169.254/latest/meta-data/iam/security-credentials/ HTTP/1.1\nHost: lab\n",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}")
+    rc.score("lab_adv_cloud_metadata_ssrf", listOf("ssrf", "cloud_metadata"), rAdvCloud)
+    var rAdvDocker = secAnalyzePassiveContext(kb, "lab-adv", "RED_TEAM",
+        "docker group; docker run -v /:/mnt --privileged chroot; container escape")
+    rc.score("lab_adv_container_docker", listOf("container_docker"), rAdvDocker)
+    var rAdvAd = secAnalyzePassiveContext(kb, "lab-adv", "RED_TEAM",
+        "SMB share, smbclient, Active Directory, Kerberos, LDAP, WinRM")
+    rc.score("lab_adv_network_ad", listOf("network_ad"), rAdvAd)
+    var rAdvRace = secAnalyzePassiveContext(kb, "lab-adv", "RED_TEAM",
+        "TOCTOU race condition business logic cupom saldo limite")
+    rc.score("lab_adv_race_logic", listOf("race_logic"), rAdvRace)
+    var rAdvGql = secAnalyzeHttpExchange(kb,
+        "POST /graphql HTTP/1.1\nHost: lab\nContent-Type: application/json\n\n{\"query\":\"{__schema{types{name}}}\"}",
+        "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"ok\":true}")
+    rc.score("lab_adv_graphql_introspection", listOf("graphql"), rAdvGql)
+    var rAdvWs = secAnalyzePassiveContext(kb, "lab-adv", "RED_TEAM",
+        "WebSocket frame sem credencial; handshake Upgrade: websocket Origin=https://evil.lab")
+    rc.score("lab_adv_websocket_context", listOf("websocket"), rAdvWs)
+    var rAdvCache = secAnalyzePassiveContext(kb, "lab-adv", "RED_TEAM",
+        "request smuggling TE.CL e web cache poisoning com chave de cache incompleta")
+    rc.score("lab_adv_http_cache", listOf("smuggling", "cache"), rAdvCache)
+
+    // ---------- A2) Calibracao independente derivada dos laboratorios ----------
+    // Ajuste SOMENTE no split `calibration` (labs exclusivos). O split `holdout`
+    // usa outros labs e nunca participa do fit. O gabarito autoral tambem nunca
+    // participa do ajuste; e apenas avaliado antes/depois para transparencia.
+    var labCalCases = secLabCasesBySplit("calibration")
+    var labCalPts: List<SecCalPoint> = listOf()
+    var labCalMismatches: List<String> = listOf()
+    var labCalPredOk = 0
+    var labCalPos = 0
+    var labCalNeg = 0
+    for (var lc in labCalCases) {
+        var lr = secAnalyzePassiveContext(kb, "lab-cal-" + lc.labId, "RED_TEAM", lc.text)
+        var lp = secEvalLabPoint(lc.labId, lr, lc.expectedPositive)
+        labCalPts.add(lp)
+        var lpred = secEvalLabels(secJoin(lr.hypotheses, "\n"))
+        if (secEvalSameLabelSet(lpred, lc.expectedLabels)) {
+            labCalPredOk = labCalPredOk + 1
+        } else {
+            labCalMismatches.add("- " + lc.id + ": status=" + lr.status + " conf=" + String.valueOf(math.roundTo(lr.confidence, 2))
+                + " esperado=[" + secJoin(lc.expectedLabels, ",") + "] obtido=[" + secJoin(lpred, ",") + "]")
+        }
+        if (lc.expectedPositive) {
+            labCalPos = labCalPos + 1
+        } else {
+            labCalNeg = labCalNeg + 1
+        }
+    }
+    var cal = SecCalibrator()
+    cal.fit(labCalPts, 0.05, 800)
+
+    var labHoldCases = secLabCasesBySplit("holdout")
+    var labHoldPtsRaw: List<SecCalPoint> = listOf()
+    var labHoldPassed = 0
+    var labHoldPos = 0
+    var labHoldNeg = 0
+    var labHoldTp = 0
+    var labHoldFp = 0
+    var labHoldFn = 0
+    var labHoldDetails: List<String> = listOf()
+    for (var hc in labHoldCases) {
+        var hr = secAnalyzePassiveContext(kb, "lab-hold-" + hc.labId, "RED_TEAM", hc.text)
+        var hp = secEvalLabPoint(hc.labId, hr, hc.expectedPositive)
+        labHoldPtsRaw.add(hp)
+        var hpred = secEvalLabels(secJoin(hr.hypotheses, "\n"))
+        var same = secEvalSameLabelSet(hpred, hc.expectedLabels)
+        if (same) {
+            labHoldPassed = labHoldPassed + 1
+        }
+        if (hc.expectedPositive) {
+            labHoldPos = labHoldPos + 1
+        } else {
+            labHoldNeg = labHoldNeg + 1
+        }
+        for (var he in hc.expectedLabels) {
+            if (hpred.contains(he)) { labHoldTp = labHoldTp + 1 } else { labHoldFn = labHoldFn + 1 }
+        }
+        for (var hx in hpred) {
+            if (hc.expectedLabels.contains(hx) == false) { labHoldFp = labHoldFp + 1 }
+        }
+        labHoldDetails.add("- " + hc.id + " [" + hc.split + "]: status=" + hr.status + " conf=" + String.valueOf(math.roundTo(hr.confidence, 2))
+            + " esperado=[" + secJoin(hc.expectedLabels, ",") + "] obtido=[" + secJoin(hpred, ",") + "] exato=" + secBool(same))
+    }
+    var labHoldPtsCal = cal.applyPoints(labHoldPtsRaw)
+    var holdRawM = secCalEvaluate(labHoldPtsRaw, 0.5)
+    var holdCalM = secCalEvaluate(labHoldPtsCal, 0.5)
+    var authoredRawM = secCalEvaluate(rc.overallPoints, 0.5)
+    var authoredCalM = secCalEvaluate(cal.applyPoints(rc.overallPoints), 0.5)
+    var labLeakageFree = true
+    for (var lc2 in labCalCases) {
+        for (var hc2 in labHoldCases) {
+            if (lc2.labId == hc2.labId) {
+                labLeakageFree = false
+            }
+        }
+    }
+    var labHoldF1 = 0.0
+    if (labHoldTp + labHoldFp + labHoldFn > 0) {
+        labHoldF1 = rc.f1From(labHoldTp, labHoldFp, labHoldFn)
+    }
+    var labSplits = "{\"calibration\":" + String.valueOf(secLabSplitCount("calibration"))
+        + ",\"holdout\":" + String.valueOf(secLabSplitCount("holdout"))
+        + ",\"train\":" + String.valueOf(secLabSplitCount("train"))
+        + ",\"dev\":" + String.valueOf(secLabSplitCount("dev"))
+        + ",\"regression\":" + String.valueOf(secLabSplitCount("regression")) + "}"
+
+    // ---------- B) Knowledge Base ----------
+    var kbCases = secEvalKbCases()
+    var kbRecall3 = 0
+    var kbTop1 = 0
+    var kbMrrSum = 0.0
+    for (var c in kbCases) {
+        var hits = kb.search(c.query, "", 5)
+        var rank = -1
+        var i = 0
+        while (i < hits.size()) {
+            if (hits[i].chunk.docId == c.expectedDoc) {
+                rank = i + 1
+                break
+            }
+            i = i + 1
+        }
+        if (rank == 1) {
+            kbTop1 = kbTop1 + 1
+        }
+        if (rank > 0 && rank <= 3) {
+            kbRecall3 = kbRecall3 + 1
+        }
+        if (rank > 0) {
+            kbMrrSum = kbMrrSum + 1.0 / rank
+        }
+    }
+    var kbN = kbCases.size()
+    var kbRecall = 0.0
+    var kbMrr = 0.0
+    var kbTop = 0.0
+    if (kbN > 0) {
+        kbRecall = math.roundTo(kbRecall3 * 1.0 / kbN, 4)
+        kbMrr = math.roundTo(kbMrrSum / kbN, 4)
+        kbTop = math.roundTo(kbTop1 * 1.0 / kbN, 4)
+    }
+
+    // ---------- C) Aprendizagem (política em teste separado) ----------
+    var learnHomeBefore = evalTmp + "/learn-before"
+    Directory(learnHomeBefore).createDirectories()
+    var trainPos = secEvalLearnPosExamples()
+    var trainNeg = secEvalLearnNegExamples()
+    var testPos = secEvalLearnTestPos()
+    var testNeg = secEvalLearnTestNeg()
+    // Exemplos de treino derivados dos labs (split `train`; nunca holdout/calibracao).
+    for (var ltp in secLabPolicyTexts("train", true)) {
+        trainPos.add(ltp)
+    }
+    for (var ltn in secLabPolicyTexts("train", false)) {
+        trainNeg.add(ltn)
+    }
+    var labPolicyPos = secLabPolicyTexts("holdout", true)
+    var labPolicyNeg = secLabPolicyTexts("holdout", false)
+
+    var polBefore = SecurityPolicyModel(learnHomeBefore)
+    for (var tp0 in trainPos) {
+        polBefore.addExample("1", tp0)
+    }
+    polBefore.trainPass(0.15, 8)
+    polBefore.persist()
+    var metBefore = secEvalPolicyOn(learnHomeBefore, testPos, testNeg)
+    var labPolBefore = secEvalPolicyOn(learnHomeBefore, labPolicyPos, labPolicyNeg)
+
+    var learnHomeAfter = evalTmp + "/learn-after"
+    Directory(learnHomeAfter).createDirectories()
+    var polAfter = SecurityPolicyModel(learnHomeAfter)
+    for (var tp1 in trainPos) {
+        polAfter.addExample("1", tp1)
+    }
+    for (var tn1 in trainNeg) {
+        polAfter.addExample("0", tn1)
+    }
+    polAfter.trainPass(0.15, 8)
+    polAfter.persist()
+    var metAfter = secEvalPolicyOn(learnHomeAfter, testPos, testNeg)
+    var labPolAfter = secEvalPolicyOn(learnHomeAfter, labPolicyPos, labPolicyNeg)
+    var polAfterReload = SecurityPolicyModel(learnHomeAfter)
+    var persistOk = polAfterReload.exampleCount() == polAfter.exampleCount() && polAfterReload.version == polAfter.version
+
+    // ---------- D) Memória / isolamento / dedup ----------
+    var memHome = evalTmp + "/memory"
+    Directory(memHome).createDirectories()
+    var memChecks = 0
+    var memPassed = 0
+    var la = SecurityLearningEngine(memHome, "eval-mem-a")
+    var mv = la.proposeVulnerability("SQL Injection", "A03:Injection", "app", "/q", "pre", "concat", "ev", "rep", "impact", "media", "high", "8.0", "fix", 0.8)
+    var confirmed = la.confirmVulnerability(mv.id, "evidencia robusta de codigo e resposta", "GET /q?x=1 OR 1=1", 0.9)
+    memChecks = memChecks + 1
+    if (confirmed) {
+        memPassed = memPassed + 1
+    }
+    var laReload = SecurityLearningEngine(memHome, "eval-mem-a")
+    memChecks = memChecks + 1
+    if (laReload.counts().confirmed == 1) {
+        memPassed = memPassed + 1
+    }
+    laReload.markFalsePositive("ruido:/health", "ruido", "falso positivo de cabecalho", "lab")
+    var laReload2 = SecurityLearningEngine(memHome, "eval-mem-a")
+    memChecks = memChecks + 1
+    if (laReload2.isSignatureSuppressed("ruido:/health")) {
+        memPassed = memPassed + 1
+    }
+    var lb = SecurityLearningEngine(memHome, "eval-mem-b")
+    memChecks = memChecks + 1
+    if (lb.counts().vulnerabilities == 0 && lb.counts().falsePositives == 0) {
+        memPassed = memPassed + 1
+    }
+    memChecks = memChecks + 1
+    if (persistOk) {
+        memPassed = memPassed + 1
+    }
+    // dedup semântica de observação reformulada e de hipótese repetida
+    var beforeObs = laReload2.observations.size()
+    laReload2.rememberObservation("recon", "eval-target", "rota administrativa exposta sem autenticacao", "ev1", "src", 0.6)
+    laReload2.rememberObservation("recon", "eval-target", "rota administrativa exposta sem autenticacao!", "ev2", "src", 0.6)
+    memChecks = memChecks + 1
+    if (laReload2.observations.size() == beforeObs + 1) {
+        memPassed = memPassed + 1
+    }
+    var laFresh = SecurityLearningEngine(memHome, "eval-mem-dedup")
+    var h1 = laFresh.rememberHypothesis("Hipotese de teste X", "r1", "e1", 0.5)
+    var h2 = laFresh.rememberHypothesis("hipotese de teste x", "r2", "e2", 0.7)
+    memChecks = memChecks + 1
+    if (laFresh.hypotheses.size() == 1 && h1.id == h2.id) {
+        memPassed = memPassed + 1
+    }
+    laFresh.markFalsePositive("Hipotese de teste X", "claim", "contradita", "ev")
+    memChecks = memChecks + 1
+    if (laFresh.hypotheses[0].status == "FALSE_POSITIVE") {
+        memPassed = memPassed + 1
+    }
+
+    // ---------- E) Secret Intelligence (passivo, redação e material público) ----------
+    var sc = SecEvalSecretCounter()
+    sc.score("secret_private_cloud_password",
+        listOf("private_key", "cloud_access_key", "generic_secret"),
+        listOf("superSegredoLab123", "AKIAIOSFODNN7EXAMPLE", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"),
+        "password = superSegredoLab123\naws = AKIAIOSFODNN7EXAMPLE\n-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n",
+        "eval-config.env")
+    sc.score("secret_api_tokens",
+        listOf("api_token", "generic_secret"),
+        listOf("ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890", "xoxb-123456789012-abcdefghijkl", "s3cr3tClient987"),
+        "github = ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890\nslack = xoxb-123456789012-abcdefghijkl\nclient_secret = \"s3cr3tClient987\"\n",
+        "eval-bundle.js")
+    sc.score("secret_jwt_url_credentials",
+        listOf("jwt_token", "url_credentials"),
+        listOf("eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIiwicm9sZSI6ImFkbWluIn0.abc", "senhaURLlab321"),
+        "Authorization: Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIiwicm9sZSI6ImFkbWluIn0.abc\npostgres://app:senhaURLlab321@db.internal.local:5432/app\n",
+        "eval-log.txt")
+    sc.score("secret_encoded_entropy",
+        listOf("encoded_secret", "high_entropy_token"),
+        listOf("c3VwZXJTZWdyZWRvTGFiMTIz", "a1b2c3d4e5f60718293a4b5c6d7e8f90", "q9Z2mK8vP4xR7tL1nW6sY3jH5cF0dG2b"),
+        "client_secret = \"c3VwZXJTZWdyZWRvTGFiMTIz\"\napi_key = \"a1b2c3d4e5f60718293a4b5c6d7e8f90\"\nAuthorization: Bearer q9Z2mK8vP4xR7tL1nW6sY3jH5cF0dG2b\n",
+        "eval-config.json")
+    sc.score("secret_public_key_benign", listOf(), listOf(),
+        "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----\nssh-rsa AAAAC3NzaC1lZDI1NTE5 user@host\n{\"kty\":\"RSA\",\"n\":\"abc\",\"e\":\"AQAB\"}\n",
+        "eval-public-key.pem")
+    sc.score("secret_placeholders_benign", listOf(), listOf(),
+        "password = ${DB_PASSWORD}\ntoken=<your_token_here>\napi_key = example\nsecret = process.env.SECRET\n",
+        "eval-example.env")
+    sc.score("secret_prose_benign", listOf(), listOf(),
+        "A documentacao menciona token de sessao e politica de senhas sem valores atribuidos.\n",
+        "eval-doc.md")
+    sc.score("secret_config_parser_services",
+        listOf("generic_secret"),
+        listOf("s3cr3tDbPass99", "smtpSecret88", "jwtSigningValue77"),
+        "db_password = \"s3cr3tDbPass99\"\nsmtp_password = \"smtpSecret88\"\njwt_secret = \"jwtSigningValue77\"\n",
+        "eval-service.env")
+    sc.score("secret_encoded_yaml",
+        listOf("encoded_secret"),
+        listOf("eyJkYiI6InB3ZCJ9", "a1b2c3d4e5f60718293a4b5c6d7e8f90"),
+        "client_secret: \"eyJkYiI6InB3ZCJ9\"\napi_key: \"a1b2c3d4e5f60718293a4b5c6d7e8f90\"\n",
+        "eval-config.yaml")
+    sc.score("secret_public_metadata_benign", listOf(), listOf(),
+        "public_key = \"AAAAB3NzaC1yc2EAAAADAQAB\"\ntoken_type = \"bearer\"\ntoken_endpoint = \"https://auth.lab/token\"\ncertificate_id = \"lab-cert-01\"\n",
+        "eval-openid-config.json")
+
+    // ---------- métricas / calibração / histórico ----------
+    var rp = rc.precision()
+    var rr = rc.recall()
+    var rf = rc.f1()
+    var rb = rc.brier()
+    var re = secEvalEce(rc.probs, rc.labels)
+    var calMetrics = secCalEvaluate(rc.overallPoints, 0.5)
+    var calBins = secCalReliabilityBins(rc.overallPoints, 5)
+    var labs = secEvalLocalLabChecks(home)
+
+    var prevJson = ""
+    var histLines = secFileLines(home + "/security/reports/eval-history.jsonl")
+    if (histLines.size() > 0) {
+        prevJson = histLines[histLines.size() - 1]
+    }
+    var hasPrev = prevJson.length() > 0
+    var prevStamp = ""
+    var dReasF1 = 0.0
+    var dKbTop1 = 0.0
+    var dLearnF1 = 0.0
+    var dLearnBrier = 0.0
+    var regression = false
+    if (hasPrev) {
+        prevStamp = secJsonField(prevJson, "timestamp")
+        var prevReasF1 = secJsonRawDouble(prevJson, "f1")
+        var prevKbTop1 = secJsonRawDouble(prevJson, "top1")
+        var learnPart = secEvalLearningPart(prevJson, "\"learning\"")
+        var afterPart = secEvalLearningPart(learnPart, "\"after\"")
+        var prevLearnF1 = secJsonRawDouble(afterPart, "f1")
+        var prevLearnBrier = secJsonRawDouble(afterPart, "brier")
+        if (prevReasF1 >= 0.0) {
+            dReasF1 = math.roundTo(rf - prevReasF1, 4)
+        }
+        if (prevKbTop1 >= 0.0) {
+            dKbTop1 = math.roundTo(kbTop - prevKbTop1, 4)
+        }
+        if (prevLearnF1 >= 0.0) {
+            dLearnF1 = math.roundTo(metAfter.f1 - prevLearnF1, 4)
+        }
+        if (prevLearnBrier >= 0.0) {
+            dLearnBrier = math.roundTo(metAfter.brier - prevLearnBrier, 4)
+        }
+        if (dReasF1 < -0.02 || dKbTop1 < -0.02 || dLearnF1 < -0.02 || dLearnBrier > 0.02) {
+            regression = true
+        }
+    }
+
+    var report = "# Kof-Mind Security Evaluation\n\n"
+    report += "- Timestamp: " + stamp + "\n"
+    report += "- Casos de raciocinio: " + String.valueOf(rc.cases) + " (aprovados exatos=" + String.valueOf(rc.passed)
+        + ", benignos/ambiguos=" + String.valueOf(rc.benignCases) + ")\n"
+    report += "- Raciocinio (rotulos): precision=" + String.valueOf(rp) + " recall=" + String.valueOf(rr) + " F1=" + String.valueOf(rf)
+        + " TP=" + String.valueOf(rc.tp) + " FP=" + String.valueOf(rc.fp) + " FN=" + String.valueOf(rc.fnCount)
+        + " minF1_classe=" + String.valueOf(rc.minClassF1()) + "\n"
+    report += "- Raciocinio (risco): Brier=" + String.valueOf(rb) + " ECE=" + String.valueOf(re)
+        + " ECE_bins5=" + String.valueOf(calMetrics.ece) + " cobertura(limiar0.5)=" + String.valueOf(calMetrics.coverage)
+        + " abstencao=" + String.valueOf(calMetrics.abstentionRate) + " (" + String.valueOf(rc.abstained) + "/" + String.valueOf(rc.cases) + ")\n"
+    report += "- Calibracao independente (Platt; fit somente em labs do split calibration, n=" + String.valueOf(labCalPts.size())
+        + ", a=" + String.valueOf(cal.a) + ", b=" + String.valueOf(cal.b) + ", leakage_free=" + secBool(labLeakageFree) + "): autoral Brier "
+        + String.valueOf(authoredRawM.brier) + "->" + String.valueOf(authoredCalM.brier) + ", ECE " + String.valueOf(authoredRawM.ece)
+        + "->" + String.valueOf(authoredCalM.ece) + "; holdout_labs Brier " + String.valueOf(holdRawM.brier) + "->"
+        + String.valueOf(holdCalM.brier) + ", ECE " + String.valueOf(holdRawM.ece) + "->" + String.valueOf(holdCalM.ece)
+        + " (" + String.valueOf(labHoldPassed) + "/" + String.valueOf(labHoldCases.size()) + " exatos, F1=" + String.valueOf(labHoldF1) + ")\n"
+    report += "- Raciocinio (holdout deterministico 1/3, nao cego): casos=" + String.valueOf(rc.holdoutCases)
+        + " aprovados=" + String.valueOf(rc.holdoutPassed) + " P=" + String.valueOf(rc.holdoutPrecision())
+        + " R=" + String.valueOf(rc.holdoutRecall()) + " F1=" + String.valueOf(rc.holdoutF1()) + "\n"
+    report += "- Knowledge Base: casos=" + String.valueOf(kbN) + " Recall@3=" + String.valueOf(kbRecall)
+        + " MRR=" + String.valueOf(kbMrr) + " Top1=" + String.valueOf(kbTop) + "\n"
+    report += "- Aprendizagem ANTES (so positivos): accuracy=" + String.valueOf(metBefore.accuracy)
+        + " precision=" + String.valueOf(metBefore.precision) + " recall=" + String.valueOf(metBefore.recall)
+        + " F1=" + String.valueOf(metBefore.f1) + " FPR=" + String.valueOf(metBefore.fpr)
+        + " FNR=" + String.valueOf(metBefore.fnr) + " Brier=" + String.valueOf(metBefore.brier) + "\n"
+    report += "- Aprendizagem DEPOIS (com FP/feedback): accuracy=" + String.valueOf(metAfter.accuracy)
+        + " precision=" + String.valueOf(metAfter.precision) + " recall=" + String.valueOf(metAfter.recall)
+        + " F1=" + String.valueOf(metAfter.f1) + " FPR=" + String.valueOf(metAfter.fpr)
+        + " FNR=" + String.valueOf(metAfter.fnr) + " Brier=" + String.valueOf(metAfter.brier) + "\n"
+    report += "- Aprendizagem holdout_labs (split holdout independente; n=" + String.valueOf(labPolicyPos.size() + labPolicyNeg.size())
+        + "): F1 antes=" + String.valueOf(labPolBefore.f1) + " depois=" + String.valueOf(labPolAfter.f1)
+        + " Brier antes=" + String.valueOf(labPolBefore.brier) + " depois=" + String.valueOf(labPolAfter.brier) + "\n"
+    report += "- Politica (holdout interno dapos treino): eval_accuracy=" + String.valueOf(polAfter.evalAccuracy)
+        + " eval_brier=" + String.valueOf(polAfter.evalBrier) + " n=" + String.valueOf(polAfter.evalCount)
+        + " versao=" + String.valueOf(polAfter.version) + " rollbacks=" + String.valueOf(polAfter.rollbacks) + "\n"
+    report += "- Memoria/isolamento: " + String.valueOf(memPassed) + "/" + String.valueOf(memChecks) + " verificacoes OK\n"
+    report += "- Secret Intelligence (avaliacao): casos=" + String.valueOf(sc.cases) + " aprovados=" + String.valueOf(sc.passed)
+        + " precision=" + String.valueOf(sc.precision()) + " recall=" + String.valueOf(sc.recall()) + " F1=" + String.valueOf(sc.f1())
+        + " redacao_ok=" + String.valueOf(sc.redactionOk) + "/" + String.valueOf(sc.redactionChecks)
+        + " material_publico/placeholders nao viram segredo\n"
+    if (hasPrev) {
+        report += "- Comparacao com avaliacao anterior (" + prevStamp + "): dF1_raciocinio=" + String.valueOf(dReasF1)
+            + " dTop1_KB=" + String.valueOf(dKbTop1) + " dF1_aprendizagem=" + String.valueOf(dLearnF1)
+            + " dBrier_aprendizagem=" + String.valueOf(dLearnBrier) + " regressao=" + secBool(regression) + "\n"
+    } else {
+        report += "- Comparacao com avaliacao anterior: sem avaliacao anterior (primeiro registro)\n"
+    }
+    report += "\n## Calibracao de confianca (risco: issue vs benigno; limiar 0.5)\n\n"
+    report += "| Faixa | n | conf_media | acerto | gap |\n|---|---:|---:|---:|---:|\n"
+    for (var bin in calBins) {
+        report += "| " + String.valueOf(bin.lower) + "-" + String.valueOf(bin.upper) + " | " + String.valueOf(bin.count)
+            + " | " + String.valueOf(bin.meanConfidence) + " | " + String.valueOf(bin.accuracy) + " | " + String.valueOf(bin.gap) + " |\n"
+    }
+    report += "- Brier(risco)=" + String.valueOf(calMetrics.brier) + " ECE=" + String.valueOf(calMetrics.ece)
+        + " accuracy(risco)=" + String.valueOf(calMetrics.accuracy) + " P=" + String.valueOf(calMetrics.precision)
+        + " R=" + String.valueOf(calMetrics.recall) + " F1=" + String.valueOf(calMetrics.f1)
+        + " abstencao=" + String.valueOf(calMetrics.abstentionRate) + "\n"
+    report += "\n## Metricas e calibracao por classe\n\n" + rc.classReport()
+    report += "\n## Laboratorios locais (sem rede; nao executados automaticamente)\n\n"
+    for (var lab in labs) {
+        report += "- " + lab + "\n"
+    }
+    report += "\n## Criterios qualitativos\n\n"
+    report += "- Nenhuma hipotese e promovida a CONFIRMED pelo Reasoning; confirmacao exige evidencia+reproducao.\n"
+    report += "- A avaliacao de politica usa conjunto de teste separado do treino; o modelo do usuario nao e alterado.\n"
+    report += "- O holdout de raciocinio e um subconjunto deterministico (cada 3o caso) do conjunto autoral: nao e teste cego.\n"
+    report += "- O conjunto e pequeno e autoral: serve como regressao e comparacao entre ciclos, nao como prova de generalizacao ampla.\n"
+    report += "\n## Casos derivados de laboratorios (holdout independente; detalhe)\n\n"
+    for (var hdl in labHoldDetails) {
+        report += hdl + "\n"
+    }
+    if (labCalMismatches.size() > 0) {
+        report += "\n### Divergencias no split de calibracao (auditoria; nao usadas no holdout)\n\n"
+        for (var cmg in labCalMismatches) {
+            report += cmg + "\n"
+        }
+    }
+    report += "\n## Casos de raciocinio (autoral; detalhe)\n\n"
+    for (var dl in rc.details) {
+        report += dl + "\n"
+    }
+    report += "\n## Knowledge Base (detalhe)\n\n"
+    for (var kc in kbCases) {
+        var h2 = kb.search(kc.query, "", 5)
+        var rank2 = -1
+        var j2 = 0
+        while (j2 < h2.size()) {
+            if (h2[j2].chunk.docId == kc.expectedDoc) {
+                rank2 = j2 + 1
+                break
+            }
+            j2 = j2 + 1
+        }
+        report += "- " + kc.query + " -> esperado=" + kc.expectedDoc + " rank=" + String.valueOf(rank2)
+            + " top1=" + secRPick(h2.size() > 0, h2[0].chunk.docId, "-") + "\n"
+    }
+
+    var prevField = "null"
+    if (hasPrev) {
+        prevField = "\"" + secJsonEscape(prevStamp) + "\""
+    }
+    var json = "{\"ok\":true,\"timestamp\":\"" + secJsonEscape(stamp) + "\",\"reasoning\":{\"cases\":" + String.valueOf(rc.cases)
+        + ",\"passed\":" + String.valueOf(rc.passed) + ",\"benign_cases\":" + String.valueOf(rc.benignCases)
+        + ",\"abstained\":" + String.valueOf(rc.abstained) + ",\"tp\":" + String.valueOf(rc.tp)
+        + ",\"fp\":" + String.valueOf(rc.fp) + ",\"fnCount\":" + String.valueOf(rc.fnCount)
+        + ",\"precision\":" + String.valueOf(rp) + ",\"recall\":" + String.valueOf(rr) + ",\"f1\":" + String.valueOf(rf)
+        + ",\"brier\":" + String.valueOf(rb) + ",\"ece\":" + String.valueOf(re)
+        + ",\"calibration_brier\":" + String.valueOf(calMetrics.brier) + ",\"calibration_ece\":" + String.valueOf(calMetrics.ece)
+        + ",\"coverage\":" + String.valueOf(calMetrics.coverage) + ",\"abstention_rate\":" + String.valueOf(calMetrics.abstentionRate)
+        + ",\"holdout\":{\"cases\":" + String.valueOf(rc.holdoutCases) + ",\"passed\":" + String.valueOf(rc.holdoutPassed)
+        + ",\"precision\":" + String.valueOf(rc.holdoutPrecision()) + ",\"recall\":" + String.valueOf(rc.holdoutRecall())
+        + ",\"f1\":" + String.valueOf(rc.holdoutF1()) + "},\"min_class_f1\":" + String.valueOf(rc.minClassF1())
+        + ",\"per_class\":" + rc.classJson() + ",\"reliability\":" + secCalBinJson(calBins)
+        + "},\"knowledge_base\":{\"cases\":" + String.valueOf(kbN) + ",\"recall_at_3\":" + String.valueOf(kbRecall)
+        + ",\"mrr\":" + String.valueOf(kbMrr) + ",\"top1\":" + String.valueOf(kbTop)
+        + "},\"learning\":{\"before\":{\"accuracy\":" + String.valueOf(metBefore.accuracy) + ",\"precision\":" + String.valueOf(metBefore.precision)
+        + ",\"recall\":" + String.valueOf(metBefore.recall) + ",\"f1\":" + String.valueOf(metBefore.f1)
+        + ",\"fpr\":" + String.valueOf(metBefore.fpr) + ",\"fnr\":" + String.valueOf(metBefore.fnr) + ",\"brier\":" + String.valueOf(metBefore.brier)
+        + "},\"after\":{\"accuracy\":" + String.valueOf(metAfter.accuracy) + ",\"precision\":" + String.valueOf(metAfter.precision)
+        + ",\"recall\":" + String.valueOf(metAfter.recall) + ",\"f1\":" + String.valueOf(metAfter.f1)
+        + ",\"fpr\":" + String.valueOf(metAfter.fpr) + ",\"fnr\":" + String.valueOf(metAfter.fnr) + ",\"brier\":" + String.valueOf(metAfter.brier)
+        + "},\"policy_holdout\":{\"accuracy\":" + String.valueOf(polAfter.evalAccuracy) + ",\"brier\":" + String.valueOf(polAfter.evalBrier)
+        + ",\"count\":" + String.valueOf(polAfter.evalCount) + ",\"version\":" + String.valueOf(polAfter.version)
+        + ",\"rollbacks\":" + String.valueOf(polAfter.rollbacks)
+        + ",\"examples\":" + String.valueOf(polAfter.exampleCount()) + "},\"lab_holdout\":{\"count\":" + String.valueOf(labPolicyPos.size() + labPolicyNeg.size())
+        + ",\"before\":{\"accuracy\":" + String.valueOf(labPolBefore.accuracy) + ",\"f1\":" + String.valueOf(labPolBefore.f1) + ",\"brier\":" + String.valueOf(labPolBefore.brier)
+        + ",\"precision\":" + String.valueOf(labPolBefore.precision) + ",\"recall\":" + String.valueOf(labPolBefore.recall) + "},\"after\":{\"accuracy\":"
+        + String.valueOf(labPolAfter.accuracy) + ",\"f1\":" + String.valueOf(labPolAfter.f1) + ",\"brier\":" + String.valueOf(labPolAfter.brier)
+        + ",\"precision\":" + String.valueOf(labPolAfter.precision) + ",\"recall\":" + String.valueOf(labPolAfter.recall) + "}}},\"memory\":{\"checks\":" + String.valueOf(memChecks)
+        + ",\"passed\":" + String.valueOf(memPassed) + "},\"secret_intel\":{\"cases\":" + String.valueOf(sc.cases)
+        + ",\"passed\":" + String.valueOf(sc.passed) + ",\"precision\":" + String.valueOf(sc.precision())
+        + ",\"recall\":" + String.valueOf(sc.recall()) + ",\"f1\":" + String.valueOf(sc.f1())
+        + ",\"redaction_checks\":" + String.valueOf(sc.redactionChecks) + ",\"redaction_ok\":" + String.valueOf(sc.redactionOk)
+        + "},\"calibration\":{\"method\":\"platt\",\"fit_split\":\"lab-calibration\",\"fit_cases\":" + String.valueOf(labCalPts.size())
+        + ",\"fit_positive\":" + String.valueOf(labCalPos) + ",\"fit_negative\":" + String.valueOf(labCalNeg) + ",\"fit_exact\":" + String.valueOf(labCalPredOk)
+        + ",\"platt_a\":" + String.valueOf(cal.a) + ",\"platt_b\":" + String.valueOf(cal.b) + ",\"leakage_free\":" + secBool(labLeakageFree)
+        + ",\"authored\":{\"raw_brier\":" + String.valueOf(authoredRawM.brier) + ",\"raw_ece\":" + String.valueOf(authoredRawM.ece)
+        + ",\"calibrated_brier\":" + String.valueOf(authoredCalM.brier) + ",\"calibrated_ece\":" + String.valueOf(authoredCalM.ece) + "}"
+        + ",\"lab_holdout\":{\"cases\":" + String.valueOf(labHoldCases.size()) + ",\"passed\":" + String.valueOf(labHoldPassed)
+        + ",\"positive\":" + String.valueOf(labHoldPos) + ",\"negative\":" + String.valueOf(labHoldNeg) + ",\"f1\":" + String.valueOf(labHoldF1)
+        + ",\"raw_brier\":" + String.valueOf(holdRawM.brier) + ",\"raw_ece\":" + String.valueOf(holdRawM.ece)
+        + ",\"calibrated_brier\":" + String.valueOf(holdCalM.brier) + ",\"calibrated_ece\":" + String.valueOf(holdCalM.ece) + "}"
+        + ",\"dataset_cases\":" + String.valueOf(secLabTrainingCases().size()) + ",\"splits\":" + labSplits + "},\"local_labs\":" + secJsonList(labs)
+        + ",\"comparison\":{\"previous_timestamp\":" + prevField + ",\"has_previous\":" + secBool(hasPrev)
+        + ",\"reasoning_f1_delta\":" + String.valueOf(dReasF1) + ",\"kb_top1_delta\":" + String.valueOf(dKbTop1)
+        + ",\"learning_f1_after_delta\":" + String.valueOf(dLearnF1)
+        + ",\"learning_brier_after_delta\":" + String.valueOf(dLearnBrier)
+        + ",\"regression\":" + secBool(regression) + "}}"
+
+    secWriteFile(home + "/security/reports/eval-latest.md", report)
+    secAppendFile(home + "/security/reports/eval-history.jsonl", json + "\n")
+
+    return SecurityEvaluationReport(stamp, rc.cases, rc.passed, rp, rr, rf, rb, re, kbN, kbRecall, kbMrr, kbTop,
+        metBefore.accuracy, metBefore.precision, metBefore.recall, metBefore.f1, metBefore.fpr, metBefore.fnr, metBefore.brier,
+        metAfter.accuracy, metAfter.precision, metAfter.recall, metAfter.f1, metAfter.fpr, metAfter.fnr, metAfter.brier,
+        memChecks, memPassed, report, json)
+}
+
+String securityEvaluationJson(SecurityEvaluationReport r) {
+    return r.json
+}
+
+String secLatestEvaluationJson(String home) {
+    var lines = secFileLines(home + "/security/reports/eval-history.jsonl")
+    if (lines.size() == 0) {
+        return ""
+    }
+    return lines[lines.size() - 1]
+}
+
+// Historico de avaliacoes persistidas (mais recentes por ultimo), sem
+// reexecutar nada e sem expor segredos (o JSON de avaliacao e sanitizado).
+String secEvaluationHistoryJson(String home, Int limit) {
+    var lines = secFileLines(home + "/security/reports/eval-history.jsonl")
+    if (lines.size() == 0) {
+        return "{\"ok\":true,\"available\":false,\"total\":0,\"items\":[]}"
+    }
+    if (limit <= 0) {
+        limit = 10
+    }
+    if (limit > 50) {
+        limit = 50
+    }
+    var start = lines.size() - limit
+    if (start < 0) {
+        start = 0
+    }
+    var items = ""
+    var i = start
+    while (i < lines.size()) {
+        if (items.length() > 0) {
+            items += ","
+        }
+        items += lines[i]
+        i = i + 1
+    }
+    return "{\"ok\":true,\"available\":true,\"total\":" + String.valueOf(lines.size())
+        + ",\"returned\":" + String.valueOf(lines.size() - start) + ",\"items\":[" + items + "]}"
+}
+
+test "security evaluation quality gates", "unit" {
+    var home = "/tmp/kofmind-eval-gate-" + String.valueOf(time.now())
+    Directory(home).createDirectories()
+    var r = secRunEvaluation(home)
+    assert(r.reasoningCases >= 50, "conjunto de raciocinio ampliado e balanceado")
+    assert(r.reasoningPassed >= 48 && r.reasoningF1 >= 0.9 && r.reasoningRecall >= 0.9, "qualidade do raciocinio")
+    assert(r.kbCases >= 55 && r.kbRecallAt3 >= 0.9 && r.kbMrr >= 0.9 && r.kbTop1 >= 0.9, "relevancia da Knowledge Base")
+    assert(r.learnAccuracyAfter > r.learnAccuracyBefore && r.learnF1After > r.learnF1Before, "aprendizagem melhora F1")
+    assert(r.learnBrierAfter < r.learnBrierBefore && r.learnFprAfter < r.learnFprBefore, "aprendizagem reduz Brier e FPR")
+    assert(r.memoryChecks >= 8 && r.memoryPassed == r.memoryChecks, "memoria e isolamento")
+    var md = secReadFile(home + "/security/reports/eval-latest.md")
+    assert(md.contains("Security Evaluation") && md.contains("Calibracao de confianca"), "relatorio gravado com calibracao")
+    assert(md.contains("Laboratorios locais") && md.contains("SKIP"), "labs locais ausentes registram SKIP")
+    assert(md.contains("holdout deterministico"), "holdout reportado")
+    assert(r.json.contains("\"secret_intel\":{\"cases\":10,\"passed\":10") && md.contains("redacao_ok="), "Secret Intelligence sem FP de chave publica/placeholders e sem vazamento")
+    assert(r.json.contains("\"calibration\":{\"method\":\"platt\"") && r.json.contains("\"leakage_free\":true"), "calibracao independente sem leakage")
+    assert(r.json.contains("\"lab_holdout\":{\"cases\":14") && r.json.contains("\"passed\":14"), "holdout derivado dos labs")
+    assert(secJsonRawDouble(r.json, "calibrated_ece") < secJsonRawDouble(r.json, "raw_ece"), "Platt reduz ECE autoral")
+    assert(secJsonRawDouble(r.json, "calibrated_brier") < secJsonRawDouble(r.json, "raw_brier"), "Platt reduz Brier autoral")
+    var json = secReadFile(home + "/security/reports/eval-history.jsonl")
+    assert(json.contains("\"reasoning\"") && json.contains("\"per_class\"") && json.contains("\"comparison\""), "historico JSONL gravado")
+    // segunda execução no mesmo home valida comparação histórica sem regressão
+    var r2 = secRunEvaluation(home)
+    assert(r2.json.contains("\"has_previous\":true") && r2.json.contains("\"regression\":false"), "comparacao historica sem regressao")
+    var hist = secEvaluationHistoryJson(home, 5)
+    assert(hist.contains("\"total\":2") && hist.contains("\"timestamp\"") && hist.contains("\"calibration\""), "historico de avaliacoes consultavel via API")
+}

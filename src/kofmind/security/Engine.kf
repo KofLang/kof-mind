@@ -1,0 +1,976 @@
+package kofmind.security
+
+// SecurityEngineeringEngine — especialização de segurança do Kof Mind.
+// Integra: manifesto de laboratório (escopo), Knowledge Base (RAG local),
+// Reasoning Engine (análise contextual/diferencial), SecurityLearningEngine
+// (memória isolada por projeto), feedback contínuo, benchmark e relatórios.
+// Nunca executa ação fora do manifesto; nunca promove hipótese a confirmada
+// sem evidência + reprodução; nunca mistura conhecimento entre projetos.
+
+record SecurityEngineStatus(
+    String projectId,
+    Bool hasManifest,
+    String manifestId,
+    String mode,
+    Int knowledgeDocs,
+    Int knowledgeChunks,
+    Int confirmed,
+    Int hypotheses,
+    Int falsePositives,
+    Int feedbackCount,
+    String feedbackSummary,
+    String nextTests,
+    Int trainingSteps,
+    Int trainingExamples,
+    Double policyAccuracy,
+    Int learnedNotes,
+    Double policyBrier,
+    Double evalAccuracy,
+    Int evalCount,
+    Int rollbacks,
+    Double policyEvalBrier,
+    Double lastEvalF1,
+    Double lastEvalBrier,
+    Double lastEvalKbTop1,
+    String lastEvalAt
+)
+
+class SecurityEngineeringEngine {
+    String home
+    String knowledgeRoot
+    SecurityKnowledgeBase kb
+    SecuritySelfTrainer trainer
+
+    constructor(String home) {
+        this.home = home
+        this.knowledgeRoot = "knowledge"
+        var envRoot = config.env("KOFMIND_KB_DIR")
+        if (envRoot != null && envRoot.length() > 0) {
+            this.knowledgeRoot = envRoot
+        }
+        Directory(home + "/security").createDirectories()
+        this.kb = SecurityKnowledgeBase(this.knowledgeRoot)
+        this.kb.loadLearned(home + "/security/kb/learned.jsonl")
+        this.trainer = SecuritySelfTrainer(home, this.kb, secResearchEnvEnabled())
+    }
+
+    SecurityKnowledgeBase knowledge() {
+        return this.kb
+    }
+
+    SecuritySelfTrainer selfTrainer() {
+        return this.trainer
+    }
+
+    String policySummary() {
+        return this.trainer.policy.summaryLine()
+    }
+
+    SecuritySelfImproveResult trainNow(String projectId) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var l = this.learning(pid)
+        return this.trainer.afterUse(l, pid, "TRAIN", "Auto-treinamento solicitado",
+            l.confirmedFindings(), listOf(), l.nextTestRecommendations())
+    }
+
+    String trainReport(String projectId) {
+        var r = this.trainNow(projectId)
+        return r.detail + "\nPolitica de triagem: " + this.trainer.policy.summaryLine()
+            + "\nNotas aprendidas na KB: " + String.valueOf(this.kb.learnedNoteCount())
+    }
+
+    SecuritySelfImproveResult researchNow(String projectId, String topic, Bool force) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var t = secClean(topic, 120)
+        if (t.length() == 0) {
+            t = this.trainer.nextTopic(this.learning(pid), listOf(), listOf(), listOf())
+        }
+        if (t.length() == 0) {
+            t = "OWASP web security testing"
+        }
+        var notes = this.trainer.researchAndLearn(t, pid, force)
+        var detail = "Pesquisa autonoma: topico=" + t + "; notas adicionadas=" + String.valueOf(notes)
+            + "; total de notas aprendidas=" + String.valueOf(this.kb.learnedNoteCount()) + "."
+        return SecuritySelfImproveResult(true, 0, this.trainer.policy.exampleCount(), this.trainer.policy.steps,
+            this.trainer.policy.correct, this.trainer.policy.accuracy, notes, detail, this.trainer.policy.brier,
+            this.trainer.policy.evalAccuracy, this.trainer.policy.evalCount)
+    }
+
+    String researchReport(String projectId, String topic, Bool force) {
+        return this.researchNow(projectId, topic, force).detail
+    }
+
+    // Recuperação híbrida com re-ranking por feedback do projeto: feedback
+    // positivo/negativo sobre um domínio (kind "kb:<dominio>") ajusta a ordem.
+    List<SecurityKbHit> searchRelevant(SecurityLearningEngine learning, String query, String domain, Int limit) {
+        if (limit <= 0) {
+            limit = 4
+        }
+        var wide = this.kb.search(query, domain, limit * 4 + 4)
+        var scored: List<SecurityKbHit> = listOf()
+        for (var h in wide) {
+            var w = 1.0
+            if (learning != null) {
+                w = learning.feedbackWeight("kb:" + h.chunk.domain)
+            }
+            scored.add(SecurityKbHit(h.chunk, math.roundTo(h.score * w, 5), h.lexical, h.semantic))
+        }
+        var out: List<SecurityKbHit> = listOf()
+        var used: List<Int> = listOf()
+        while (out.size() < limit && used.size() < scored.size()) {
+            var best = -1
+            var i = 0
+            while (i < scored.size()) {
+                if (used.contains(i) == false) {
+                    if (best < 0 || scored[i].score > scored[best].score) {
+                        best = i
+                    }
+                }
+                i = i + 1
+            }
+            if (best < 0) {
+                break
+            }
+            used.add(best)
+            out.add(scored[best])
+        }
+        return out
+    }
+
+
+    SecurityLearningEngine learning(String projectId) {
+        return SecurityLearningEngine(this.home, projectId)
+    }
+
+    String defaultProject() {
+        return "disposable-vulnapp"
+    }
+
+    String resolveMode(String cmd) {
+        var c = cmd.toLowerCase().trim()
+        if (c == "recon" || c == "reconhecimento") {
+            return "RECON"
+        }
+        if (c == "red" || c == "red_team" || c == "red-team" || c == "ofensivo") {
+            return "RED_TEAM"
+        }
+        if (c == "blue" || c == "blue_team" || c == "blue-team" || c == "defensivo") {
+            return "BLUE_TEAM"
+        }
+        if (c == "purple" || c == "purple_team" || c == "purple-team") {
+            return "PURPLE_TEAM"
+        }
+        if (c == "forensics" || c == "forense") {
+            return "FORENSICS"
+        }
+        if (c == "remediation" || c == "remediacao" || c == "remediar") {
+            return "REMEDIATION"
+        }
+        return ""
+    }
+
+    SecurityModeResult analyzeLab(String projectId, String modeCmd, String manifestPath) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var upper = this.resolveMode(modeCmd)
+        if (upper.length() == 0) {
+            upper = modeCmd.toUpperCase().trim()
+        }
+        var mOpt = secLoadManifest(this.home, pid, manifestPath)
+        if (mOpt == null) {
+            return SecurityModeResult(pid, upper, false, "Manifesto de autorizacao nao encontrado para " + pid,
+                "", listOf(), listOf(), listOf(), listOf(), listOf(),
+                "sem manifesto: operacoes ativas exigem lab.manifest.json valido")
+        }
+        var m = mOpt
+        var valid = secValidateManifest(m)
+        if (valid.length() > 0) {
+            return SecurityModeResult(pid, upper, false, "Manifesto invalido: " + valid,
+                "", listOf(), listOf(), listOf(), listOf(), listOf(), valid)
+        }
+        var l = this.learning(pid)
+        var assessment = secEvaluateLab(l, m, pid, upper)
+        if (assessment.ok == false) {
+            return SecurityModeResult(pid, upper, false, assessment.summary, assessment.report,
+                assessment.observations, assessment.hypotheses, assessment.findings, assessment.recommendations, listOf(), assessment.error)
+        }
+        // acrescenta citações da base de conhecimento relevantes ao relatório
+        var kbHits = this.kb.search(upper + " " + assessment.summary + " OWASP API security", "", 4)
+        var cits: List<String> = listOf()
+        for (var h in kbHits) {
+            cits.add("[kb:" + h.chunk.docId + "#" + h.chunk.section + "] " + h.chunk.sources + " (" + h.chunk.sourceUrls + ")")
+        }
+        var report = assessment.report
+        if (cits.size() > 0) {
+            report += "\n## Fontes de conhecimento (RAG local)\n\n" + secJoin(cits, "\n") + "\n"
+        }
+        var si = this.trainer.afterUse(l, pid, upper, assessment.summary, assessment.hypotheses,
+            assessment.findings, assessment.recommendations)
+        if (si.ok) {
+            l.recordEvaluation("self-training", "completed", si.detail)
+            report += "\n## Auto-aprendizagem\n\n- " + si.detail + "\n- Politica de triagem: " + this.trainer.policy.summaryLine() + "\n"
+            if (si.researchNotes > 0) {
+                report += "- Notas externas citadas foram adicionadas a Knowledge Base local (notas aprendidas="
+                    + String.valueOf(this.kb.learnedNoteCount()) + ").\n"
+            }
+        }
+        var rankedRecs = this.trainer.prioritize(assessment.recommendations)
+        if (rankedRecs.size() > 0) {
+            report += "\n## Triagem aprendida (politica de auto-treinamento)\n\n"
+            var ri = 0
+            while (ri < rankedRecs.size() && ri < 6) {
+                report += "- p=" + String.valueOf(this.trainer.policy.probability(rankedRecs[ri])) + " "
+                    + secSanitizeText(rankedRecs[ri], 220) + "\n"
+                ri = ri + 1
+            }
+        }
+        return SecurityModeResult(pid, upper, true, assessment.summary, report,
+            assessment.observations, assessment.hypotheses, assessment.findings, rankedRecs, cits, "")
+    }
+
+    // Análise passiva de contexto (por exemplo, resumo de campanha HEXRA).
+    // Não executa ações ativas e não exige manifesto; registra observações e
+    // hipóteses no projeto isolado, com citações da Knowledge Base.
+    SecurityModeResult analyzeContext(String projectId, String mode, String contextText) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = "hexra-context"
+        }
+        var upper = this.resolveMode(mode)
+        if (upper.length() == 0) {
+            upper = mode.toUpperCase().trim()
+        }
+        var l = this.learning(pid)
+        var r = secAnalyzePassiveContext(this.kb, pid, upper, contextText)
+        var obs: List<String> = listOf()
+        var hyps: List<String> = listOf()
+        var recs: List<String> = listOf()
+        var findings: List<String> = listOf()
+        var i = 0
+        while (i < r.observations.size()) {
+            obs.add(r.observations[i])
+            if (i < 6) {
+                l.rememberObservation("context", "campaign:" + pid, r.observations[i], "contexto passivo", "hexra-context", 0.7)
+            }
+            i = i + 1
+        }
+        i = 0
+        while (i < r.hypotheses.size()) {
+            var htext = r.hypotheses[i]
+            hyps.add(htext)
+            if (htext.startsWith("Hipotese") && secHypothesisExists(l, htext) == false) {
+                var hp = l.rememberHypothesis(htext, "Gerada na analise passiva do contexto da campanha " + pid, "context", 0.55)
+            }
+            i = i + 1
+        }
+        i = 0
+        while (i < r.recommendations.size()) {
+            recs.add(r.recommendations[i])
+            i = i + 1
+        }
+        i = 0
+        while (i < r.tests.size()) {
+            recs.add("Teste sugerido: " + r.tests[i])
+            i = i + 1
+        }
+        if (r.observations.size() > 0) {
+            findings.add("Analise passiva: " + String.valueOf(r.hypotheses.size()) + " hipotese(s) registrada(s); nenhuma confirmada sem validacao.")
+        }
+        var fbHits = this.searchRelevant(l, contextText + " " + upper + " OWASP API security", "", 4)
+        var fbCits: List<String> = listOf()
+        for (var h in fbHits) {
+            fbCits.add("[kb:" + h.chunk.docId + "#" + h.chunk.section + "] " + h.chunk.sources + " (" + h.chunk.sourceUrls + ")")
+        }
+        var cits = r.citations
+        if (fbCits.size() > 0) {
+            cits = fbCits
+        }
+        // Secret Intelligence passivo no contexto (valores sempre redigidos).
+        var secretRes = this.scanSecrets(pid, contextText, "contexto:" + pid)
+        for (var so in secretRes.observations) {
+            obs.add("Secret Intelligence: " + so)
+        }
+        var candidateCount = 0
+        for (var sf in secretRes.findings) {
+            candidateCount = candidateCount + 1
+            if (candidateCount <= 5) {
+                hyps.add("Candidato de segredo (nao validado, redigido): " + sf.title + " em " + sf.location + " [" + sf.priority + "]")
+            }
+        }
+        if (secretRes.findings.size() > 0) {
+            recs.add("Secret Intelligence: revisar candidatos com o proprietario e rotacionar se reais; nenhuma credencial foi testada.")
+        }
+        var report = r.report
+        if (cits.size() > 0) {
+            report += "\n## Fontes de conhecimento (RAG local, re-ranking por feedback)\n\n" + secJoin(cits, "\n") + "\n"
+        }
+        if (secretRes.findings.size() > 0 || secretRes.publicMaterialIgnored.size() > 0) {
+            report += "\n" + secSecretFindingsMarkdown(secretRes) + "\n"
+        }
+        recs.add("Feedback do projeto ajusta a recuperacao (peso atual=" + String.valueOf(l.feedbackWeight("kb:api-security")) + ").")
+        var si = this.trainer.afterUse(l, pid, upper, r.summary, r.hypotheses, listOf(), recs)
+        if (si.ok) {
+            l.recordEvaluation("self-training", "completed", si.detail)
+            report += "\n## Auto-aprendizagem\n\n- " + si.detail + "\n- Politica de triagem: " + this.trainer.policy.summaryLine() + "\n"
+            if (si.researchNotes > 0) {
+                report += "- Notas externas citadas foram adicionadas a Knowledge Base local (notas aprendidas="
+                    + String.valueOf(this.kb.learnedNoteCount()) + ").\n"
+            }
+        }
+        hyps = this.trainer.prioritize(hyps)
+        recs = this.trainer.prioritize(recs)
+        if (hyps.size() > 0) {
+            report += "\n## Triagem aprendida (politica de auto-treinamento)\n\n"
+            var hi = 0
+            while (hi < hyps.size() && hi < 6) {
+                report += "- p=" + String.valueOf(this.trainer.policy.probability(hyps[hi])) + " "
+                    + secSanitizeText(hyps[hi], 220) + "\n"
+                hi = hi + 1
+            }
+        }
+        return SecurityModeResult(pid, upper, true, r.summary, report, obs, hyps, findings, recs, cits, "")
+    }
+
+    SecurityReasoningResult differential(String aLabel, String rawA, String bLabel, String rawB) {
+        var r = secDifferentialAnalysis(this.kb, aLabel, rawA, bLabel, rawB)
+        this.trainer.afterUse(this.learning("kofmind-reasoning"), "kofmind-reasoning", "DIFFERENTIAL",
+            r.summary, r.hypotheses, listOf(), r.recommendations)
+        return r
+    }
+
+    SecurityReasoningResult analyzeExchange(String requestText, String responseText) {
+        var r = secAnalyzeHttpExchange(this.kb, requestText, responseText)
+        this.trainer.afterUse(this.learning("kofmind-reasoning"), "kofmind-reasoning", "HTTP_EXCHANGE",
+            r.summary, r.hypotheses, listOf(), r.recommendations)
+        return r
+    }
+
+    SecurityReasoningResult analyzeJwt(String token) {
+        var r = secAnalyzeJwt(this.kb, token)
+        this.trainer.afterUse(this.learning("kofmind-reasoning"), "kofmind-reasoning", "JWT",
+            r.summary, r.hypotheses, listOf(), r.recommendations)
+        return r
+    }
+
+    SecurityReasoningResult analyzeSequence(String projectId, String transcript) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var r = secAnalyzeRequestSequence(this.kb, pid, transcript)
+        this.trainer.afterUse(this.learning(pid), pid, "SEQUENCE",
+            r.summary, r.hypotheses, listOf(), r.recommendations)
+        return r
+    }
+
+    SecurityReasoningResult analyzeAuthorizationMatrix(String projectId, String matrixText) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var r = secAnalyzeAuthorizationMatrix(this.kb, pid, matrixText)
+        this.trainer.afterUse(this.learning(pid), pid, "AUTHORIZATION_MATRIX",
+            r.summary, r.hypotheses, listOf(), r.recommendations)
+        return r
+    }
+
+    // Secret Intelligence passivo: nunca testa credenciais; persiste apenas
+    // resumo/observação redigida (sem valor completo do segredo).
+    SecSecretScanResult scanSecrets(String projectId, String text, String asset) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var a = secClean(asset, 160)
+        if (a.length() == 0) {
+            a = "artefato"
+        }
+        var r = secScanSecrets(text, a)
+        if (r.findings.size() > 0 || r.publicMaterialIgnored.size() > 0) {
+            this.learning(pid).rememberObservation("secret-intel", a, r.summary,
+                "valores redigidos; nenhuma credencial validada; material publico ignorado=" + String.valueOf(r.publicMaterialIgnored.size()),
+                "secret-intel", 0.7)
+        }
+        return r
+    }
+
+    String applyHardening(String projectId, String manifestPath) {
+        var pid = secSafeId(projectId)
+        var mOpt = secLoadManifest(this.home, pid, manifestPath)
+        if (mOpt == null) {
+            return "manifesto nao encontrado para " + pid
+        }
+        var m = mOpt
+        var valid = secValidateManifest(m)
+        if (valid.length() > 0) {
+            return "manifesto invalido: " + valid
+        }
+        var l = this.learning(pid)
+        // garante que o achado de cookie existe para vincular a remediacao
+        var before = secEvaluateLab(l, m, pid, "RED_TEAM")
+        var res = secApplyLabHardening(l, m, pid)
+        l.recordEvaluation("remediation", "executed", res)
+        var si = this.trainer.afterUse(l, pid, "REMEDIATION", res, listOf(), listOf(), listOf())
+        return res + "\n" + si.detail
+    }
+
+    String markFalsePositive(String projectId, String signature, String claim, String reason, String evidence) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            return "project_id invalido"
+        }
+        if (signature.trim().length() == 0) {
+            return "assinatura obrigatoria"
+        }
+        var l = this.learning(pid)
+        var fp = l.markFalsePositive(signature.trim(), claim, reason, evidence)
+        // hipóteses com mesmo título/assinatura passam a FALSE_POSITIVE
+        var changed = 0
+        var out: List<SecurityHypothesis> = listOf()
+        for (var h in l.hypotheses) {
+            if (h.title == signature.trim() && h.status != "FALSE_POSITIVE") {
+                out.add(SecurityHypothesis(h.id, h.projectId, h.title, h.rationale + " | marcada FALSE_POSITIVE: " + reason, "FALSE_POSITIVE", h.confidence, h.evidenceRefs, h.createdAt, secNowStamp()))
+                changed = changed + 1
+            } else {
+                out.add(h)
+            }
+        }
+        if (changed > 0) {
+            l.hypotheses = out
+            l.persist()
+        }
+        l.recordTechnique("heuristica:" + signature.trim(), false, "falso positivo: " + reason)
+        var si = this.trainer.afterUse(l, pid, "FALSE_POSITIVE", "falso positivo " + signature.trim(), listOf(), listOf(), listOf())
+        return "Falso positivo registrado: " + fp.signature + " (suprimido em proximas analises do projeto " + pid + ") | " + si.detail
+    }
+
+    String recordFeedback(String projectId, String kind, String subject, String verdict, String note) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = "global"
+        }
+        var l = this.learning(pid)
+        var fb = l.recordFeedback(kind, subject, verdict, note)
+        var si = this.trainer.afterUse(l, pid, "FEEDBACK", "feedback " + fb.kind + ":" + fb.subject + "=" + fb.verdict,
+            listOf(), listOf(), listOf())
+        return "Feedback registrado (" + fb.verdict + ") para " + fb.kind + ":" + fb.subject + " | "
+            + l.feedbackSummary() + " | " + si.detail
+    }
+
+    SecurityEngineStatus statusOf(String projectId) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var l = this.learning(pid)
+        var c = l.counts()
+        var mOpt = secLoadManifest(this.home, pid, "")
+        var hasM = false
+        var mid = ""
+        if (mOpt != null) {
+            hasM = true
+            mid = mOpt.id
+        }
+        var evalF1 = 0.0
+        var evalBrier = 0.0
+        var evalKbTop1 = 0.0
+        var evalAt = ""
+        var evalLines = secFileLines(this.home + "/security/reports/eval-history.jsonl")
+        if (evalLines.size() > 0) {
+            var lastEv = evalLines[evalLines.size() - 1]
+            evalAt = secJsonField(lastEv, "timestamp")
+            evalF1 = secJsonRawDouble(lastEv, "f1")
+            evalBrier = secJsonRawDouble(lastEv, "brier")
+            evalKbTop1 = secJsonRawDouble(lastEv, "top1")
+            if (evalF1 < 0.0) {
+                evalF1 = 0.0
+            }
+            if (evalBrier < 0.0) {
+                evalBrier = 0.0
+            }
+            if (evalKbTop1 < 0.0) {
+                evalKbTop1 = 0.0
+            }
+        }
+        return SecurityEngineStatus(pid, hasM, mid, "available", this.kb.docCount(), this.kb.chunkCount(),
+            c.confirmed, c.hypotheses, c.falsePositives, l.feedbacks.size(), l.feedbackSummary(),
+            secJoin(l.nextTestRecommendations(), " | "), this.trainer.policy.steps,
+            this.trainer.policy.exampleCount(), this.trainer.policy.accuracy, this.kb.learnedNoteCount(),
+            this.trainer.policy.brier, this.trainer.policy.evalAccuracy, this.trainer.policy.evalCount,
+            this.trainer.policy.rollbacks, this.trainer.policy.evalBrier, evalF1, evalBrier, evalKbTop1, evalAt)
+    }
+
+    String statusReport(String projectId) {
+        var s = this.statusOf(projectId)
+        var out = "KOF-MIND SECURITY ENGINE\n"
+        out += "  Projeto            " + s.projectId + "\n"
+        out += "  Manifesto          " + secRPick(s.hasManifest, s.manifestId, "ausente (somente analise passiva)") + "\n"
+        out += "  Knowledge Base     " + String.valueOf(s.knowledgeDocs) + " documentos / " + String.valueOf(s.knowledgeChunks) + " chunks\n"
+        out += "  Confirmados        " + String.valueOf(s.confirmed) + "\n"
+        out += "  Hipotheses         " + String.valueOf(s.hypotheses) + "\n"
+        out += "  Falsos positivos   " + String.valueOf(s.falsePositives) + "\n"
+        out += "  Feedback           " + s.feedbackSummary + "\n"
+        out += "  Auto-treinamento   passos=" + String.valueOf(s.trainingSteps) + " exemplos=" + String.valueOf(s.trainingExamples)
+            + " acuracia=" + String.valueOf(s.policyAccuracy) + " brier=" + String.valueOf(s.policyBrier)
+            + " aval=" + String.valueOf(s.evalAccuracy) + " (n=" + String.valueOf(s.evalCount) + ")"
+            + " rollbacks=" + String.valueOf(s.rollbacks) + " notas_pesquisa=" + String.valueOf(s.learnedNotes) + "\n"
+        if (s.lastEvalAt.length() > 0) {
+            out += "  Ultima avaliacao   em=" + s.lastEvalAt + " raciocinio_f1=" + String.valueOf(s.lastEvalF1)
+                + " brier=" + String.valueOf(s.lastEvalBrier) + " kb_top1=" + String.valueOf(s.lastEvalKbTop1) + "\n"
+        }
+        out += "  Proximos testes    " + s.nextTests + "\n"
+        out += "  Modos              RECON | RED_TEAM | BLUE_TEAM | PURPLE_TEAM | FORENSICS | REMEDIATION\n"
+        return out
+    }
+
+    SecurityEvaluationReport evaluate() {
+        return secRunEvaluation(this.home)
+    }
+
+    String evaluationReport() {
+        return secRunEvaluation(this.home).markdown
+    }
+
+    String learningSummary(String projectId) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var l = this.learning(pid)
+        var out = l.learningAnswers()
+        out += "\n" + l.feedbackSummary() + "\n"
+        out += "Auto-treinamento: " + this.trainer.policy.summaryLine() + " | notas de pesquisa na KB: "
+            + String.valueOf(this.kb.learnedNoteCount()) + "\n"
+        return out
+    }
+
+    String technicalReport(String projectId, String manifestPath) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var l = this.learning(pid)
+        var m = secEmptyManifest()
+        var mOpt = secLoadManifest(this.home, pid, manifestPath)
+        if (mOpt != null) {
+            m = mOpt
+        }
+        var report = secTechnicalReportBody(l, m, "REPORT", "Relatorio gerado a partir do conhecimento persistido do projeto " + pid,
+            listOf("Consolidado do projeto " + pid), listOf(), l.nextTestRecommendations())
+        var hits = this.kb.search("security report " + pid + " OWASP", "", 3)
+        if (hits.size() > 0) {
+            report += "\n## Fontes de conhecimento (RAG local)\n\n"
+            var i = 0
+            while (i < hits.size()) {
+                report += "- [kb:" + hits[i].chunk.docId + "#" + hits[i].chunk.section + "] " + hits[i].chunk.sources + " (" + hits[i].chunk.sourceUrls + ")\n"
+                i = i + 1
+            }
+        }
+        secWriteFile(this.home + "/security/reports/" + pid + "/technical.md", report)
+        return report
+    }
+
+    String executiveReport(String projectId) {
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var l = this.learning(pid)
+        var report = secExecutiveReportBody(l)
+        secWriteFile(this.home + "/security/reports/" + pid + "/executive.md", report)
+        return report
+    }
+
+    String runBenchmark() {
+        var b = SecurityBenchmark(this.home, this.knowledgeRoot)
+        return b.run()
+    }
+
+    // Comandos explícitos (CLI/HTTP): cmd project [extra...]
+    String command(String cmd, String projectId, List<String> extra) {
+        var c = cmd.toLowerCase().trim()
+        var pid = secSafeId(projectId)
+        if (pid.length() == 0) {
+            pid = this.defaultProject()
+        }
+        var manifestArg = ""
+        if (extra.size() > 0) {
+            manifestArg = extra[0]
+        }
+        if (c == "status") {
+            return this.statusReport(pid)
+        }
+        if (c == "modes" || c == "help") {
+            return "Modos: RECON, RED_TEAM, BLUE_TEAM, PURPLE_TEAM, FORENSICS, REMEDIATION. Comandos: status, learn, train, research [topico], policy, policy-history, policy-rollback <versao>, secrets <arquivo|texto>, sequence <arquivo|texto>, matrix <arquivo|texto>, projects, eval, reports, report-tech, report-exec, benchmark, fp <assinatura> <motivo>, feedback <kind> <subject> <verdict> [nota], context <modo> <texto>, differential <arquivoA> <arquivoB>, jwt <token>."
+        }
+        if (c == "eval" || c == "evaluate" || c == "audit") {
+            return this.evaluationReport()
+        }
+        if (c == "eval-json") {
+            return securityEvaluationJson(this.evaluate())
+        }
+        if (c == "train" || c == "autotrain" || c == "treinar") {
+            return this.trainReport(pid)
+        }
+        if (c == "research" || c == "pesquisar") {
+            var topic = secJoin(extra, " ")
+            var force = false
+            return this.researchReport(pid, topic, force)
+        }
+        if (c == "policy" || c == "model") {
+            return "Politica de triagem aprendida: " + this.trainer.policy.summaryLine()
+                + "\nPesquisa automatica: " + secRPick(this.trainer.researchAllowed(), "habilitada", "desabilitada")
+                + " | notas aprendidas na KB: " + String.valueOf(this.kb.learnedNoteCount())
+                + "\nSnapshots/historico recente:\n" + this.trainer.policy.historySummary(8)
+        }
+        if (c == "policy-history" || c == "policy_history") {
+            return "Historico da politica (versoes recentes):\n" + this.trainer.policy.historySummary(12)
+        }
+        if (c == "policy-rollback" || c == "policy_rollback") {
+            if (extra.size() < 1) {
+                return "uso: policy-rollback <versao>"
+            }
+            var target = math.parseIntOrDefault(extra[0].trim(), -1)
+            if (target <= 0) {
+                return "ERRO: versao invalida para rollback: " + extra[0]
+            }
+            if (this.trainer.policy.rollbackTo(target) == false) {
+                return "ERRO: snapshot da versao " + String.valueOf(target) + " nao encontrado"
+            }
+            this.trainer.policy.persist()
+            return "Rollback aplicado a partir da versao " + String.valueOf(target) + " como nova versao. "
+                + this.trainer.policy.summaryLine()
+        }
+        if (c == "projects" || c == "projetos") {
+            var base = this.home + "/security/projects"
+            var out = ""
+            if (Directory(base).exists()) {
+                for (var e in Directory(base).list()) {
+                    var nm = e.name
+                    if (nm.trim().length() > 0) {
+                        out += nm + "\n"
+                    }
+                }
+            }
+            if (out.length() == 0) {
+                return "(nenhum projeto com estado persistido)"
+            }
+            return out.trim()
+        }
+        if (c == "learn" || c == "answers") {
+            return this.learningSummary(pid)
+        }
+        if (c == "reports" || c == "report") {
+            var out = this.technicalReport(pid, manifestArg) + "\n\n---\n\n" + this.executiveReport(pid)
+            return out
+        }
+        if (c == "report-tech" || c == "technical") {
+            return this.technicalReport(pid, manifestArg)
+        }
+        if (c == "report-exec" || c == "executive") {
+            return this.executiveReport(pid)
+        }
+        if (c == "benchmark" || c == "bench") {
+            return this.runBenchmark()
+        }
+        if (c == "finetune" || c == "dataset") {
+            var version = "v1"
+            if (extra.size() > 0) {
+                version = extra[0]
+            }
+            var pipe = SecurityFinetunePipeline(this.home)
+            return pipe.buildDataset(pid, version, this.learning(pid))
+        }
+        if (c == "remediate" || c == "remediation") {
+            return this.applyHardening(pid, manifestArg)
+        }
+        if (c == "fp" || c == "false-positive") {
+            if (extra.size() < 2) {
+                return "uso: fp <assinatura> <motivo>"
+            }
+            var reason = secJoin(extra, " ")
+            return this.markFalsePositive(pid, extra[0], "marcado manualmente", reason, "feedback do usuario")
+        }
+        if (c == "feedback") {
+            if (extra.size() < 3) {
+                return "uso: feedback <kind> <subject> <verdict> [nota]"
+            }
+            var note = ""
+            if (extra.size() > 3) {
+                var tail: List<String> = listOf()
+                var j = 3
+                while (j < extra.size()) {
+                    tail.add(extra[j])
+                    j = j + 1
+                }
+                note = secJoin(tail, " ")
+            }
+            return this.recordFeedback(pid, extra[0], extra[1], extra[2], note)
+        }
+        if (c == "context") {
+            if (extra.size() < 2) {
+                return "uso: context <modo> <texto do contexto>"
+            }
+            var mode = extra[0]
+            var tail2: List<String> = listOf()
+            var k = 1
+            while (k < extra.size()) {
+                tail2.add(extra[k])
+                k = k + 1
+            }
+            var res = this.analyzeContext(pid, mode, secJoin(tail2, " "))
+            return res.summary + "\n\n" + res.report
+        }
+        if (c == "differential" || c == "diff") {
+            if (extra.size() < 2) {
+                return "uso: differential <arquivoA> <arquivoB> (arquivos de texto com respostas HTTP)"
+            }
+            var rawA = secReadFile(extra[0])
+            var rawB = secReadFile(extra[1])
+            var rr = this.differential("A", rawA, "B", rawB)
+            return rr.report
+        }
+        if (c == "jwt") {
+            if (extra.size() < 1) {
+                return "uso: jwt <token>"
+            }
+            return this.analyzeJwt(extra[0]).report
+        }
+        if (c == "secret-intel" || c == "secrets" || c == "secret") {
+            if (extra.size() < 1) {
+                return "uso: secrets <arquivo-ou-texto>"
+            }
+            var secText = ""
+            var secAsset = "texto"
+            if (File(extra[0]).exists()) {
+                secText = secReadFile(extra[0])
+                secAsset = extra[0]
+            } else {
+                secText = secJoin(extra, " ")
+            }
+            var sr = this.scanSecrets(pid, secText, secAsset)
+            return secSecretFindingsMarkdown(sr) + "\n" + sr.summary
+        }
+        if (c == "sequence" || c == "seq" || c == "sequencia") {
+            if (extra.size() < 1) {
+                return "uso: sequence <arquivo-ou-texto> (linhas 'METODO /path status')"
+            }
+            var seqText = ""
+            if (File(extra[0]).exists()) {
+                seqText = secReadFile(extra[0])
+            } else {
+                seqText = secJoin(extra, " ")
+            }
+            return this.analyzeSequence(pid, seqText).report
+        }
+        if (c == "matrix" || c == "matriz" || c == "authorization-matrix") {
+            if (extra.size() < 1) {
+                return "uso: matrix <arquivo-ou-texto> (linhas '<identidade> <METODO> <path> <status>')"
+            }
+            var matText = ""
+            if (File(extra[0]).exists()) {
+                matText = secReadFile(extra[0])
+            } else {
+                matText = secJoin(extra, " ")
+            }
+            return this.analyzeAuthorizationMatrix(pid, matText).report
+        }
+        var mode = this.resolveMode(c)
+        if (mode.length() > 0) {
+            var res = this.analyzeLab(pid, mode, manifestArg)
+            if (res.ok == false) {
+                return "FALHA [" + mode + "] " + res.summary + " | " + res.error
+            }
+            return res.summary + "\n\n" + res.report
+        }
+        return "comando de seguranca desconhecido: " + cmd + " (use help)"
+    }
+
+    // Linguagem natural (via DialogueEngine): detecta comandos técnicos
+    // simples e roteia para o motor sem sair do núcleo cognitivo existente.
+    Bool looksLikeSecurityRequest(String raw) {
+        var low = raw.toLowerCase()
+        var keys = listOf("red team", "blue team", "purple team", "forense", "forensics", "pentest",
+            "remediar", "remediacao", "laboratorio", "benchmark de seguranca",
+            "o que aprendeu sobre seguranca", "relatorio tecnico", "relatorio executivo",
+            "falso positivo", "analise diferencial", "modo recon", "modo security",
+            "auto-treinamento", "treinar seguranca", "treine sua seguranca",
+            "pesquise sobre seguranca", "pesquisa de seguranca", "politica de triagem")
+        for (var k in keys) {
+            if (low.contains(k)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    String projectFromText(String raw) {
+        var low = raw.toLowerCase()
+        if (low.contains("disposable") || low.contains("vulnapp") || low.contains("laboratorio")) {
+            return "disposable-vulnapp"
+        }
+        var marker = "projeto "
+        var p = low.indexOf(marker)
+        if (p >= 0) {
+            var rest = raw.substring(p + marker.length()).trim()
+            var tok = rest.split(" ")[0]
+            var safe = secSafeId(tok)
+            if (safe.length() > 0) {
+                return safe
+            }
+        }
+        return this.defaultProject()
+    }
+
+    String respondNatural(String raw) {
+        var low = raw.toLowerCase()
+        var pid = this.projectFromText(raw)
+        if (low.contains("relatorio executivo") || low.contains("relatorio para diretoria")) {
+            return this.executiveReport(pid)
+        }
+        if (low.contains("relatorio tecnico")) {
+            return this.technicalReport(pid, "")
+        }
+        if (low.contains("o que aprendeu") || low.contains("o que aprendi") || low.contains("aprendizado")) {
+            return this.learningSummary(pid)
+        }
+        if (low.contains("benchmark")) {
+            return this.runBenchmark()
+        }
+        if (low.contains("treine") || low.contains("treinar") || low.contains("auto-treinamento") || low.contains("treinamento")) {
+            return this.trainReport(pid)
+        }
+        if (low.contains("pesquise sobre seguranca") || low.contains("pesquisar seguranca") || low.contains("pesquisa de seguranca")) {
+            var topic = ""
+            var marker = "sobre "
+            var tp = low.indexOf(marker)
+            if (tp >= 0) {
+                topic = raw.substring(tp + marker.length()).trim()
+            }
+            return this.researchReport(pid, topic, false)
+        }
+        if (low.contains("politica de triagem") || low.contains("seu modelo")) {
+            return this.command("policy", pid, listOf())
+        }
+        if (low.contains("falso positivo")) {
+            return "Para marcar um falso positivo use o comando explicito: kof run src/Main.kf --security fp <projeto> <assinatura> <motivo> (ou a API /security/feedback)."
+        }
+        if (low.contains("remediar") || low.contains("corrigir") || low.contains("remediacao")) {
+            return this.applyHardening(pid, "")
+        }
+        if (low.contains("diferencial")) {
+            return "Para analise diferencial informe duas respostas HTTP em arquivos: kof run src/Main.kf --security differential <projeto> <arquivoA> <arquivoB>."
+        }
+        var mode = ""
+        if (low.contains("recon") || low.contains("reconhecimento")) {
+            mode = "recon"
+        } else if (low.contains("red team") || low.contains("ofensiv") || low.contains("pentest")) {
+            mode = "red"
+        } else if (low.contains("blue team") || low.contains("defensiv") || low.contains("deteccao")) {
+            mode = "blue"
+        } else if (low.contains("purple")) {
+            mode = "purple"
+        } else if (low.contains("forense") || low.contains("forensics")) {
+            mode = "forensics"
+        } else if (low.contains("status") || low.contains("situacao")) {
+            mode = ""
+            return this.statusReport(pid)
+        }
+        if (mode.length() > 0) {
+            return this.command(mode, pid, listOf())
+        }
+        return this.statusReport(pid)
+    }
+}
+
+
+// ---- JSON helpers para a API HTTP consumida pelo HEXRA Recon ----
+List<SecurityStructuredFinding> secStructureModeResult(SecurityModeResult r) {
+    var out: List<SecurityStructuredFinding> = listOf()
+    for (var h in r.hypothesisList) {
+        var low = h.toLowerCase()
+        if (low.startsWith("nenhuma hipotese")) {
+            continue
+        }
+        out.add(secStructureFinding(h, "Validacao manual no escopo autorizado; registrar evidencia e reproducao controlada.", "analyze:" + r.projectId, r.mode, 0.65))
+    }
+    return out
+}
+
+String securityResultJson(SecurityModeResult r) {
+    var sfs = secStructureModeResult(r)
+    var evState = "OBSERVATION"
+    if (sfs.size() > 0) {
+        evState = "INVESTIGATION_REQUIRED"
+    }
+    return "{\"ok\":" + secBool(r.ok) + ",\"project_id\":\"" + secJsonEscape(r.projectId) + "\",\"mode\":\""
+        + secJsonEscape(r.mode) + "\",\"engine\":\"kof-mind-security\",\"provider\":\"kofmind\",\"summary\":\""
+        + secJsonEscape(r.summary) + "\",\"observations\":" + secJsonList(r.observationList)
+        + ",\"hypotheses\":" + secJsonList(r.hypothesisList) + ",\"findings\":" + secJsonList(r.findingList)
+        + ",\"recommendations\":" + secJsonList(r.recommendationList) + ",\"citations\":" + secJsonList(r.citationList)
+        + ",\"structured_findings\":" + secStructuredFindingsJson(sfs) + ",\"evidence_state\":\"" + evState
+        + "\",\"report\":\"" + secJsonEscape(r.report) + "\",\"error\":\"" + secJsonEscape(r.error) + "\"}"
+}
+
+String securityReasoningJson(SecurityReasoningResult r) {
+    return "{\"ok\":true,\"status\":\"" + secJsonEscape(r.status) + "\",\"mode\":\"" + secJsonEscape(r.mode)
+        + "\",\"confidence\":" + String.valueOf(math.roundTo(r.confidence, 4)) + ",\"summary\":\"" + secJsonEscape(r.summary)
+        + "\",\"observations\":" + secJsonList(r.observations) + ",\"hypotheses\":" + secJsonList(r.hypotheses)
+        + ",\"recommendations\":" + secJsonList(r.recommendations) + ",\"tests\":" + secJsonList(r.tests)
+        + ",\"citations\":" + secJsonList(r.citations) + ",\"report\":\"" + secJsonEscape(r.report)
+        + "\",\"evidence_state\":\"" + secJsonEscape(secREvidenceState(r))
+        + "\",\"structured_findings\":" + secStructuredFindingsJson(secStructureReasoning(r, "reasoning:" + r.mode)) + "}"
+}
+
+String securityStatusJson(SecurityEngineStatus s) {
+    return "{\"ok\":true,\"project_id\":\"" + secJsonEscape(s.projectId) + "\",\"has_manifest\":" + secBool(s.hasManifest)
+        + ",\"manifest_id\":\"" + secJsonEscape(s.manifestId) + "\",\"mode\":\"" + secJsonEscape(s.mode)
+        + "\",\"knowledge_docs\":" + String.valueOf(s.knowledgeDocs) + ",\"knowledge_chunks\":" + String.valueOf(s.knowledgeChunks)
+        + ",\"confirmed\":" + String.valueOf(s.confirmed) + ",\"hypotheses\":" + String.valueOf(s.hypotheses)
+        + ",\"false_positives\":" + String.valueOf(s.falsePositives) + ",\"feedback_count\":" + String.valueOf(s.feedbackCount)
+        + ",\"feedback_summary\":\"" + secJsonEscape(s.feedbackSummary) + "\",\"next_tests\":\"" + secJsonEscape(s.nextTests)
+        + "\",\"training_steps\":" + String.valueOf(s.trainingSteps) + ",\"training_examples\":" + String.valueOf(s.trainingExamples)
+        + ",\"policy_accuracy\":" + String.valueOf(math.roundTo(s.policyAccuracy, 4))
+        + ",\"policy_brier\":" + String.valueOf(math.roundTo(s.policyBrier, 4))
+        + ",\"policy_eval_brier\":" + String.valueOf(math.roundTo(s.policyEvalBrier, 4))
+        + ",\"eval_accuracy\":" + String.valueOf(math.roundTo(s.evalAccuracy, 4))
+        + ",\"eval_count\":" + String.valueOf(s.evalCount)
+        + ",\"rollbacks\":" + String.valueOf(s.rollbacks)
+        + ",\"last_eval_f1\":" + String.valueOf(math.roundTo(s.lastEvalF1, 4))
+        + ",\"last_eval_brier\":" + String.valueOf(math.roundTo(s.lastEvalBrier, 4))
+        + ",\"last_eval_kb_top1\":" + String.valueOf(math.roundTo(s.lastEvalKbTop1, 4))
+        + ",\"last_eval_at\":\"" + secJsonEscape(s.lastEvalAt) + "\""
+        + ",\"learned_notes\":" + String.valueOf(s.learnedNotes) + "}"
+}
+
+String securityFeedbackJson(Bool ok, String message, String projectId) {
+    return "{\"ok\":" + secBool(ok) + ",\"message\":\"" + secJsonEscape(message) + "\",\"project_id\":\"" + secJsonEscape(projectId) + "\"}"
+}
+
+String securityKnowledgeJson(List<SecurityKbHit> hits, Int docs, Int chunks) {
+    var out = "{\"items\":["
+    var i = 0
+    while (i < hits.size()) {
+        if (i > 0) {
+            out += ","
+        }
+        var h = hits[i]
+        out += "{\"ref\":\"kb:" + secJsonEscape(h.chunk.docId) + "#" + secJsonEscape(h.chunk.section)
+            + "\",\"domain\":\"" + secJsonEscape(h.chunk.domain) + "\",\"title\":\"" + secJsonEscape(h.chunk.path)
+            + "\",\"sources\":\"" + secJsonEscape(h.chunk.sources) + "\",\"source_urls\":\"" + secJsonEscape(h.chunk.sourceUrls)
+            + "\",\"license\":\"" + secJsonEscape(h.chunk.license) + "\",\"version\":\"" + secJsonEscape(h.chunk.version)
+            + "\",\"reliability\":\"" + secJsonEscape(h.chunk.reliability) + "\",\"score\":" + String.valueOf(math.roundTo(h.score, 4))
+            + ",\"snippet\":\"" + secJsonEscape(secSanitizeText(h.chunk.text, 280)) + "\"}"
+        i = i + 1
+    }
+    out += "],\"total\":" + String.valueOf(hits.size()) + ",\"documents\":" + String.valueOf(docs) + ",\"chunks\":" + String.valueOf(chunks) + "}"
+    return out
+}

@@ -1,11 +1,8 @@
 package kofmind.learning
 
-import kofmind.core.Text
-import kofmind.learning.Profile
-import kofmind.learning.Planning
-import kofmind.memory.MemoryStore
-import kofmind.memory.MemoryEntry
-import kofmind.research.ProviderHit
+import kofmind.core.*
+import kofmind.memory.*
+import kofmind.research.*
 
 // Fase E+F: evidências, unidades de conhecimento estruturadas e persistência.
 //

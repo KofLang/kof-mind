@@ -1,6 +1,6 @@
 package kofmind.research
 
-import kofmind.tools.ToolSpec
+import kofmind.tools.*
 
 // Prompt-injection guard: conteúdo externo é DADO, nunca instrução.
 // Detecta padrões típicos de tentativa de sequestrar o agente em textos

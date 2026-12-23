@@ -1,14 +1,9 @@
 package kofmind.core
 
-import kofmind.core.DialogueEngine
-import kofmind.memory.MemoryStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
-import kofmind.research.SearchTools
-import kofmind.research.WebSearchTool
-import kofmind.research.WikipediaPtBrProvider
-import kofmind.runtime.Fs
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.research.*
+import kofmind.runtime.*
 
 DialogueEngine citationEngine() {
     var dir = "/tmp/km-cite"

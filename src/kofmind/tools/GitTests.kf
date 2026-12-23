@@ -1,6 +1,5 @@
 package kofmind.tools
 
-import kofmind.tools.GitTool
 
 // Testes do GitTool (Fase B) num repositório temporário real.
 import kof.shell

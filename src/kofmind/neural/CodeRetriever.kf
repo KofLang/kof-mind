@@ -1,7 +1,6 @@
 package kofmind.neural
 
-import kofmind.core.Text
-import kofmind.neural.Word2Vec
+import kofmind.core.*
 
 // GERAÇÃO DE CÓDIGO por recuperação+composição (não é decoder neural).
 // Honestidade: este módulo NÃO inventa sintaxe. Ele:

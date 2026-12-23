@@ -1,0 +1,550 @@
+package kofmind.security
+
+// Knowledge Base Engine (kof.md + missão Offensive Security Intelligence):
+// separado da memória. Documentos locais versionados em knowledge/, com
+// metadados de fonte/licença/confiabilidade, chunking por seção, índice
+// invertido lexical + embedding local por hashing e busca híbrida com
+// citações. O conteúdo dos arquivos é resumo autoral com referências.
+
+record SecurityKnowledgeDoc(
+    String id,
+    String domain,
+    String path,
+    String title,
+    String sources,
+    String sourceUrls,
+    String license,
+    String version,
+    String indexedAt,
+    String reliability
+)
+
+record SecurityKnowledgeChunk(
+    String docId,
+    String domain,
+    String path,
+    String section,
+    String text,
+    String sources,
+    String sourceUrls,
+    String license,
+    String version,
+    String reliability
+)
+
+record SecurityKbHit(SecurityKnowledgeChunk chunk, Double score, Double lexical, Double semantic)
+
+Bool secKbStopword(String w) {
+    var stops = listOf("the", "and", "for", "with", "that", "this", "from", "para", "com", "uma", "dos", "das",
+        "por", "como", "mais", "que", "nao", "sao", "seu", "sua", "em", "no", "na", "os", "as", "de", "do", "da",
+        "e", "o", "a", "ao", "ou", "se", "um", "uma", "sobre", "entre", "quando", "onde")
+    return stops.contains(w)
+}
+
+List<String> secKbTokens(String text) {
+    var out: List<String> = listOf()
+    if (text == null) {
+        return out
+    }
+    var cur = ""
+    for (var ch in text.toLowerCase().toCharArray()) {
+        var code = ch as Int
+        var alnum = (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code >= 128
+        if (alnum) {
+            cur += String.valueOf(ch)
+        } else {
+            if (cur.length() >= 2 && secKbStopword(cur) == false && out.contains(cur) == false) {
+                out.add(cur)
+            }
+            cur = ""
+        }
+    }
+    if (cur.length() >= 2 && secKbStopword(cur) == false && out.contains(cur) == false) {
+        out.add(cur)
+    }
+    return out
+}
+
+// embedding local determinístico: 64 dimensões via hashing de tokens e
+// trigramas de caracteres (sem dependência externa nem download de modelo).
+List<Double> secKbEmbedding(String text) {
+    var dim = 64
+    var vec: List<Double> = listOf()
+    var i = 0
+    while (i < dim) {
+        vec.add(0.0)
+        i = i + 1
+    }
+    var tokens = secKbTokens(text)
+    for (var tok in tokens) {
+        var h = 7
+        for (var ch in tok.toCharArray()) {
+            h = (h * 31 + (ch as Int)) % 1000003
+        }
+        var idx = h % dim
+        var sign = 1.0
+        if ((h / dim) % 2 == 1) {
+            sign = -1.0
+        }
+        vec.set(idx, vec.get(idx) + sign)
+        if (tok.length() >= 4) {
+            var chars = tok.toCharArray()
+            var j = 0
+            while (j + 2 < chars.length) {
+                var th = 13
+                th = (th * 37 + (chars[j] as Int)) % 1000003
+                th = (th * 37 + (chars[j + 1] as Int)) % 1000003
+                th = (th * 37 + (chars[j + 2] as Int)) % 1000003
+                var tidx = th % dim
+                var tsign = 1.0
+                if ((th / dim) % 2 == 1) {
+                    tsign = -1.0
+                }
+                vec.set(tidx, vec.get(tidx) + 0.35 * tsign)
+                j = j + 1
+            }
+        }
+    }
+    var norm = 0.0
+    for (var v in vec) {
+        norm = norm + v * v
+    }
+    if (norm > 0.0) {
+        var root = math.sqrt(norm)
+        var k = 0
+        while (k < dim) {
+            vec.set(k, vec.get(k) / root)
+            k = k + 1
+        }
+    }
+    return vec
+}
+
+Double secKbCosine(List<Double> a, List<Double> b) {
+    if (a.size() != b.size() || a.size() == 0) {
+        return 0.0
+    }
+    var dot = 0.0
+    var i = 0
+    while (i < a.size()) {
+        dot = dot + a[i] * b[i]
+        i = i + 1
+    }
+    return dot
+}
+
+Double secKbLexical(String query, String text) {
+    var qt = secKbTokens(query)
+    if (qt.size() == 0) {
+        return 0.0
+    }
+    var low = text.toLowerCase()
+    var hits = 0
+    for (var t in qt) {
+        if (low.contains(t)) {
+            hits = hits + 1
+        }
+    }
+    return hits * 1.0 / qt.size()
+}
+
+Int secKbCountOccurrences(String hay, String needle) {
+    if (hay == null || needle == null || needle.length() == 0) {
+        return 0
+    }
+    var c = 0
+    var from = 0
+    while (from < hay.length()) {
+        var p = hay.indexOf(needle, from)
+        if (p < 0) {
+            break
+        }
+        c = c + 1
+        from = p + needle.length()
+    }
+    return c
+}
+
+class SecurityKnowledgeBase {
+    String root
+    List<SecurityKnowledgeDoc> docs
+    List<SecurityKnowledgeChunk> chunks
+    Int version
+    String learnedPath
+    Int learnedNotes
+    Int learnedDocs
+    List<String> learnedHashes
+
+    constructor(String root) {
+        this.root = root
+        this.docs = listOf()
+        this.chunks = listOf()
+        this.version = 0
+        this.learnedPath = ""
+        this.learnedNotes = 0
+        this.learnedDocs = 0
+        this.learnedHashes = listOf()
+        this.load()
+    }
+
+    String contentFingerprint(String text) {
+        var norm = secJoin(secKbTokens(text.toLowerCase()), " ")
+        if (norm.length() == 0) {
+            return ""
+        }
+        return crypto.sha256(norm).substring(0, 16)
+    }
+
+    void load() {
+        this.docs = listOf()
+        this.chunks = listOf()
+        var indexPath = this.root + "/index.jsonl"
+        var lines = secFileLines(indexPath)
+        for (var line in lines) {
+            var d = SecurityKnowledgeDoc(
+                secJsonField(line, "id"),
+                secJsonField(line, "domain"),
+                secJsonField(line, "path"),
+                secJsonField(line, "title"),
+                secJsonField(line, "sources"),
+                secJsonField(line, "source_urls"),
+                secJsonField(line, "license"),
+                secJsonField(line, "version"),
+                secJsonField(line, "indexed_at"),
+                secJsonField(line, "reliability")
+            )
+            if (d.id.length() == 0 || d.path.length() == 0) {
+                continue
+            }
+            this.docs.add(d)
+            var raw = secReadFile(this.root + "/" + d.path)
+            if (raw.length() == 0) {
+                continue
+            }
+            // chunking por seções "## " (o título "# ..." fica no primeiro chunk)
+            var parts = raw.split("\n## ")
+            var idx = 0
+            while (idx < parts.length) {
+                var part = parts[idx]
+                var section = "visao-geral"
+                var body = part
+                if (idx > 0) {
+                    var nl = part.indexOf("\n")
+                    if (nl > 0) {
+                        section = part.substring(0, nl).trim()
+                        body = part.substring(nl + 1)
+                    } else {
+                        section = part.trim()
+                        body = ""
+                    }
+                }
+                var cleanBody = secSanitizeText(body, 1600)
+                if (cleanBody.length() > 0) {
+                    this.chunks.add(SecurityKnowledgeChunk(d.id, d.domain, d.path, secClean(section, 80),
+                        secSanitizeText(d.title + ". " + section + ". " + cleanBody, 1900), d.sources, d.sourceUrls,
+                        d.license, d.version, d.reliability))
+                }
+                idx = idx + 1
+            }
+        }
+        this.version = this.version + 1
+    }
+
+    Bool hasChunk(String docId, String section) {
+        for (var ch in this.chunks) {
+            if (ch.docId == docId && ch.section == section) {
+                return true
+            }
+        }
+        return false
+    }
+
+    Bool hasLearnedDoc(String docId) {
+        for (var d in this.docs) {
+            if (d.id == docId) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Carrega a KB aprendida (notas de pesquisa/síntese com citações) sem
+    // modificar os documentos curados. Formato JSONL com um chunk por linha.
+    void loadLearned(String path) {
+        this.learnedPath = path
+        var seen: List<String> = listOf()
+        for (var line in secFileLines(path)) {
+            var docId = secJsonField(line, "id")
+            var section = secJsonField(line, "section")
+            var title = secJsonField(line, "title")
+            var domain = secJsonField(line, "domain")
+            var text = secJsonField(line, "text")
+            var sources = secJsonField(line, "sources")
+            var sourceUrls = secJsonField(line, "source_urls")
+            var license = secJsonField(line, "license")
+            var version = secJsonField(line, "version")
+            var reliability = secJsonField(line, "reliability")
+            if (docId.length() == 0 || text.length() == 0) {
+                continue
+            }
+            if (section.length() == 0) {
+                section = "Resumo"
+            }
+            var key = docId + "#" + section
+            if (seen.contains(key) || this.hasChunk(docId, section)) {
+                continue
+            }
+            var fp = this.contentFingerprint(text)
+            if (fp.length() > 0 && this.learnedHashes.contains(fp)) {
+                continue
+            }
+            if (fp.length() > 0) {
+                this.learnedHashes.add(fp)
+            }
+            seen.add(key)
+            if (this.hasLearnedDoc(docId) == false) {
+                this.docs.add(SecurityKnowledgeDoc(docId, domain, "learned#" + docId, title, sources,
+                    sourceUrls, license, version, "learned", reliability))
+                this.learnedDocs = this.learnedDocs + 1
+            }
+            this.chunks.add(SecurityKnowledgeChunk(docId, domain, "learned#" + docId, secClean(section, 80),
+                secSanitizeText(title + ". " + section + ". " + text, 1900), sources, sourceUrls,
+                license, version, reliability))
+            this.learnedNotes = this.learnedNotes + 1
+        }
+    }
+
+    // Adiciona uma nota aprendida à memória e persiste em learned.jsonl.
+    // Retorna false quando já existe (deduplicação por docId+section).
+    Bool addLearnedNote(String docId, String domain, String title, String section, String text,
+            String sources, String sourceUrls, String license, String version, String reliability, String projectId) {
+        var id = secSafeId(docId)
+        if (id.length() == 0 || text == null || text.trim().length() == 0) {
+            return false
+        }
+        var sec = secClean(section, 80)
+        if (sec.length() == 0) {
+            sec = "Resumo"
+        }
+        if (this.hasChunk(id, sec)) {
+            return false
+        }
+        var cleanTitle = secSanitizeText(title, 200)
+        var cleanText = secSanitizeText(text, 1200)
+        var fpNew = this.contentFingerprint(cleanText)
+        if (fpNew.length() > 0 && this.learnedHashes.contains(fpNew)) {
+            return false
+        }
+        var cleanSources = secSanitizeText(sources, 160)
+        var cleanUrls = secSanitizeText(sourceUrls, 300)
+        var cleanLicense = secSanitizeText(license, 160)
+        var cleanVersion = secClean(version, 40)
+        var cleanRel = secClean(reliability, 20)
+        if (cleanTitle.length() == 0) {
+            cleanTitle = id
+        }
+        if (this.hasLearnedDoc(id) == false) {
+            this.docs.add(SecurityKnowledgeDoc(id, secClean(domain, 60), "learned#" + id, cleanTitle,
+                cleanSources, cleanUrls, cleanLicense, cleanVersion, "learned", cleanRel))
+            this.learnedDocs = this.learnedDocs + 1
+        }
+        this.chunks.add(SecurityKnowledgeChunk(id, secClean(domain, 60), "learned#" + id, sec,
+            secSanitizeText(cleanTitle + ". " + sec + ". " + cleanText, 1900), cleanSources, cleanUrls,
+            cleanLicense, cleanVersion, cleanRel))
+        this.learnedNotes = this.learnedNotes + 1
+        if (fpNew.length() > 0) {
+            this.learnedHashes.add(fpNew)
+        }
+        if (this.learnedPath.length() > 0) {
+            var line = "{\"id\":\"" + secJsonEscape(id) + "\",\"domain\":\"" + secJsonEscape(secClean(domain, 60))
+                + "\",\"title\":\"" + secJsonEscape(cleanTitle) + "\",\"section\":\"" + secJsonEscape(sec)
+                + "\",\"text\":\"" + secJsonEscape(cleanText) + "\",\"sources\":\"" + secJsonEscape(cleanSources)
+                + "\",\"source_urls\":\"" + secJsonEscape(cleanUrls) + "\",\"license\":\"" + secJsonEscape(cleanLicense)
+                + "\",\"version\":\"" + secJsonEscape(cleanVersion) + "\",\"reliability\":\"" + secJsonEscape(cleanRel)
+                + "\",\"hash\":\"" + secJsonEscape(fpNew) + "\",\"project\":\"" + secJsonEscape(secSafeId(projectId))
+                + "\",\"created_at\":\"" + secJsonEscape(secNowStamp()) + "\"}"
+            secAppendFile(this.learnedPath, line + "\n")
+        }
+        return true
+    }
+
+    Int learnedNoteCount() {
+        return this.learnedNotes
+    }
+
+    Int docCount() {
+        return this.docs.size()
+    }
+
+    Int chunkCount() {
+        return this.chunks.size()
+    }
+
+    // Similaridade lexical ponderada por IDF + frequência saturada + seção/título.
+    // Reduz o peso de termos comuns e valoriza termos raros/cobertos no título.
+    Double weightedLexical(String query, String text, String section) {
+        var qTokens = secKbTokens(query)
+        if (qTokens.size() == 0) {
+            return 0.0
+        }
+        var total = this.chunks.size()
+        if (total < 1) {
+            total = 1
+        }
+        var lowText = text.toLowerCase()
+        var lowSection = section.toLowerCase()
+        var titleArea = ""
+        if (lowText.length() > 220) {
+            titleArea = lowText.substring(0, 220)
+        } else {
+            titleArea = lowText
+        }
+        var wTotal = 0.0
+        var wHit = 0.0
+        var matched = 0
+        for (var qt in qTokens) {
+            var df = 0
+            for (var ch in this.chunks) {
+                if (ch.text.toLowerCase().contains(qt)) {
+                    df = df + 1
+                }
+            }
+            var idf = 1.0 + math.log(1.0 + total * 1.0 / (1.0 + df))
+            wTotal = wTotal + idf
+            var occ = secKbCountOccurrences(lowText, qt)
+            if (occ > 0) {
+                matched = matched + 1
+                var tf = 1.0 + math.min(0.6, (occ - 1) * 0.15)
+                var areaBonus = 0.0
+                if (lowSection.contains(qt)) {
+                    areaBonus = areaBonus + 0.35
+                }
+                if (titleArea.contains(qt)) {
+                    areaBonus = areaBonus + 0.20
+                }
+                wHit = wHit + idf * tf * (1.0 + areaBonus)
+            }
+        }
+        if (wTotal <= 0.0 || matched == 0) {
+            return 0.0
+        }
+        var coverage = matched * 1.0 / qTokens.size()
+        var raw = wHit / wTotal
+        // combina cobertura (penaliza termos ausentes) com peso de ocorrências
+        return math.roundTo(0.55 * coverage + 0.45 * math.min(1.6, raw), 5)
+    }
+
+    List<SecurityKbHit> search(String query, String domain, Int limit) {
+        var out: List<SecurityKbHit> = listOf()
+        if (limit <= 0) {
+            limit = 5
+        }
+        var qvec = secKbEmbedding(query)
+        var domainFilter = domain.toLowerCase().trim()
+        var candidateHits: List<SecurityKbHit> = listOf()
+        for (var ch in this.chunks) {
+            if (domainFilter.length() > 0 && ch.domain.toLowerCase() != domainFilter) {
+                continue
+            }
+            var fullText = ch.text + " " + ch.domain + " " + ch.path
+            var lex = this.weightedLexical(query, fullText, ch.section)
+            var oldLex = secKbLexical(query, ch.text + " " + ch.section)
+            if (lex < oldLex * 0.5) {
+                lex = oldLex * 0.5
+            }
+            var sem = secKbCosine(qvec, secKbEmbedding(ch.text))
+            var score = 0.62 * lex + 0.30 * sem
+            // Bônus por correspondência no path/domínio do documento (ex.:
+            // api-jwt para consulta JWT; api-bola-idor para BOLA/IDOR).
+            var pathLow = (ch.domain + " " + ch.path).toLowerCase()
+            var pathHits = 0
+            for (var qpt in secKbTokens(query)) {
+                if (pathLow.contains(qpt)) {
+                    pathHits = pathHits + 1
+                }
+            }
+            if (pathHits > 3) {
+                pathHits = 3
+            }
+            score = score + 0.07 * pathHits
+            // Ranking por confiabilidade da proveniência (metadado curado):
+            // high > medium > low; ausente permanece neutro.
+            var relLow = ch.reliability.toLowerCase()
+            if (relLow == "high") {
+                score = score + 0.06
+            } else if (relLow == "medium") {
+                score = score + 0.02
+            } else if (relLow == "low") {
+                score = score - 0.03
+            }
+            var qtrim = query.toLowerCase().trim()
+            if (qtrim.length() > 2) {
+                if (ch.section.toLowerCase().contains(qtrim)) {
+                    score = score + 0.15
+                }
+                if (ch.text.toLowerCase().contains(qtrim)) {
+                    score = score + 0.12
+                }
+            }
+            if (score > 0.03) {
+                candidateHits.add(SecurityKbHit(ch, score, lex, sem))
+            }
+        }
+        // seleção top-k determinística (manual; sem depender de Comparator)
+        var used: List<Int> = listOf()
+        while (out.size() < limit && used.size() < candidateHits.size()) {
+            var best = -1
+            var i = 0
+            while (i < candidateHits.size()) {
+                if (used.contains(i) == false) {
+                    if (best < 0 || candidateHits[i].score > candidateHits[best].score) {
+                        best = i
+                    }
+                }
+                i = i + 1
+            }
+            if (best < 0) {
+                break
+            }
+            used.add(best)
+            out.add(candidateHits[best])
+        }
+        return out
+    }
+
+    List<String> domains() {
+        var out: List<String> = listOf()
+        for (var d in this.docs) {
+            if (out.contains(d.domain) == false) {
+                out.add(d.domain)
+            }
+        }
+        return out
+    }
+
+    String citations(List<SecurityKbHit> hits) {
+        var out = ""
+        var i = 0
+        while (i < hits.size()) {
+            var h = hits[i]
+            out += "[kb:" + h.chunk.docId + "#" + h.chunk.section + "] " + h.chunk.sources + " (" + h.chunk.sourceUrls + ")\n"
+            i = i + 1
+        }
+        return out.trim()
+    }
+
+    String formatHits(List<SecurityKbHit> hits) {
+        var out = ""
+        var i = 0
+        while (i < hits.size()) {
+            var h = hits[i]
+            out += "- [" + h.chunk.domain + "/" + h.chunk.docId + "#" + h.chunk.section + "] score=" + String.valueOf(math.roundTo(h.score, 3))
+                + " — " + secSanitizeText(h.chunk.text, 260) + "\n"
+            i = i + 1
+        }
+        if (out.length() == 0) {
+            return "- nenhum conhecimento local relevante encontrado"
+        }
+        return out
+    }
+}

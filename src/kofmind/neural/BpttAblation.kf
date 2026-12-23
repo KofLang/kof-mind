@@ -1,8 +1,5 @@
 package kofmind.neural
 
-import kofmind.neural.IntentClassifier
-import kofmind.neural.Dataset
-import kofmind.neural.Split
 
 // Ablação controlada do G2: MESMO dataset, MESMA seed, MESMA divisão,
 // MESMOS hiperparâmetros. A ÚNICA variável é ligar/desligar o BPTT.

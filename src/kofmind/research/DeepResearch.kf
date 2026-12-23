@@ -1,8 +1,6 @@
 package kofmind.research
 
-import kofmind.core.Text
-import kofmind.research.Provider
-import kofmind.research.ProviderHit
+import kofmind.core.*
 
 // RACIOCÍNIO DE PESQUISA COM VERIFICAÇÃO
 //

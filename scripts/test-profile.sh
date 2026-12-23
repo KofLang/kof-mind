@@ -12,7 +12,16 @@
 #   live    -> --tag network
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-KOF="${KOF_BIN:-$HOME/Kof4j/bin/kof}"
+if [ -n "${KOF_BIN:-}" ]; then
+  KOF="$KOF_BIN"
+elif command -v kof >/dev/null 2>&1; then
+  KOF="$(command -v kof)"
+elif [ -x "$HOME/Kof4j/bin/kof" ]; then
+  KOF="$HOME/Kof4j/bin/kof"
+else
+  echo "kof não encontrado no PATH nem em ~/Kof4j/bin/kof (defina KOF_BIN)" >&2
+  exit 1
+fi
 PROFILE="${1:-offline}"
 cd "$ROOT"
 

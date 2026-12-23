@@ -1,12 +1,8 @@
 package kofmind.core
 
-import kofmind.core.DialogueEngine
-import kofmind.memory.MemoryStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
-import kofmind.tools.MemoryTool
-import kofmind.runtime.Fs
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.runtime.*
 
 DialogueEngine paraEngine(String d) {
     var dir = "/tmp/" + d

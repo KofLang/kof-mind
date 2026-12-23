@@ -1,13 +1,9 @@
 package kofmind.learning
 
-import kofmind.core.DialogueEngine
-import kofmind.core.KnowledgeCoverage
-import kofmind.memory.MemoryStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
-import kofmind.tools.MemoryTool
-import kofmind.runtime.Fs
+import kofmind.core.*
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.runtime.*
 
 // Fase 3 integrada: o motor responde com estado de abstenção honesto quando
 // não tem evidência, em vez de "Não entendi" mudo.

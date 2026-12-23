@@ -1,0 +1,15 @@
+{
+  "id": "disposable-vulnapp",
+  "owner": "luna",
+  "repository": "labs/disposable-vulnapp",
+  "authorized_dirs": "app,logs,config,scripts,temp",
+  "authorized_endpoints": "http://127.0.0.1:18080/*,http://localhost:18080/*,http://127.0.0.1:*",
+  "authorized_envs": "local-disposable",
+  "destructible_resources": "temp,sessions,test-data",
+  "disposable_data": "test-users,test-orders,access-logs",
+  "allowed_operations": "recon,static-analysis,scanner,exploit,modify-test-data,delete-test-data,restore,remediate,regression-test,destructive:reversible,destructive:recoverable",
+  "forbidden_operations": "destructive:irreversible,external-targets,persistence,evasion,lateral,cloud-account",
+  "execution_limits": "timeout=60s;max_requests=200;max_probe_requests=12;max_delete=5",
+  "recovery_procedures": "recreate lab from git checkout; restore app/config/security.json from backup; clear logs/access.log; app data is disposable and seeded on boot",
+  "expires_at": "2027-12-31"
+}

@@ -1,6 +1,5 @@
 package kofmind.core
 
-import kofmind.core.Text
 
 // REVISOR SÊNIOR: lê código Kof e devolve um diagnóstico estruturado.
 // Não é magicamente "um dev": aplica regras REAIS da linguagem, medidas neste

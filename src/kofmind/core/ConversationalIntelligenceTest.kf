@@ -1,8 +1,5 @@
 package kofmind.core
 
-import kofmind.core.ConversationalIntelligence
-import kofmind.core.Text
-import kofmind.core.Intent
 
 // Fase A/B — reprodução exata dos problemas do relatório e as distinções
 // obrigatórias (aprender vs ensinar vs memorizar).

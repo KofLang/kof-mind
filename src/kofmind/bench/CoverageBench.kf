@@ -1,16 +1,9 @@
 package kofmind.bench
 
-import kofmind.core.DialogueEngine
-import kofmind.core.ResponseDepth
-import kofmind.core.Coverage
-import kofmind.core.KnowledgeCoverage
-import kofmind.core.Text
-import kofmind.memory.MemoryStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
-import kofmind.tools.MemoryTool
-import kofmind.runtime.Fs
+import kofmind.core.*
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.runtime.*
 
 // B5 — benchmark de cobertura conversacional com RUBRICAS.
 //

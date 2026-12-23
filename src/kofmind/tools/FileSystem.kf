@@ -1,6 +1,5 @@
 package kofmind.tools
 
-import kofmind.tools.ToolSpec
 
 // Ferramenta de sistema de arquivos confinada a um root.
 // Segurança: o path resolvido precisa ficar DENTRO do root (normalize +

@@ -1,0 +1,334 @@
+package kofmind.security
+
+// Calibração de confiança específica de segurança.
+//
+// A confiança produzida pelo Reasoning Engine é uma estimativa heurística de
+// "merece investigação", derivada de sinais convergentes. Este módulo mede
+// honestamente essa confiança contra gabaritos (Brier, ECE, bins de
+// confiabilidade, abstenção) e permite calibrar por classe/faixa sem
+// transformar heurística em probabilidade cientificamente provada.
+//
+// O avaliador usa instâncias locais/temporárias; o histórico resumido é
+// persistido em <home>/security/reports/eval-history.jsonl (não altera a
+// política aprendida do usuário).
+
+record SecCalPoint(
+    String label,
+    Double confidence,
+    Bool correct,            // outcome observado para Brier/ECE (true = evento presente)
+    Bool predictedPositive,
+    Bool expectedPositive
+)
+
+record SecCalMetrics(
+    Int n,
+    Int answered,
+    Double coverage,
+    Double accuracy,
+    Double precision,
+    Double recall,
+    Double f1,
+    Double brier,
+    Double ece,
+    Double meanConfidence,
+    Double abstentionRate
+)
+
+record SecReliabilityBin(
+    Double lower,
+    Double upper,
+    Int count,
+    Double meanConfidence,
+    Double accuracy,
+    Double gap
+)
+
+Double secCalBrier(List<SecCalPoint> pts) {
+    if (pts.size() == 0) {
+        return 0.0
+    }
+    var sum = 0.0
+    for (var p in pts) {
+        var correctVal = 0.0
+        if (p.correct) {
+            correctVal = 1.0
+        }
+        var d = p.confidence - correctVal
+        sum = sum + d * d
+    }
+    return math.roundTo(sum / (pts.size() * 1.0), 4)
+}
+
+Double secCalEce(List<SecCalPoint> pts, Int bins) {
+    if (pts.size() == 0 || bins <= 0) {
+        return 0.0
+    }
+    var total = 0.0
+    var b = 0
+    while (b < bins) {
+        var lo = b * 1.0 / bins
+        var hi = (b + 1) * 1.0 / bins
+        var cnt = 0
+        var confSum = 0.0
+        var correctSum = 0.0
+        for (var p in pts) {
+            var inside = p.confidence >= lo && p.confidence < hi
+            if (b == bins - 1 && p.confidence >= lo && p.confidence <= hi) {
+                inside = true
+            }
+            if (inside) {
+                cnt = cnt + 1
+                confSum = confSum + p.confidence
+                if (p.correct) {
+                    correctSum = correctSum + 1.0
+                }
+            }
+        }
+        if (cnt > 0) {
+            total = total + (cnt * 1.0 / pts.size()) * math.abs(confSum / cnt - correctSum / cnt)
+        }
+        b = b + 1
+    }
+    return math.roundTo(total, 4)
+}
+
+// Avalia decisão binária (classe presente/ausente) com abstenção por limiar:
+// responde/investiga quando confidence >= threshold; abaixo disso abstém.
+SecCalMetrics secCalEvaluate(List<SecCalPoint> pts, Double threshold) {
+    if (pts.size() == 0) {
+        return SecCalMetrics(0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    var answered = 0
+    var correct = 0
+    var tp = 0
+    var fp = 0
+    var fnCount = 0
+    var predSum = 0
+    var confSum = 0.0
+    var brierSum = 0.0
+    for (var p in pts) {
+        confSum = confSum + p.confidence
+        var predPos = p.confidence >= threshold
+        if (predPos) {
+            answered = answered + 1
+        }
+        if (predPos == p.expectedPositive) {
+            correct = correct + 1
+        }
+        if (predPos && p.expectedPositive) {
+            tp = tp + 1
+        } else if (predPos && p.expectedPositive == false) {
+            fp = fp + 1
+        } else if (predPos == false && p.expectedPositive) {
+            fnCount = fnCount + 1
+        }
+        var o = 0.0
+        if (p.expectedPositive) {
+            o = 1.0
+        }
+        var d = p.confidence - o
+        brierSum = brierSum + d * d
+        predSum = predSum + 1
+    }
+    var n = pts.size()
+    var prec = 0.0
+    if (tp + fp > 0) {
+        prec = tp * 1.0 / (tp + fp)
+    }
+    var rec = 0.0
+    if (tp + fnCount > 0) {
+        rec = tp * 1.0 / (tp + fnCount)
+    }
+    var f1 = 0.0
+    if (prec + rec > 0.0) {
+        f1 = 2.0 * prec * rec / (prec + rec)
+    }
+    return SecCalMetrics(n, answered, math.roundTo(answered * 1.0 / n, 4),
+        math.roundTo(correct * 1.0 / n, 4), math.roundTo(prec, 4), math.roundTo(rec, 4),
+        math.roundTo(f1, 4), math.roundTo(brierSum / n, 4), secCalEce(pts, 5),
+        math.roundTo(confSum / n, 4), math.roundTo((n - answered) * 1.0 / n, 4))
+}
+
+List<SecReliabilityBin> secCalReliabilityBins(List<SecCalPoint> pts, Int bins) {
+    var out: List<SecReliabilityBin> = listOf()
+    if (bins <= 0) {
+        bins = 5
+    }
+    var b = 0
+    while (b < bins) {
+        var lo = b * 1.0 / bins
+        var hi = (b + 1) * 1.0 / bins
+        var cnt = 0
+        var confSum = 0.0
+        var correctSum = 0.0
+        for (var p in pts) {
+            var inside = p.confidence >= lo && p.confidence < hi
+            if (b == bins - 1 && p.confidence >= lo && p.confidence <= hi) {
+                inside = true
+            }
+            if (inside) {
+                cnt = cnt + 1
+                confSum = confSum + p.confidence
+                if (p.correct) {
+                    correctSum = correctSum + 1.0
+                }
+            }
+        }
+        if (cnt > 0) {
+            var mc = confSum / cnt
+            var acc = correctSum / cnt
+            out.add(SecReliabilityBin(math.roundTo(lo, 2), math.roundTo(hi, 2), cnt,
+                math.roundTo(mc, 4), math.roundTo(acc, 4), math.roundTo(math.abs(mc - acc), 4)))
+        }
+        b = b + 1
+    }
+    return out
+}
+
+// Plafit (Platt scaling) para calibrar confiança bruta do Reasoning usando
+// dados de calibração INDEPENDENTES (ex.: labs reservados para calibração,
+// nunca o gabarito autoral nem o holdout de teste).
+Double secCalLogit(Double p) {
+    var c = p
+    if (c < 0.02) {
+        c = 0.02
+    }
+    if (c > 0.98) {
+        c = 0.98
+    }
+    return math.log(c / (1.0 - c))
+}
+
+Double secCalSigmoid(Double x) {
+    return 1.0 / (1.0 + math.exp(-x))
+}
+
+class SecCalibrator {
+    Double a
+    Double b
+    Int fittedN
+
+    constructor() {
+        this.a = 1.0
+        this.b = 0.0
+        this.fittedN = 0
+    }
+
+    void fit(List<SecCalPoint> pts, Double lr, Int steps) {
+        this.a = 1.0
+        this.b = 0.0
+        this.fittedN = 0
+        if (pts == null || pts.size() < 4) {
+            return
+        }
+        var n = pts.size() * 1.0
+        var step = 0
+        while (step < steps) {
+            var ga = 0.0
+            var gb = 0.0
+            for (var p in pts) {
+                var x = secCalLogit(p.confidence)
+                var pred = secCalSigmoid(this.a * x + this.b)
+                var y = 0.0
+                if (p.expectedPositive) {
+                    y = 1.0
+                }
+                var err = pred - y
+                ga = ga + err * x
+                gb = gb + err
+            }
+            ga = ga / n
+            gb = gb / n
+            // regularização leve em direção a a=1,b=0 para estabilidade
+            ga = ga + 0.002 * (this.a - 1.0)
+            gb = gb + 0.002 * this.b
+            this.a = this.a - lr * ga
+            this.b = this.b - lr * gb
+            if (this.a < 0.2) {
+                this.a = 0.2
+            }
+            if (this.a > 3.0) {
+                this.a = 3.0
+            }
+            if (this.b < -2.5) {
+                this.b = -2.5
+            }
+            if (this.b > 2.5) {
+                this.b = 2.5
+            }
+            step = step + 1
+        }
+        this.a = math.roundTo(this.a, 4)
+        this.b = math.roundTo(this.b, 4)
+        this.fittedN = pts.size()
+    }
+
+    Double calibrate(Double raw) {
+        var x = secCalLogit(raw)
+        return math.roundTo(secCalSigmoid(this.a * x + this.b), 4)
+    }
+
+    List<SecCalPoint> applyPoints(List<SecCalPoint> pts) {
+        var out: List<SecCalPoint> = listOf()
+        for (var p in pts) {
+            out.add(SecCalPoint(p.label, this.calibrate(p.confidence), p.correct, p.predictedPositive, p.expectedPositive))
+        }
+        return out
+    }
+}
+
+String secCalBinJson(List<SecReliabilityBin> bins) {
+    var out = "["
+    var i = 0
+    while (i < bins.size()) {
+        if (i > 0) {
+            out += ","
+        }
+        var b = bins[i]
+        out += "{\"lower\":" + String.valueOf(b.lower) + ",\"upper\":" + String.valueOf(b.upper)
+            + ",\"count\":" + String.valueOf(b.count) + ",\"mean_confidence\":" + String.valueOf(b.meanConfidence)
+            + ",\"accuracy\":" + String.valueOf(b.accuracy) + ",\"gap\":" + String.valueOf(b.gap) + "}"
+        i = i + 1
+    }
+    return out + "]"
+}
+
+test "calibracao de seguranca: brier e ece basicos", "unit" {
+    var pts: List<SecCalPoint> = listOf()
+    pts.add(SecCalPoint("x", 0.9, true, true, true))
+    pts.add(SecCalPoint("x", 0.1, false, false, false))
+    var b = secCalBrier(pts)
+    assert(b < 0.02, "brier baixo para confiancas corretas")
+    var bad: List<SecCalPoint> = listOf()
+    bad.add(SecCalPoint("x", 0.95, false, true, false))
+    bad.add(SecCalPoint("x", 0.95, false, true, false))
+    assert(secCalEce(bad, 5) > 0.5, "ECE detecta confianca alta sem acerto")
+}
+
+test "calibracao de seguranca: platt scaling em dados independentes", "unit" {
+    var pts: List<SecCalPoint> = listOf()
+    // conjunto sintetico de calibração: subconfiança em acertos e super em erros
+    pts.add(SecCalPoint("c", 0.62, true, true, true))
+    pts.add(SecCalPoint("c", 0.68, true, true, true))
+    pts.add(SecCalPoint("c", 0.72, true, true, true))
+    pts.add(SecCalPoint("c", 0.75, false, true, false))
+    pts.add(SecCalPoint("c", 0.15, false, false, false))
+    pts.add(SecCalPoint("c", 0.15, false, false, false))
+    var cal = SecCalibrator()
+    cal.fit(pts, 0.05, 400)
+    var rawM = secCalEvaluate(pts, 0.5)
+    var calM = secCalEvaluate(cal.applyPoints(pts), 0.5)
+    assert(cal.fittedN == pts.size(), "ajustado com N pontos")
+    assert(calM.brier < rawM.brier, "calibracao reduz Brier no conjunto de ajuste")
+    assert(cal.calibrate(0.7) >= 0.0 && cal.calibrate(0.7) <= 1.0, "probabilidade calibrada valida")
+}
+
+test "calibracao de seguranca: abstencao por limiar", "unit" {
+    var pts: List<SecCalPoint> = listOf()
+    pts.add(SecCalPoint("x", 0.8, true, true, true))
+    pts.add(SecCalPoint("x", 0.45, false, false, false))
+    pts.add(SecCalPoint("x", 0.3, false, false, false))
+    var m = secCalEvaluate(pts, 0.6)
+    assert(m.n == 3 && m.answered == 1, "somente um caso acima do limiar")
+    assert(m.abstentionRate == 0.6667, "taxa de abstencao medida")
+}

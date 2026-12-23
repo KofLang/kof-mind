@@ -1,5 +1,4 @@
 package kofmind.tools
-import kofmind.tools.ToolSpec
 
 // Tool Runtime (Fase A): contrato completo + validação tipada + permissão
 // verificada NO PONTO DE EXECUÇÃO + limite de saída + evidência + erro

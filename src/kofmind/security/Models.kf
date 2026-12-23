@@ -1,0 +1,211 @@
+package kofmind.security
+
+// Modelos da especialização de Segurança (kof.md): laboratório autorizado,
+// aprendizagem de segurança (observação -> hipótese -> evidência -> conclusão
+// -> conhecimento validado), vulnerabilidades, remediação, detecção,
+// recuperação e benchmark.
+
+record LabManifest(
+    String id,
+    String owner,
+    String repository,
+    String authorizedDirs,
+    String authorizedEndpoints,
+    String authorizedEnvs,
+    String destructibleResources,
+    String disposableData,
+    String allowedOperations,
+    String forbiddenOperations,
+    String executionLimits,
+    String recoveryProcedures,
+    String expiresAt
+)
+
+record SecurityObservation(
+    String id,
+    String projectId,
+    String kind,
+    String target,
+    String summary,
+    String evidence,
+    String source,
+    Double confidence,
+    String createdAt
+)
+
+record SecurityHypothesis(
+    String id,
+    String projectId,
+    String title,
+    String rationale,
+    String status,
+    Double confidence,
+    String evidenceRefs,
+    String createdAt,
+    String updatedAt
+)
+
+record KnownVulnerability(
+    String id,
+    String projectId,
+    String title,
+    String category,
+    String asset,
+    String location,
+    String prerequisites,
+    String hypothesis,
+    String evidence,
+    String reproducibility,
+    String impact,
+    String likelihood,
+    String severity,
+    String cvss,
+    String recommendation,
+    String fixStatus,
+    String regressionTest,
+    String state,
+    Double confidence,
+    String createdAt,
+    String updatedAt
+)
+
+record SecFalsePositive(
+    String id,
+    String projectId,
+    String signature,
+    String claim,
+    String reason,
+    String evidence,
+    String createdAt
+)
+
+record TechniqueStat(
+    String technique,
+    String scopeId,
+    Int attempts,
+    Int successes,
+    Int failures,
+    String lastOutcome,
+    Double confidence,
+    String updatedAt
+)
+
+record SecurityRemediation(
+    String id,
+    String projectId,
+    String vulnerabilityId,
+    String rootCause,
+    String changeSummary,
+    String testsRun,
+    String retestOutcome,
+    Bool validated,
+    String createdAt
+)
+
+record DetectionRule(
+    String id,
+    String projectId,
+    String vulnerabilityId,
+    String signals,
+    String logsExpected,
+    String logsObserved,
+    String gaps,
+    String rule,
+    Bool validated,
+    String createdAt
+)
+
+record RecoveryTest(
+    String id,
+    String projectId,
+    String resource,
+    String strategy,
+    String outcome,
+    Bool recoverable,
+    String notes,
+    String createdAt
+)
+
+record SecurityBenchmarkResult(
+    String id,
+    String projectId,
+    Int detected,
+    Int confirmed,
+    Int falsePositives,
+    Int suppressedFalsePositives,
+    Int assetsCovered,
+    Int assetsTotal,
+    Int fixesValidated,
+    Int regressions,
+    Int detectionRules,
+    Int logSignalsExpected,
+    Int logSignalsObserved,
+    Int knowledgeCount,
+    Int previousFindingsRecalled,
+    Int isolationViolations,
+    String notes,
+    String createdAt
+)
+
+record SecurityKnowledgeCounts(
+    Int observations,
+    Int hypotheses,
+    Int vulnerabilities,
+    Int confirmed,
+    Int falsePositives,
+    Int techniques,
+    Int remediations,
+    Int detections,
+    Int recoveries,
+    Int benchmarks,
+    Int evaluations
+)
+
+record SecurityFeedback(
+    String id,
+    String projectId,
+    String kind,
+    String subject,
+    String verdict,
+    String note,
+    String createdAt
+)
+
+record DestructiveDecision(
+    Bool allowed,
+    String classification,
+    String reason,
+    Bool requiresRecovery
+)
+
+record SecurityModeResult(
+    String projectId,
+    String mode,
+    Bool ok,
+    String summary,
+    String report,
+    List<String> observationList,
+    List<String> hypothesisList,
+    List<String> findingList,
+    List<String> recommendationList,
+    List<String> citationList,
+    String error
+)
+
+// Listas canônicas de operações e classificações de risco.
+List<String> secRiskClasses() {
+    return listOf("reversible", "recoverable", "irreversible", "out_of_scope")
+}
+
+List<String> secModes() {
+    return listOf("RECON", "RED_TEAM", "BLUE_TEAM", "PURPLE_TEAM", "FORENSICS", "REMEDIATION")
+}
+
+List<String> secStatesOfKnowledge() {
+    return listOf("OBSERVATION", "HYPOTHESIS", "EVIDENCE", "CONCLUSION", "VALIDATED_KNOWLEDGE")
+}
+
+List<String> secConclusionStates() {
+    return listOf("OBSERVATION", "POTENTIAL_ISSUE", "HYPOTHESIS", "INVESTIGATION_REQUIRED",
+        "VALIDATION_IN_PROGRESS", "CONFIRMED", "FALSE_POSITIVE", "INCONCLUSIVE")
+}

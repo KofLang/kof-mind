@@ -1,0 +1,11 @@
+{
+  "name": "disposable-vulnapp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Synthetic disposable lab for authorized Kof Mind security training",
+  "scripts": {
+    "start": "node app/server.js",
+    "verify": "node scripts/verify.js",
+    "legit": "node scripts/legit_test.js"
+  }
+}

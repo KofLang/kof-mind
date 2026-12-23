@@ -1,0 +1,532 @@
+package kofmind.security
+
+// Helpers determinísticos e serialização em texto (linhas com campos limpos).
+// O Kof Mind já usa JSON Lines na memória; aqui o formato é TSV com prefixo de
+// tipo (mais simples de ler e resistente a quebra de linha em evidência).
+
+String secClean(String s, Int maxLen) {
+    if (s == null) {
+        return ""
+    }
+    var out = ""
+    var count = 0
+    for (var ch in s.toCharArray()) {
+        if (count >= maxLen) {
+            break
+        }
+        var code = ch as Int
+        if (code == 9 || code == 10 || code == 13 || code == 124) {
+            out += " "
+        } else if (code >= 32) {
+            out += String.valueOf(ch)
+        }
+        count = count + 1
+    }
+    return out.trim()
+}
+
+String secSanitizeText(String s, Int maxLen) {
+    if (s == null) {
+        return ""
+    }
+    var out = ""
+    var count = 0
+    for (var ch in s.toCharArray()) {
+        if (count >= maxLen) {
+            break
+        }
+        var code = ch as Int
+        if (code == 13) {
+            // descarta CR; preserva LF para relatórios/contexto
+        } else if (code == 9) {
+            out += " "
+            count = count + 1
+        } else if (code >= 32 || code == 10) {
+            out += String.valueOf(ch)
+            count = count + 1
+        }
+    }
+    return out.trim()
+}
+
+String secLine(List<String> fields) {
+    var out = ""
+    var i = 0
+    while (i < fields.size()) {
+        if (i > 0) {
+            out += "|"
+        }
+        out += secClean(fields[i], 2000)
+        i = i + 1
+    }
+    return out
+}
+
+List<String> secFields(String line) {
+    var out: List<String> = listOf()
+    var cur = ""
+    for (var ch in line.toCharArray()) {
+        if (ch == '|') {
+            out.add(cur)
+            cur = ""
+        } else {
+            cur += String.valueOf(ch)
+        }
+    }
+    out.add(cur)
+    return out
+}
+
+String secField(List<String> parts, Int idx) {
+    if (idx < 0 || idx >= parts.size) {
+        return ""
+    }
+    return parts[idx]
+}
+
+Int secFieldInt(List<String> parts, Int idx) {
+    return math.parseIntOrDefault(secField(parts, idx), 0)
+}
+
+Double secFieldDouble(List<String> parts, Int idx) {
+    return math.parseDoubleOrDefault(secField(parts, idx), 0.0)
+}
+
+Bool secFieldBool(List<String> parts, Int idx) {
+    return secField(parts, idx) == "true"
+}
+
+String secBool(Bool b) {
+    if (b) {
+        return "true"
+    }
+    return "false"
+}
+
+String secToday() {
+    var t = time.todayIso()
+    if (t == null) {
+        return ""
+    }
+    return t
+}
+
+String secNowStamp() {
+    return String.valueOf(time.now())
+}
+
+String secNewId(String prefix) {
+    return prefix + "-" + String.valueOf(time.now()) + "-" + String.valueOf(random.int(100000))
+}
+
+List<String> secSplitCsv(String csv) {
+    var out: List<String> = listOf()
+    if (csv == null || csv.trim().length() == 0) {
+        return out
+    }
+    for (var part in csv.split(",")) {
+        var cleaned = part.trim()
+        if (cleaned.length() > 0) {
+            out.add(cleaned)
+        }
+    }
+    return out
+}
+
+Bool secCsvHas(String csv, String value) {
+    var want = value.toLowerCase().trim()
+    for (var item in secSplitCsv(csv)) {
+        if (item.toLowerCase().trim() == want) {
+            return true
+        }
+    }
+    return false
+}
+
+Bool secListHas(List<String> xs, String want) {
+    for (var x in xs) {
+        if (x == want) {
+            return true
+        }
+    }
+    return false
+}
+
+Bool secContainsIgnoreCase(String hay, String needle) {
+    if (hay == null || needle == null) {
+        return false
+    }
+    return hay.toLowerCase().contains(needle.toLowerCase())
+}
+
+String secJoin(List<String> xs, String sep) {
+    var out = ""
+    var i = 0
+    while (i < xs.size()) {
+        if (i > 0) {
+            out += sep
+        }
+        out += xs[i]
+        i = i + 1
+    }
+    return out
+}
+
+List<String> secUnique(List<String> xs) {
+    var out: List<String> = listOf()
+    for (var x in xs) {
+        if (x.length() > 0 && out.contains(x) == false) {
+            out.add(x)
+        }
+    }
+    return out
+}
+
+String secJsonEscape(String s) {
+    if (s == null) {
+        return ""
+    }
+    var out = ""
+    for (var ch in s.toCharArray()) {
+        var code = ch as Int
+        if (code == 34) {
+            out += "\\\""
+        } else if (code == 92) {
+            out += "\\\\"
+        } else if (code == 10) {
+            out += "\\n"
+        } else if (code == 13) {
+            out += "\\r"
+        } else if (code == 9) {
+            out += "\\t"
+        } else if (code >= 32) {
+            out += String.valueOf(ch)
+        }
+    }
+    return out
+}
+
+// Extrai um campo string de um JSON plano {"chave":"valor"} (aceita escapes
+// básicos). Usado pela API HTTP de segurança sem depender de parser externo.
+String secJsonField(String body, String key) {
+    if (body == null) {
+        return ""
+    }
+    var keyToken = "\"" + key + "\""
+    var kp = body.indexOf(keyToken)
+    if (kp < 0) {
+        return ""
+    }
+    var i = kp + keyToken.length()
+    var n = body.length()
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\n' || body.charAt(i) == '\r' || body.charAt(i) == '\t')) {
+        i = i + 1
+    }
+    if (i >= n || body.charAt(i) != ':') {
+        return ""
+    }
+    i = i + 1
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\n' || body.charAt(i) == '\r' || body.charAt(i) == '\t')) {
+        i = i + 1
+    }
+    if (i >= n || body.charAt(i) != '"') {
+        return ""
+    }
+    i = i + 1
+    var acc = ""
+    while (i < n) {
+        var ch = body.charAt(i)
+        if (ch == '\\' && i + 1 < n) {
+            var nx = body.charAt(i + 1)
+            if (nx == 'n') {
+                acc += "\n"
+            } else if (nx == 't') {
+                acc += "\t"
+            } else if (nx == 'r') {
+                acc += ""
+            } else if (nx == 'u') {
+                acc += "?"
+            } else {
+                acc += String.valueOf(nx)
+            }
+            i = i + 2
+        } else if (ch == '"') {
+            break
+        } else {
+            acc += String.valueOf(ch)
+            i = i + 1
+        }
+    }
+    return acc
+}
+
+String secJsonList(List<String> items) {
+    var out = "["
+    var i = 0
+    while (i < items.size()) {
+        if (i > 0) {
+            out += ","
+        }
+        out += "\"" + secJsonEscape(items[i]) + "\""
+        i = i + 1
+    }
+    return out + "]"
+}
+
+String secReadFile(String path) {
+    if (path == null || path.length() == 0) {
+        return ""
+    }
+    var f = File(path)
+    if (f.exists() == false) {
+        return ""
+    }
+    var raw = f.readText()
+    if (raw == null) {
+        return ""
+    }
+    return raw
+}
+
+Bool secWriteFile(String path, String content) {
+    var f = File(path)
+    var slash = path.lastIndexOf("/")
+    if (slash > 0) {
+        Directory(path.substring(0, slash)).createDirectories()
+    }
+    return f.writeText(content)
+}
+
+Bool secAppendFile(String path, String content) {
+    var slash = path.lastIndexOf("/")
+    if (slash > 0) {
+        Directory(path.substring(0, slash)).createDirectories()
+    }
+    return File(path).appendText(content)
+}
+
+List<String> secFileLines(String path) {
+    var out: List<String> = listOf()
+    var raw = secReadFile(path)
+    if (raw.length() == 0) {
+        return out
+    }
+    for (var ln in raw.split("\n")) {
+        if (ln.trim().length() > 0) {
+            out.add(ln)
+        }
+    }
+    return out
+}
+
+String secSafeId(String raw) {
+    if (raw == null) {
+        return ""
+    }
+    var out = ""
+    for (var ch in raw.trim().toLowerCase().toCharArray()) {
+        var code = ch as Int
+        var ok = (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code == 45 || code == 95
+        if (ok) {
+            out += String.valueOf(ch)
+        } else if (code == 32 || code == 46 || code == 47) {
+            if (out.endsWith("-") == false) {
+                out += "-"
+            }
+        }
+    }
+    while (out.startsWith("-")) {
+        out = out.substring(1)
+    }
+    while (out.endsWith("-")) {
+        out = out.substring(0, out.length() - 1)
+    }
+    return out
+}
+
+Bool secJsonBool(String body, String key) {
+    if (body == null) {
+        return false
+    }
+    var keyToken = "\"" + key + "\""
+    var p = body.indexOf(keyToken)
+    if (p < 0) {
+        return false
+    }
+    var i = p + keyToken.length()
+    var n = body.length()
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\n' || body.charAt(i) == '\r' || body.charAt(i) == '\t')) {
+        i = i + 1
+    }
+    if (i >= n || body.charAt(i) != ':') {
+        return false
+    }
+    i = i + 1
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\n' || body.charAt(i) == '\r' || body.charAt(i) == '\t')) {
+        i = i + 1
+    }
+    return i + 4 <= n && body.substring(i, i + 4) == "true"
+}
+
+// Lê um número JSON simples (inteiro, opcionalmente entre aspas) para
+// relatórios/histórico sem parser externo. Retorna -1 se ausente.
+Int secJsonRawNum(String body, String key) {
+    if (body == null) {
+        return -1
+    }
+    var token = "\"" + key + "\""
+    var p = body.indexOf(token)
+    if (p < 0) {
+        return -1
+    }
+    var i = p + token.length()
+    var n = body.length()
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\t' || body.charAt(i) == '\n' || body.charAt(i) == '\r')) {
+        i = i + 1
+    }
+    if (i >= n || body.charAt(i) != ':') {
+        return -1
+    }
+    i = i + 1
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\t' || body.charAt(i) == '\n' || body.charAt(i) == '\r')) {
+        i = i + 1
+    }
+    var quoted = false
+    if (i < n && body.charAt(i) == '"') {
+        quoted = true
+        i = i + 1
+    }
+    var start = i
+    if (i < n && body.charAt(i) == '-') {
+        i = i + 1
+    }
+    while (i < n) {
+        var code = body.charAt(i) as Int
+        if (code < 48 || code > 57) {
+            break
+        }
+        i = i + 1
+    }
+    if (i <= start) {
+        return -1
+    }
+    return math.parseIntOrDefault(body.substring(start, i), -1)
+}
+
+// Lê um número JSON decimal (ex.: "f1":0.91) para comparação histórica.
+Double secJsonRawDouble(String body, String key) {
+    if (body == null) {
+        return -1.0
+    }
+    var token = "\"" + key + "\""
+    var p = body.indexOf(token)
+    if (p < 0) {
+        return -1.0
+    }
+    var i = p + token.length()
+    var n = body.length()
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\t' || body.charAt(i) == '\n' || body.charAt(i) == '\r')) {
+        i = i + 1
+    }
+    if (i >= n || body.charAt(i) != ':') {
+        return -1.0
+    }
+    i = i + 1
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\t' || body.charAt(i) == '\n' || body.charAt(i) == '\r')) {
+        i = i + 1
+    }
+    if (i < n && body.charAt(i) == '"') {
+        i = i + 1
+    }
+    var start = i
+    if (i < n && body.charAt(i) == '-') {
+        i = i + 1
+    }
+    var seenDot = false
+    while (i < n) {
+        var code = body.charAt(i) as Int
+        var digit = code >= 48 && code <= 57
+        if (digit) {
+            i = i + 1
+        } else if (code == 46 && seenDot == false) {
+            seenDot = true
+            i = i + 1
+        } else {
+            break
+        }
+    }
+    if (i <= start) {
+        return -1.0
+    }
+    return math.parseDoubleOrDefault(body.substring(start, i), -1.0)
+}
+
+String secSnippet(String source, String needle, Int radius) {
+    if (source == null || needle == null || needle.length() == 0) {
+        return ""
+    }
+    var p = source.indexOf(needle)
+    if (p < 0) {
+        return ""
+    }
+    var start = p - radius
+    if (start < 0) {
+        start = 0
+    }
+    var end = p + needle.length() + radius
+    if (end > source.length()) {
+        end = source.length()
+    }
+    var raw = source.substring(start, end)
+    var out = ""
+    for (var ch in raw.toCharArray()) {
+        if (ch == '\n' || ch == '\r' || ch == '\t') {
+            out += " "
+        } else {
+            out += String.valueOf(ch)
+        }
+    }
+    return out.trim()
+}
+
+Int secCountLinesContaining(String text, String needle) {
+    if (text == null || needle == null || needle.length() == 0) {
+        return 0
+    }
+    var lowNeedle = needle.toLowerCase()
+    var count = 0
+    for (var line in text.split("\n")) {
+        if (line.toLowerCase().contains(lowNeedle)) {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+List<String> secExtractQuotedPaths(String source) {
+    var out: List<String> = listOf()
+    var markers = listOf("p === \"", "p === '")
+    for (var marker in markers) {
+        var from = 0
+        while (true) {
+            var p = source.indexOf(marker, from)
+            if (p < 0) {
+                break
+            }
+            var quote = marker.charAt(marker.length() - 1)
+            var start = p + marker.length()
+            var end = start
+            while (end < source.length() && source.charAt(end) != quote) {
+                end = end + 1
+            }
+            if (end > start) {
+                var path = source.substring(start, end)
+                if (out.contains(path) == false) {
+                    out.add(path)
+                }
+            }
+            from = end + 1
+        }
+    }
+    return out
+}

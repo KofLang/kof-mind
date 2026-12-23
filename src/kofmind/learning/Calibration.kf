@@ -1,6 +1,6 @@
 package kofmind.learning
 
-import kofmind.core.Text
+import kofmind.core.*
 
 // Fase 3 da missão Evolução de Conhecimento: CALIBRAÇÃO DE CONFIANÇA.
 //

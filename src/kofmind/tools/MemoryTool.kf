@@ -1,7 +1,6 @@
 package kofmind.tools
 
-import kofmind.memory.MemoryStore
-import kofmind.tools.ToolSpec
+import kofmind.memory.*
 
 // Ferramenta de memória: expõe o MemoryStore como tool para o agente.
 class MemoryTool implements MindTool {

@@ -1,15 +1,9 @@
 package kofmind.learning
 
-import kofmind.core.Text
-import kofmind.learning.Profile
-import kofmind.learning.Planning
-import kofmind.learning.Consolidation
-import kofmind.memory.MemoryStore
-import kofmind.research.Provider
-import kofmind.research.ProviderHit
-import kofmind.research.Safety
-import kofmind.learning.Evolution
-import kofmind.tools.Runtime
+import kofmind.core.*
+import kofmind.memory.*
+import kofmind.research.*
+import kofmind.tools.*
 
 // AutonomousLearningEngine: orquestra a aquisição de conhecimento por inteiro,
 // centrada no classificador de intenção e nas ferramentas existentes — sem LLM.

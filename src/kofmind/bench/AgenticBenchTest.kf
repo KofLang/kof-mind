@@ -1,6 +1,5 @@
 package kofmind.bench
 
-import kofmind.bench.AgenticBench
 
 // Teste da Fase H: benchmark real contra o repositório kof-mind.
 test "benchmark agentic: todas as tarefas reais passam", "unit" {

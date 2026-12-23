@@ -1,4 +1,4 @@
-import kofmind.cli.Main
+import kofmind.cli.*
 
 // Entrypoint do modulo. `kof run` exige o arquivo de entrada na raiz do
 // modulo (Kof4j#1227: subpacote nao roda como entrada, PKG004); o CLI vive

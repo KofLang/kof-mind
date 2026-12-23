@@ -1,7 +1,5 @@
 package kofmind.tools
 
-import kofmind.tools.Audit
-import kofmind.tools.ToolSpec
 
 // Ferramenta HTTP: GET/POST com timeout. Conteúdo externo é DATO —
 // nunca instrução (o planner trata output como observacao, nao comando).

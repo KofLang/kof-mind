@@ -1,12 +1,7 @@
 package kofmind.bench
 
-import kofmind.tools.CodeIndex
-import kofmind.tools.RepoFsTool
-import kofmind.tools.GitTool
-import kofmind.tools.EngineeringAgent
-import kofmind.memory.OpsMemory
-import kofmind.memory.EpisodeStore
-import kofmind.memory.MemoryStore
+import kofmind.tools.*
+import kofmind.memory.*
 
 // Benchmark de tarefas reais (Fase H) sobre o PRÓPRIO repositório kof-mind.
 // Nenhum caso artificial: são operações que o agente executa para trabalhar.

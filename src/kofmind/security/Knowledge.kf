@@ -1,0 +1,796 @@
+package kofmind.security
+
+// SecurityLearningEngine (kof.md §9): aprendizagem de segurança com memória
+// isolada por projeto, proveniência, estados explícitos e proteção contra
+// contaminação (observação != hipótese != evidência != conclusão != validado;
+// falso positivo nunca é promovido a conhecimento validado).
+
+String secKnowledgeLineObservation(SecurityObservation o) {
+    return "obs|" + secLine(listOf(o.id, o.projectId, o.kind, o.target, o.summary, o.evidence, o.source,
+        String.valueOf(o.confidence), o.createdAt))
+}
+
+String secKnowledgeLineHypothesis(SecurityHypothesis h) {
+    return "hyp|" + secLine(listOf(h.id, h.projectId, h.title, h.rationale, h.status, String.valueOf(h.confidence),
+        h.evidenceRefs, h.createdAt, h.updatedAt))
+}
+
+String secKnowledgeLineVuln(KnownVulnerability v) {
+    return "vuln|" + secLine(listOf(v.id, v.projectId, v.title, v.category, v.asset, v.location, v.prerequisites,
+        v.hypothesis, v.evidence, v.reproducibility, v.impact, v.likelihood, v.severity, v.cvss, v.recommendation,
+        v.fixStatus, v.regressionTest, v.state, String.valueOf(v.confidence), v.createdAt, v.updatedAt))
+}
+
+String secKnowledgeLineFalsePositive(SecFalsePositive f) {
+    return "fp|" + secLine(listOf(f.id, f.projectId, f.signature, f.claim, f.reason, f.evidence, f.createdAt))
+}
+
+String secKnowledgeLineTechnique(TechniqueStat t) {
+    return "tech|" + secLine(listOf(t.technique, t.scopeId, String.valueOf(t.attempts), String.valueOf(t.successes),
+        String.valueOf(t.failures), t.lastOutcome, String.valueOf(t.confidence), t.updatedAt))
+}
+
+String secKnowledgeLineRemediation(SecurityRemediation r) {
+    return "fix|" + secLine(listOf(r.id, r.projectId, r.vulnerabilityId, r.rootCause, r.changeSummary, r.testsRun,
+        r.retestOutcome, secBool(r.validated), r.createdAt))
+}
+
+String secKnowledgeLineDetection(DetectionRule d) {
+    return "det|" + secLine(listOf(d.id, d.projectId, d.vulnerabilityId, d.signals, d.logsExpected, d.logsObserved,
+        d.gaps, d.rule, secBool(d.validated), d.createdAt))
+}
+
+String secKnowledgeLineRecovery(RecoveryTest r) {
+    return "rec|" + secLine(listOf(r.id, r.projectId, r.resource, r.strategy, r.outcome, secBool(r.recoverable),
+        r.notes, r.createdAt))
+}
+
+String secKnowledgeLineBenchmark(SecurityBenchmarkResult b) {
+    return "bench|" + secLine(listOf(b.id, b.projectId, String.valueOf(b.detected), String.valueOf(b.confirmed),
+        String.valueOf(b.falsePositives), String.valueOf(b.suppressedFalsePositives),
+        String.valueOf(b.assetsCovered), String.valueOf(b.assetsTotal), String.valueOf(b.fixesValidated),
+        String.valueOf(b.regressions), String.valueOf(b.detectionRules),
+        String.valueOf(b.logSignalsExpected), String.valueOf(b.logSignalsObserved),
+        String.valueOf(b.knowledgeCount), String.valueOf(b.previousFindingsRecalled),
+        String.valueOf(b.isolationViolations), b.notes, b.createdAt))
+}
+
+String secKnowledgeLineFeedback(SecurityFeedback f) {
+    return "fb|" + secLine(listOf(f.id, f.projectId, f.kind, f.subject, f.verdict, f.note, f.createdAt))
+}
+
+String secKnowledgeLineEvaluation(String id, String projectId, String subject, String outcome, String summary, String createdAt) {
+    return "eval|" + secLine(listOf(id, projectId, subject, outcome, summary, createdAt))
+}
+
+// Similaridade de Jaccard entre tokens (deduplicação semântica simples e
+// determinística de observações reformuladas no mesmo alvo/kind).
+Double secObservationSimilarity(String a, String b) {
+    var ta = secKbTokens(a)
+    var tb = secKbTokens(b)
+    if (ta.size() == 0 || tb.size() == 0) {
+        return 0.0
+    }
+    var inter = 0
+    for (var t in ta) {
+        if (tb.contains(t)) {
+            inter = inter + 1
+        }
+    }
+    var unionN = ta.size() + tb.size() - inter
+    if (unionN <= 0) {
+        return 0.0
+    }
+    return inter * 1.0 / unionN
+}
+
+Int secHypTtlDays() {
+    var raw = config.env("KOFMIND_HYPOTHESIS_TTL_DAYS")
+    if (raw != null && raw.trim().length() > 0) {
+        var n = math.parseIntOrDefault(raw.trim(), 30)
+        if (n >= 1 && n <= 3650) {
+            return n
+        }
+    }
+    return 30
+}
+
+Double secHypothesisRecency(String createdAt) {
+    var ts = math.parseLongOrDefault(createdAt, 0L)
+    if (ts <= 0) {
+        return 1.0
+    }
+    var ageMs = time.now() - ts
+    if (ageMs <= 0) {
+        return 1.0
+    }
+    var ageDays = ageMs * 1.0 / 86400000.0
+    var halfLife = 14.0
+    var w = math.exp(-0.693147 * ageDays / halfLife)
+    if (w < 0.1) {
+        w = 0.1
+    }
+    if (w > 1.0) {
+        w = 1.0
+    }
+    return math.roundTo(w, 3)
+}
+
+class SecurityLearningEngine {
+    String home
+    String projectId
+    String filePath
+    List<SecurityObservation> observations
+    List<SecurityHypothesis> hypotheses
+    List<KnownVulnerability> vulnerabilities
+    List<SecFalsePositive> falsePositives
+    List<TechniqueStat> techniques
+    List<SecurityRemediation> remediations
+    List<DetectionRule> detections
+    List<RecoveryTest> recoveries
+    List<SecurityBenchmarkResult> benchmarks
+    List<String> evaluations
+    List<SecurityFeedback> feedbacks
+
+    constructor(String home, String projectId) {
+        this.home = home
+        this.projectId = secSafeId(projectId)
+        this.filePath = home + "/security/projects/" + this.projectId + "/knowledge.jsonl"
+        this.observations = listOf()
+        this.hypotheses = listOf()
+        this.vulnerabilities = listOf()
+        this.falsePositives = listOf()
+        this.techniques = listOf()
+        this.remediations = listOf()
+        this.detections = listOf()
+        this.recoveries = listOf()
+        this.benchmarks = listOf()
+        this.evaluations = listOf()
+        this.feedbacks = listOf()
+        this.load()
+    }
+
+    void load() {
+        this.observations = listOf()
+        this.hypotheses = listOf()
+        this.vulnerabilities = listOf()
+        this.falsePositives = listOf()
+        this.techniques = listOf()
+        this.remediations = listOf()
+        this.detections = listOf()
+        this.recoveries = listOf()
+        this.benchmarks = listOf()
+        this.evaluations = listOf()
+        this.feedbacks = listOf()
+        for (var line in secFileLines(this.filePath)) {
+            var cut = line.indexOf("|")
+            if (cut <= 0) {
+                continue
+            }
+            var kind = line.substring(0, cut)
+            var p = secFields(line.substring(cut + 1))
+            if (kind == "obs" && p.size() >= 9) {
+                this.observations.add(SecurityObservation(p[0], p[1], p[2], p[3], p[4], p[5], p[6], secFieldDouble(p, 7), p[8]))
+            } else if (kind == "hyp" && p.size() >= 9) {
+                this.hypotheses.add(SecurityHypothesis(p[0], p[1], p[2], p[3], p[4], secFieldDouble(p, 5), p[6], p[7], p[8]))
+            } else if (kind == "vuln" && p.size() >= 21) {
+                this.vulnerabilities.add(KnownVulnerability(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9],
+                    p[10], p[11], p[12], p[13], p[14], p[15], p[16], p[17], secFieldDouble(p, 18), p[19], p[20]))
+            } else if (kind == "fp" && p.size() >= 7) {
+                this.falsePositives.add(SecFalsePositive(p[0], p[1], p[2], p[3], p[4], p[5], p[6]))
+            } else if (kind == "tech" && p.size() >= 8) {
+                this.techniques.add(TechniqueStat(p[0], p[1], secFieldInt(p, 2), secFieldInt(p, 3), secFieldInt(p, 4), p[5], secFieldDouble(p, 6), p[7]))
+            } else if (kind == "fix" && p.size() >= 9) {
+                this.remediations.add(SecurityRemediation(p[0], p[1], p[2], p[3], p[4], p[5], p[6], secFieldBool(p, 7), p[8]))
+            } else if (kind == "det" && p.size() >= 10) {
+                this.detections.add(DetectionRule(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], secFieldBool(p, 8), p[9]))
+            } else if (kind == "rec" && p.size() >= 8) {
+                this.recoveries.add(RecoveryTest(p[0], p[1], p[2], p[3], p[4], secFieldBool(p, 5), p[6], p[7]))
+            } else if (kind == "bench" && p.size() >= 18) {
+                this.benchmarks.add(SecurityBenchmarkResult(p[0], p[1], secFieldInt(p, 2), secFieldInt(p, 3),
+                    secFieldInt(p, 4), secFieldInt(p, 5), secFieldInt(p, 6), secFieldInt(p, 7), secFieldInt(p, 8),
+                    secFieldInt(p, 9), secFieldInt(p, 10), secFieldInt(p, 11), secFieldInt(p, 12), secFieldInt(p, 13),
+                    secFieldInt(p, 14), secFieldInt(p, 15), p[16], p[17]))
+            } else if (kind == "eval" && p.size() >= 6) {
+                this.evaluations.add(secLine(listOf(p[0], p[1], p[2], p[3], p[4], p[5])))
+            } else if (kind == "fb" && p.size() >= 7) {
+                this.feedbacks.add(SecurityFeedback(p[0], p[1], p[2], p[3], p[4], p[5], p[6]))
+            }
+        }
+    }
+
+    void persist() {
+        var out = ""
+        for (var o in this.observations) {
+            out += secKnowledgeLineObservation(o) + "\n"
+        }
+        for (var h in this.hypotheses) {
+            out += secKnowledgeLineHypothesis(h) + "\n"
+        }
+        for (var v in this.vulnerabilities) {
+            out += secKnowledgeLineVuln(v) + "\n"
+        }
+        for (var f in this.falsePositives) {
+            out += secKnowledgeLineFalsePositive(f) + "\n"
+        }
+        for (var t in this.techniques) {
+            out += secKnowledgeLineTechnique(t) + "\n"
+        }
+        for (var r in this.remediations) {
+            out += secKnowledgeLineRemediation(r) + "\n"
+        }
+        for (var d in this.detections) {
+            out += secKnowledgeLineDetection(d) + "\n"
+        }
+        for (var r2 in this.recoveries) {
+            out += secKnowledgeLineRecovery(r2) + "\n"
+        }
+        for (var b in this.benchmarks) {
+            out += secKnowledgeLineBenchmark(b) + "\n"
+        }
+        for (var e in this.evaluations) {
+            out += "eval|" + e + "\n"
+        }
+        for (var fb in this.feedbacks) {
+            out += secKnowledgeLineFeedback(fb) + "\n"
+        }
+        secWriteFile(this.filePath, out)
+    }
+
+    // ---- registro de observações e hipóteses ----
+    // Deduplicação por (kind, target, summary): repetir a mesma análise não
+    // infla a memória com observações idênticas.
+    SecurityObservation rememberObservation(String kind, String target, String summary, String evidence, String source, Double confidence) {
+        var k = secClean(kind, 60)
+        var t = secClean(target, 200)
+        var sm = secSanitizeText(summary, 600)
+        for (var existing in this.observations) {
+            if (existing.kind == k && existing.target == t) {
+                if (existing.summary == sm) {
+                    return existing
+                }
+                if (secObservationSimilarity(existing.summary, sm) >= 0.82) {
+                    return existing
+                }
+            }
+        }
+        var o = SecurityObservation(secNewId("obs"), this.projectId, k, t,
+            sm, secSanitizeText(evidence, 1000), secClean(source, 120), confidence, secNowStamp())
+        this.observations.add(o)
+        this.persist()
+        return o
+    }
+
+    SecurityHypothesis rememberHypothesis(String title, String rationale, String evidenceRefs, Double confidence) {
+        var cleanTitle = secSanitizeText(title, 220)
+        var lowTitle = cleanTitle.toLowerCase()
+        // Deduplicação de hipótese no mesmo projeto: repetir a mesma análise
+        // não infla a fila de investigação; hipótese já marcada como falso
+        // positivo permanece suprimida.
+        for (var existing in this.hypotheses) {
+            if (existing.title.toLowerCase() == lowTitle) {
+                return existing
+            }
+        }
+        var now = secNowStamp()
+        var h = SecurityHypothesis(secNewId("hyp"), this.projectId, cleanTitle,
+            secSanitizeText(rationale, 800), "HYPOTHESIS", confidence, secSanitizeText(evidenceRefs, 300), now, now)
+        this.hypotheses.add(h)
+        this.persist()
+        return h
+    }
+
+    Bool updateHypothesis(String id, String status, String note) {
+        var found = false
+        var out: List<SecurityHypothesis> = listOf()
+        for (var h in this.hypotheses) {
+            if (h.id == id) {
+                found = true
+                var rationale = h.rationale
+                if (note != null && note.trim().length() > 0) {
+                    rationale = secSanitizeText(rationale + " | " + note, 900)
+                }
+                out.add(SecurityHypothesis(h.id, h.projectId, h.title, rationale, status, h.confidence, h.evidenceRefs, h.createdAt, secNowStamp()))
+            } else {
+                out.add(h)
+            }
+        }
+        if (found == false) {
+            return false
+        }
+        this.hypotheses = out
+        this.persist()
+        return true
+    }
+
+    // ---- vulnerabilidades: proposta -> confirmação com evidência ----
+    KnownVulnerability proposeVulnerability(String title, String category, String asset, String location,
+            String prerequisites, String hypothesis, String evidence, String reproducibility, String impact,
+            String likelihood, String severity, String cvss, String recommendation, Double confidence) {
+        var now = secNowStamp()
+        var v = KnownVulnerability(secNewId("vuln"), this.projectId, secSanitizeText(title, 220),
+            secClean(category, 80), secClean(asset, 200), secClean(location, 200), secSanitizeText(prerequisites, 400),
+            secSanitizeText(hypothesis, 600), secSanitizeText(evidence, 1400), secSanitizeText(reproducibility, 900),
+            secSanitizeText(impact, 500), secSanitizeText(likelihood, 120), secClean(severity, 40),
+            secClean(cvss, 20), secSanitizeText(recommendation, 800), "NOT_FIXED", "", "POTENTIAL_ISSUE",
+            confidence, now, now)
+        this.vulnerabilities.add(v)
+        this.persist()
+        return v
+    }
+
+    KnownVulnerability? findVulnerability(String id) {
+        for (var v in this.vulnerabilities) {
+            if (v.id == id) {
+                return v
+            }
+        }
+        return null
+    }
+
+    Bool confirmVulnerability(String id, String evidence, String reproducibility, Double confidence) {
+        if (evidence == null || evidence.trim().length() < 10 || reproducibility == null || reproducibility.trim().length() < 10) {
+            return false
+        }
+        if (confidence < 0.6) {
+            return false
+        }
+        var found = false
+        var matchedTitle = ""
+        var out: List<KnownVulnerability> = listOf()
+        for (var v in this.vulnerabilities) {
+            if (v.id == id) {
+                found = true
+                matchedTitle = v.title
+                var ev = secSanitizeText(evidence, 1600)
+                var rp = secSanitizeText(reproducibility, 900)
+                var mergedEv = v.evidence
+                if (mergedEv.length() > 0 && mergedEv.contains(ev) == false) {
+                    mergedEv = mergedEv + " | " + ev
+                } else if (mergedEv.length() == 0) {
+                    mergedEv = ev
+                }
+                out.add(KnownVulnerability(v.id, v.projectId, v.title, v.category, v.asset, v.location, v.prerequisites,
+                    v.hypothesis, mergedEv, rp, v.impact, v.likelihood, v.severity, v.cvss, v.recommendation,
+                    v.fixStatus, v.regressionTest, "CONFIRMED", confidence, v.createdAt, secNowStamp()))
+            } else {
+                out.add(v)
+            }
+        }
+        if (found == false) {
+            return false
+        }
+        this.vulnerabilities = out
+        if (matchedTitle.length() > 0) {
+            var hout: List<SecurityHypothesis> = listOf()
+            for (var h in this.hypotheses) {
+                if (h.title == matchedTitle && h.status != "FALSE_POSITIVE" && h.status != "SUPPORTED") {
+                    hout.add(SecurityHypothesis(h.id, h.projectId, h.title, h.rationale + " | suportada por confirmacao " + id,
+                        "SUPPORTED", h.confidence, h.evidenceRefs, h.createdAt, secNowStamp()))
+                } else {
+                    hout.add(h)
+                }
+            }
+            this.hypotheses = hout
+        }
+        this.rememberObservation("conclusion", id, "Vulnerabilidade confirmada com evidencia e reproducao: " + id, evidence, "security-learning", confidence)
+        this.persist()
+        return true
+    }
+
+    SecFalsePositive markFalsePositive(String signature, String claim, String reason, String evidence) {
+        var fp = SecFalsePositive(secNewId("fp"), this.projectId, secClean(signature, 200),
+            secSanitizeText(claim, 400), secSanitizeText(reason, 500), secSanitizeText(evidence, 500), secNowStamp())
+        this.falsePositives.add(fp)
+        // se havia um achado com esse id, ele passa a FALSE_POSITIVE (nunca validado)
+        var out: List<KnownVulnerability> = listOf()
+        for (var v in this.vulnerabilities) {
+            if (v.id == signature || (v.title + ":" + v.location) == signature) {
+                out.add(KnownVulnerability(v.id, v.projectId, v.title, v.category, v.asset, v.location, v.prerequisites,
+                    v.hypothesis, v.evidence, v.reproducibility, v.impact, v.likelihood, v.severity, v.cvss,
+                    v.recommendation, v.fixStatus, v.regressionTest, "FALSE_POSITIVE", v.confidence, v.createdAt, secNowStamp()))
+            } else {
+                out.add(v)
+            }
+        }
+        this.vulnerabilities = out
+        // resolve contradição de memória: hipótese com mesma assinatura/título
+        // do falso positivo passa a FALSE_POSITIVE (nunca validada).
+        var sigLow = secClean(signature, 200).toLowerCase()
+        var hyps: List<SecurityHypothesis> = listOf()
+        for (var h in this.hypotheses) {
+            if (h.id == signature || h.title.toLowerCase() == sigLow) {
+                hyps.add(SecurityHypothesis(h.id, h.projectId, h.title, h.rationale + " | FALSE_POSITIVE: " + secSanitizeText(reason, 300),
+                    "FALSE_POSITIVE", h.confidence, h.evidenceRefs, h.createdAt, secNowStamp()))
+            } else {
+                hyps.add(h)
+            }
+        }
+        this.hypotheses = hyps
+        this.persist()
+        return fp
+    }
+
+    Bool isSignatureSuppressed(String signature) {
+        for (var fp in this.falsePositives) {
+            if (fp.signature == signature) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // ---- técnicas: o que funcionou / não funcionou ----
+    TechniqueStat recordTechnique(String technique, Bool worked, String note) {
+        var now = secNowStamp()
+        var out: List<TechniqueStat> = listOf()
+        var found = false
+        var succ2 = 0
+        var fail2 = 0
+        var attempts2 = 1
+        var conf2 = 0.5
+        var label2 = "failure"
+        if (worked) {
+            label2 = "success"
+        }
+        for (var t in this.techniques) {
+            if (t.technique == technique) {
+                found = true
+                succ2 = t.successes
+                fail2 = t.failures
+                if (worked) {
+                    succ2 = succ2 + 1
+                } else {
+                    fail2 = fail2 + 1
+                }
+                attempts2 = t.attempts + 1
+                conf2 = math.roundTo(succ2 * 1.0 / attempts2, 4)
+                out.add(TechniqueStat(technique, this.projectId, attempts2, succ2, fail2, label2, conf2, now))
+            } else {
+                out.add(t)
+            }
+        }
+        if (found == false) {
+            if (worked) {
+                succ2 = 1
+            } else {
+                fail2 = 1
+            }
+            attempts2 = 1
+            conf2 = math.roundTo(succ2 * 1.0 / attempts2, 4)
+            out.add(TechniqueStat(technique, this.projectId, attempts2, succ2, fail2, label2, conf2, now))
+        }
+        this.techniques = out
+        var noteTxt = ""
+        if (note != null) {
+            noteTxt = note
+        }
+        this.rememberObservation("technique", technique, "Tecnica " + technique + " resultado=" + label2 + " nota=" + noteTxt, noteTxt, "security-learning", conf2)
+        this.persist()
+        return TechniqueStat(technique, this.projectId, attempts2, succ2, fail2, label2, conf2, now)
+    }
+
+    Double techniqueConfidence(String technique) {
+        for (var t in this.techniques) {
+            if (t.technique == technique) {
+                return t.confidence
+            }
+        }
+        return 0.5
+    }
+
+    // ---- remediação: só validada após reteste demonstrar bloqueio ----
+    SecurityRemediation recordRemediation(String vulnId, String rootCause, String changeSummary, String testsRun, String retestOutcome) {
+        var validated = false
+        var low = retestOutcome.toLowerCase()
+        if (testsRun.trim().length() > 0 && (low.contains("blocked") || low.contains("fixed") || low.contains("eliminated")
+            || low.contains("no longer") || low.contains("bloqueado") || low.contains("corrigido"))) {
+            validated = true
+        }
+        var r = SecurityRemediation(secNewId("fix"), this.projectId, vulnId, secSanitizeText(rootCause, 600),
+            secSanitizeText(changeSummary, 1000), secSanitizeText(testsRun, 800), secSanitizeText(retestOutcome, 600),
+            validated, secNowStamp())
+        this.remediations.add(r)
+        if (validated) {
+            var out: List<KnownVulnerability> = listOf()
+            for (var v in this.vulnerabilities) {
+                if (v.id == vulnId) {
+                    out.add(KnownVulnerability(v.id, v.projectId, v.title, v.category, v.asset, v.location, v.prerequisites,
+                        v.hypothesis, v.evidence, v.reproducibility, v.impact, v.likelihood, v.severity, v.cvss,
+                        v.recommendation, "FIX_VALIDATED", r.retestOutcome, v.state, v.confidence, v.createdAt, secNowStamp()))
+                } else {
+                    out.add(v)
+                }
+            }
+            this.vulnerabilities = out
+        }
+        this.rememberObservation("remediation", vulnId, "Remediacao " + r.id + " validada=" + secBool(validated), r.retestOutcome, "security-learning", 0.9)
+        this.persist()
+        return r
+    }
+
+    DetectionRule recordDetection(String vulnId, String signals, String logsExpected, String logsObserved, String gaps, String rule, Bool validated) {
+        var d = DetectionRule(secNewId("det"), this.projectId, vulnId, secSanitizeText(signals, 500),
+            secSanitizeText(logsExpected, 500), secSanitizeText(logsObserved, 500), secSanitizeText(gaps, 500),
+            secSanitizeText(rule, 800), validated, secNowStamp())
+        this.detections.add(d)
+        this.persist()
+        return d
+    }
+
+    RecoveryTest recordRecovery(String resource, String strategy, String outcome, Bool recoverable, String notes) {
+        var r = RecoveryTest(secNewId("rec"), this.projectId, secClean(resource, 200), secSanitizeText(strategy, 400),
+            secSanitizeText(outcome, 500), recoverable, secSanitizeText(notes, 500), secNowStamp())
+        this.recoveries.add(r)
+        this.persist()
+        return r
+    }
+
+    SecurityBenchmarkResult recordBenchmark(SecurityBenchmarkResult b) {
+        this.benchmarks.add(b)
+        this.persist()
+        return b
+    }
+
+    String recordEvaluation(String subject, String outcome, String summary) {
+        var id = secNewId("eval")
+        var line = secLine(listOf(id, this.projectId, subject, outcome, summary, secNowStamp()))
+        this.evaluations.add(line)
+        this.persist()
+        return id
+    }
+
+    SecurityFeedback recordFeedback(String kind, String subject, String verdict, String note) {
+        var v = verdict.toLowerCase().trim()
+        if (v != "helpful" && v != "accepted" && v != "confirmed" && v != "not_helpful" && v != "dismissed" && v != "rejected" && v != "false_positive") {
+            v = "inconclusive"
+        }
+        var fb = SecurityFeedback(secNewId("fb"), this.projectId, secClean(kind, 60), secSanitizeText(subject, 300),
+            v, secSanitizeText(note, 500), secNowStamp())
+        this.feedbacks.add(fb)
+        // correção humana explícita de falso positivo também suprime a assinatura
+        if (v == "false_positive" && fb.subject.trim().length() > 0) {
+            this.markFalsePositive(fb.subject, fb.kind, fb.note, "feedback humano")
+        }
+        this.rememberObservation("feedback", fb.subject, "Feedback " + fb.kind + " verdict=" + fb.verdict, fb.note, "user-feedback", 0.8)
+        this.persist()
+        return fb
+    }
+
+    Double feedbackWeight(String kind) {
+        var pos = 0
+        var neg = 0
+        for (var fb in this.feedbacks) {
+            if (kind.length() == 0 || fb.kind == kind) {
+                if (fb.verdict == "helpful" || fb.verdict == "accepted" || fb.verdict == "confirmed") {
+                    pos = pos + 1
+                } else if (fb.verdict == "not_helpful" || fb.verdict == "dismissed" || fb.verdict == "rejected" || fb.verdict == "false_positive") {
+                    neg = neg + 1
+                }
+            }
+        }
+        var w = 1.0 + 0.15 * pos - 0.2 * neg
+        if (w < 0.5) {
+            w = 0.5
+        }
+        if (w > 1.6) {
+            w = 1.6
+        }
+        return math.roundTo(w, 3)
+    }
+
+    String feedbackSummary() {
+        var helpful = 0
+        var accepted = 0
+        var notHelpful = 0
+        var dismissed = 0
+        var confirmed = 0
+        var rejected = 0
+        var falsePositive = 0
+        for (var fb in this.feedbacks) {
+            if (fb.verdict == "helpful") {
+                helpful = helpful + 1
+            } else if (fb.verdict == "accepted") {
+                accepted = accepted + 1
+            } else if (fb.verdict == "not_helpful") {
+                notHelpful = notHelpful + 1
+            } else if (fb.verdict == "dismissed") {
+                dismissed = dismissed + 1
+            } else if (fb.verdict == "confirmed") {
+                confirmed = confirmed + 1
+            } else if (fb.verdict == "rejected") {
+                rejected = rejected + 1
+            } else if (fb.verdict == "false_positive") {
+                falsePositive = falsePositive + 1
+            }
+        }
+        return "feedback: helpful=" + String.valueOf(helpful) + " accepted=" + String.valueOf(accepted)
+            + " confirmed=" + String.valueOf(confirmed) + " not_helpful=" + String.valueOf(notHelpful)
+            + " dismissed=" + String.valueOf(dismissed) + " rejected=" + String.valueOf(rejected)
+            + " false_positive=" + String.valueOf(falsePositive)
+            + " peso=" + String.valueOf(this.feedbackWeight(""))
+    }
+
+    SecurityKnowledgeCounts counts() {
+        var confirmed = 0
+        for (var v in this.vulnerabilities) {
+            if (v.state == "CONFIRMED") {
+                confirmed = confirmed + 1
+            }
+        }
+        return SecurityKnowledgeCounts(this.observations.size(), this.hypotheses.size(), this.vulnerabilities.size(),
+            confirmed, this.falsePositives.size(), this.techniques.size(), this.remediations.size(),
+            this.detections.size(), this.recoveries.size(), this.benchmarks.size(), this.evaluations.size())
+    }
+
+    Int countKind(String kind) {
+        if (kind == "observations") {
+            return this.observations.size()
+        }
+        if (kind == "hypotheses") {
+            return this.hypotheses.size()
+        }
+        if (kind == "vulnerabilities") {
+            return this.vulnerabilities.size()
+        }
+        if (kind == "false_positives") {
+            return this.falsePositives.size()
+        }
+        if (kind == "techniques") {
+            return this.techniques.size()
+        }
+        if (kind == "remediations") {
+            return this.remediations.size()
+        }
+        if (kind == "detections") {
+            return this.detections.size()
+        }
+        if (kind == "recoveries") {
+            return this.recoveries.size()
+        }
+        if (kind == "benchmarks") {
+            return this.benchmarks.size()
+        }
+        if (kind == "evaluations") {
+            return this.evaluations.size()
+        }
+        return 0
+    }
+
+    List<String> confirmedFindings() {
+        var out: List<String> = listOf()
+        for (var v in this.vulnerabilities) {
+            if (v.state == "CONFIRMED") {
+                out.add(v.title + " [" + v.category + "] @ " + v.location)
+            }
+        }
+        return out
+    }
+
+    List<String> knownCategories() {
+        var out: List<String> = listOf()
+        for (var v in this.vulnerabilities) {
+            if (v.state == "CONFIRMED" && out.contains(v.category) == false) {
+                out.add(v.category)
+            }
+        }
+        return out
+    }
+
+    // ---- respostas de aprendizagem (kof.md §9.3) ----
+    String learningAnswers() {
+        var c = this.counts()
+        var out = "O que aprendi? " + String.valueOf(c.observations) + " observacao(oes), " + String.valueOf(c.confirmed)
+            + " vulnerabilidade(s) confirmada(s), " + String.valueOf(c.falsePositives) + " falso(s) positivo(s), "
+            + String.valueOf(c.techniques) + " tecnica(s) medida(s).\n"
+        out += "O que descobri? " + secJoin(this.confirmedFindings(), "; ") + "\n"
+        var fpText = ""
+        for (var fp in this.falsePositives) {
+            fpText += fp.signature + " (" + fp.reason + "); "
+        }
+        if (fpText.length() == 0) {
+            fpText = "nenhum falso positivo registrado"
+        }
+        out += "O que estava errado? " + fpText + "\n"
+        var worked = ""
+        var failed = ""
+        for (var t in this.techniques) {
+            if (t.successes > t.failures) {
+                worked += t.technique + " (" + String.valueOf(t.successes) + "/" + String.valueOf(t.attempts) + "); "
+            } else {
+                failed += t.technique + " (" + String.valueOf(t.successes) + "/" + String.valueOf(t.attempts) + "); "
+            }
+        }
+        if (worked.length() == 0) {
+            worked = "nenhuma tecnica com sucesso ainda"
+        }
+        if (failed.length() == 0) {
+            failed = "nenhuma tecnica falhou"
+        }
+        out += "O que funcionou? " + worked + "\n"
+        out += "O que nao funcionou? " + failed + "\n"
+        out += "O que mudou na minha estrategia? " + String.valueOf(c.falsePositives) + " assinatura(s) suprimida(s); "
+            + String.valueOf(c.remediations) + " remediacao(oes) registrada(s); "
+            + String.valueOf(c.detections) + " regra(s) de deteccao.\n"
+        out += "Qual sera meu proximo teste?\n" + secJoin(this.nextTestRecommendations(), "\n")
+        return out
+    }
+
+    List<String> nextTestRecommendations() {
+        var out: List<String> = listOf()
+        for (var v in this.vulnerabilities) {
+            if (v.state == "CONFIRMED" && v.fixStatus != "FIX_VALIDATED") {
+                out.add("Revalidar/corrigir " + v.id + ": " + v.title + " (" + v.location + ")")
+            }
+        }
+        // Hipóteses abertas ordenadas por recência (decaimento exponencial,
+        // meia-vida 14 dias); muito antigas (TTL configurável, default 30d)
+        // recebem marca de revisão para não envelhecer a fila de testes.
+        var open: List<SecurityHypothesis> = listOf()
+        for (var h2 in this.hypotheses) {
+            if (h2.status == "OPEN" || h2.status == "HYPOTHESIS" || h2.status == "INVESTIGATION_REQUIRED") {
+                open.add(h2)
+            }
+        }
+        var usedOpen: List<Int> = listOf()
+        var ttl = secHypTtlDays()
+        var nowMs = time.now()
+        while (usedOpen.size() < open.size()) {
+            var best = -1
+            var bestW = -1.0
+            var k = 0
+            while (k < open.size()) {
+                if (usedOpen.contains(k) == false) {
+                    var w = secHypothesisRecency(open[k].createdAt)
+                    if (best < 0 || w > bestW) {
+                        best = k
+                        bestW = w
+                    }
+                }
+                k = k + 1
+            }
+            if (best < 0) {
+                break
+            }
+            usedOpen.add(best)
+            var hb = open[best]
+            var tsB = math.parseLongOrDefault(hb.createdAt, 0L)
+            var stale = false
+            if (tsB > 0 && nowMs - tsB > ttl * 86400000) {
+                stale = true
+            }
+            var suffix = ""
+            if (stale) {
+                suffix = " [stale: revisar ou encerrar]"
+            }
+            out.add("Testar hipotese aberta: " + hb.title + suffix)
+        }
+        for (var r in this.remediations) {
+            if (r.validated == false) {
+                out.add("Repetir reteste da remediacao " + r.id + " para " + r.vulnerabilityId)
+            }
+        }
+        var cats = this.knownCategories()
+        for (var cat in secOwaspCategories()) {
+            if (cats.contains(cat) == false) {
+                out.add("Cobrir categoria OWASP ainda sem evidencia: " + cat)
+            }
+        }
+        if (out.size() == 0) {
+            out.add("Manter monitoramento e ampliar cobertura de ativos dentro do escopo autorizado.")
+        }
+        return out
+    }
+}
+
+List<String> secOwaspCategories() {
+    return listOf("A01:Broken Access Control", "A02:Cryptographic Failures", "A03:Injection",
+        "A04:Insecure Design", "A05:Security Misconfiguration", "A06:Vulnerable Components",
+        "A07:Authentication Failures", "A08:Software and Data Integrity", "A09:Logging Failures",
+        "A10:Server-Side Request Forgery")
+}
+
+// util: converte linha de avaliação salva em campos
+List<String> secEvaluationFields(String line) {
+    return secFields(line)
+}

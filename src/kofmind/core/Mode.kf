@@ -1,7 +1,5 @@
 package kofmind.core
 
-import kofmind.core.Text
-import kofmind.core.Intent
 
 // MULTICONTEXTO: antes de responder, o agente decide em que MODO o usuário
 // está. Uma mesma frase pode ser conversa, trabalho de código ou pedido de

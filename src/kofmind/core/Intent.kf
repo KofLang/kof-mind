@@ -1,6 +1,5 @@
 package kofmind.core
 
-import kofmind.core.Text
 
 // Classificação de intenções PT-BR (regras + entidades).
 // Nome canônico de intents:

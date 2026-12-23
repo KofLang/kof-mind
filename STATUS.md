@@ -136,3 +136,145 @@ Missão pesquisa/recuperação (12/18)
 3. Provedor de pesquisa adicional (hoje só Wikipédia PT-BR).
 4. Suíte completa estável sem depender da rede (mover testes ao vivo para um perfil opcional).
 5. Benchmark multidisciplinar de 150 perguntas (existem 15 + 16 + métricas; falta o volume pedido).
+
+---
+
+## Especialização Offensive Security Intelligence (22/12/2026)
+
+- Novo pacote `src/kofmind/security/` (`Models`, `Support`, `Manifest`,
+  `KnowledgeBase`, `Knowledge`, `Reasoning`, `Analysis`, `Engine`, `Finetune`,
+  `Benchmark`) integrado ao `DialogueEngine`, CLI (`--security ...`) e API HTTP
+  (`/security/health|status|knowledge|analyze|differential|feedback|finetune|report`).
+- `labs/disposable-vulnapp`: laboratório descartável com manifesto, 6 falhas
+  plantadas, candidato ruidoso, harness ofensivo e teste de regressão.
+- `knowledge/`: 32 documentos / 131 chunks autorais com metadados de fonte,
+  licença, versão e confiabilidade; busca híbrida local com citações e
+  re-ranking por feedback.
+- Build no Kof 0.8.1: imports de diretório + `kof.toml` (`[sources] app = "src"`).
+- Benchmark local: **PASS** (6/6 confirmados, FP 1→0 após feedback, remediação
+  validada sem regressão, 5/5 sinais de log, isolamento entre projetos,
+  auto-treinamento: passos=1/exemplos=15/acurácia=1.0).
+- `SelfImprove.kf` (auto-aprendizagem a cada uso): política logística treinada
+  online com exemplos hash, priorização de hipóteses/recomendações, pesquisa
+  MITRE CWE + Wikipédia com cache e notas citáveis em `<home>/security/kb/learned.jsonl`;
+  `/security/status|train|research`, CLI `--security train|research|policy`.
+- Suíte de segurança: 8 testes PASS; catálogo 448 testes, 2 falhas ambientais
+  pré-existentes de `ShellTests` (`/home/mel/kof-mind`).
+- Documento completo: `docs/kof-security-2026-12.md`.
+
+
+---
+
+## Evolução contínua — ciclo 22/12/2026
+
+- **Testes**: 450/450 PASS (`0 failed of 450`) — `ShellTests` com path
+  dinâmico (`KOFMIND_TEST_ROOT`/`PWD`), novo teste de gates da avaliação e
+  teste de holdout/histórico/rollback da política.
+- **Reasoning Engine**: extração estrutural de HTTP/JSON/params/headers,
+  SQLi/NoSQLi/XSS/traversal/SSRF/SSTI/command injection/mass assignment/CSRF/
+  smuggling, JWT (`alg/exp/nbf/iss/aud/claims`), contradições em contexto
+  passivo, alternativas benignas, testes priorizados e autorrevisão em todo
+  relatório. Avaliação: 16/16, F1 0.7647→1.0, Brier 0.17→0.0513, ECE
+  0.3263→0.2156.
+- **Knowledge Base**: busca lexical IDF/cobertura/seção/path + 9 novos docs
+  citados (30 docs / 120 chunks; antes 21/90); avaliação 30 casos com Recall@3
+  1.0, MRR 1.0, Top1 1.0 (antes 20 casos: MRR .975, Top1 .95).
+- **Aprendizagem**: `SecurityPolicyModel` com split holdout estratificado,
+  refit em todos os exemplos, Brier/precision/recall, gate contra regressão,
+  `rollbacks`, histórico `<home>/security/model/history.jsonl`; avaliação
+  antes/depois: F1 0.6667→0.9091, FPR 1.0→0.0, Brier 0.4304→0.0797; o modelo
+  do usuário não é alterado pela avaliação.
+- **Memória**: deduplicação de observações idênticas (conhecimento do
+  benchmark 47→38 sem perder achados/FP).
+- **Benchmark**: expandido com `secRunEvaluation` e critérios de
+  raciocínio/KB/aprendizagem/memória; continua PASS com bloco `Avaliacao`.
+- **CLI**: wrapper `bin/kof` (comandos curtos `kof sec ...`, `kof ask`,
+  `kof analyze`, `kof diff`, `kof jwt`, `kof learn/train/research/policy`,
+  `kof bench`, `kof eval`, `kof report`, `kof lab`, `kof test`), `--sec` no
+  CLI Kof, `--json`, tempo real, exit codes, instalação local
+  (`scripts/install-cli.sh`) e autocomplete; `scripts/test-cli.sh` 39 PASS.
+  CLI antiga preservada.
+- **Documentos**: `docs/EVOLUTION_LOG.md` (ciclos, métricas, limitações,
+  próximos passos), `docs/CLI_REFERENCE.md` (comandos novos e antigos),
+  `docs/kof-security-2026-12.md`.
+
+
+---
+
+## Ciclo 2 — 22/12/2026 (diretriz + inteligência verificável)
+
+- **Diretriz**: `docs/DIRETRIZ_ARQUITETURAL-KOF-MIND.md` registra a fronteira
+  permanente (HEXRA coleta; Kof-Mind interpreta/correlaciona/recomenda;
+  pentester valida; sem pentest autônomo, sem payloads contra alvos, sem
+  validar credenciais, sem chave pública como segredo, sem segredo completo em
+  relatório).
+- **Secret Intelligence** (`SecretIntel.kf`): 6 classes de candidatos, redação
+  de valores, `CANDIDATE/validated=false`, zeros FP em chave pública/placeholder;
+  integrado a `analyzeContext`, CLI `kof sec secrets` e `POST /security/secrets`.
+- **Achados estruturados** (`StructuredFindings.kf`): todos os campos exigidos
+  pela diretriz; `structured_findings[]` em JSON/report e seção de relatório.
+- **Reasoning v2**: parser JSON recursivo por caminho, headers duplicados,
+  multipart/binário, decodificação profunda, XXE/open redirect/upload/GraphQL/
+  WebSocket/cache, `secAnalyzeRequestSequence`, `secAnalyzeAuthorizationMatrix`.
+- **Avaliação v2** (`Eval.kf`, `ConfidenceCalibration.kf`): 42 casos de
+  raciocínio (11 benignos/ambíguos, 42/42 exatos, F1=1.0, holdout 14/14,
+  abstenção 11/42, Brier 0.0647/ECE 0.2412), 49 casos de KB (Top1/MRR/Recall@3
+  1.0), aprendizagem em teste separado (F1 0.6667→0.9000, FPR 1.0→0.1, Brier
+  0.4624→0.0674; holdout interno acc 1.0/Brier 0.1228/n=8), Secret Intelligence
+  6/6 + redação 8/8, memória 8/8. Relatório inclui `per_class`, calibração por
+  faixa, `local_labs` (SKIP) e comparação histórica/regressão.
+- **Política/memória/KB**: 80 features compatíveis com 48 legadas, holdout
+  rotativo, snapshots `model/snapshots/v<N>.txt`, rollback manual, histórico;
+  feedback `confirmed/rejected/false_positive`; dedup semântica de observações,
+  dedup de hipóteses, decay/TTL e resolução FP/SUPPORTED; KB com bônus de
+  confiabilidade, dedup por hash, cache de pesquisa com TTL; **32 docs/131
+  chunks**; KB/cobertura de avaliação ampliadas.
+- **HEXRA**: `SecurityStatusResponse`/`KofMindStatus` com Brier/avaliação/
+  rollbacks/última avaliação; `SecurityEvaluation`/`SecurityEvaluate`/
+  `SecurityBenchmark` no cliente/Registry; rotas backend
+  `/api/intelligence/evaluation|evaluate|benchmark`; CLI `hexra intelligence
+  evaluation|evaluate|benchmark`; aba **Kof-Mind** na GUI com métricas,
+  calibração, labs e ações. Go `./...` e vet OK; frontend **74 testes**,
+  typecheck/build OK; **E2E Playwright 14/14 PASS**.
+- **CLI/operação**: flags `--quiet/--format`, comandos `secrets|sequence|
+  matrix|projects|policy history|policy rollback`, completions Bash/Zsh/Fish
+  com projetos dinâmicos; `scripts/maintenance.sh` (dry-run default),
+  `scripts/test-all.sh`, CI nos dois repos.
+- **Validação final**: `kof test` **457 testes, 0 failed**; CLI integration
+  **51 PASS, 0 FAIL**; `scripts/test-all.sh --quick --skip-e2e` **8/8 steps**
+  (CLI, eval gates, benchmark, maintenance, Go test/vet, frontend, smoke);
+  E2E Playwright **14/14 PASS**; HTTP local e manutenção testados. Detalhes
+  em `docs/EVOLUTION_LOG.md` (seção 8.4.1).
+- **Limitações**: F1=1.0 em gabarito autoral pequeno (não generalização);
+  holdout determinístico não cego; ECE 0.2412 (calibração honesta ainda
+  imperfeita); política com 1 FP/1 FN em 20 casos de teste; labs locais
+  externos ausentes (SKIP); raciocínio determinístico; cold start JVM ~6–8 s;
+  nada commitado/pushado.
+
+---
+
+## Ciclo 3 — Lab Training e calibração independente (23/12/2026)
+
+- **Labs locais**: 66 diretórios; **65 PASS** via `scripts/lab_training/run_labs.py`
+  (tempos/evidências em `docs/LAB_TRAINING_PROGRESS.md`), zero containers
+  `hc-lab-*` remanescentes; `85_protobuf` externo/não executado pelo runner.
+  `82_ship` e `78_raw` falharam no lote e passaram na reexecução individual
+  (histórico preservado).
+- **Datasets/docs**: `data/security/lab_training_cases.jsonl` (66 casos, splits
+  estritos por lab: 20 calibration/14 holdout/12 train/10 dev/10 regression),
+  `src/kofmind/security/LabTrainingData.kf`,
+  `docs/LAB_TRAINING_INVENTORY.md`, `docs/LAB_TRAINING_PROGRESS.md`,
+  `docs/TRAINING_DATASETS.md`.
+- **Calibração Platt**: fit só em `lab-calibration` (20/20 exatos,
+  `leakage_free=true`). ECE/Brier: autoral 0.2569→0.0361 / 0.0726→0.0020;
+  holdout de labs 0.1807→0.0127 / 0.0359→0.0002 (14/14 exatos).
+- **Eval**: raciocínio 51/51, KB 59/59 (Top1=1.0, 36 docs/149 chunks), Secret
+  Intelligence 10/10 (redação 16/16), política em holdout de labs
+  F1 0.7273→0.9333.
+- **Secret Intelligence v3**: parser passivo de configs, entropia/Base64/hex
+  sem vazar conteúdo decodificado, correlação de serviço, supressão de
+  metadados públicos; `CANDIDATE`/`validated=false`.
+- **HEXRA**: novos campos/rotas/CLI/GUI e testes (Go/vet, frontend 74, E2E 14/14);
+  ver `docs/EVOLUTION_LOG.md` §9 e `docs/TRAINING_DATASETS.md`.
+- **Validação Kof**: `kof test` **461/461 PASS**; CLI **52 PASS**;
+  `scripts/test-all.sh --quick --skip-e2e` **8/8 PASS**; benchmark PASS.

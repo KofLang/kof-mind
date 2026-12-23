@@ -1,7 +1,5 @@
 package kofmind.neural
 
-import kofmind.neural.Word2VecModel
-import kofmind.neural.WordSim
 
 List<String> toyCorpus() {
     var c: List<String> = listOf()

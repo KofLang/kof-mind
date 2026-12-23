@@ -1,8 +1,5 @@
 package kofmind.core
 
-import kofmind.core.Text
-import kofmind.core.Intent
-import kofmind.core.Context
 
 // Sessões longas: o contexto de trabalho não cresce sem limite.
 // Quando as falas passam de `window`, o excedente é COMPACTADO num resumo

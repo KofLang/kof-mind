@@ -1,0 +1,2789 @@
+package kofmind.security
+
+// Reasoning Engine — análise técnica contextual, diferencial, endpoint, JWT e
+// contexto passivo. O resultado é sempre observação/hipótese com testes
+// sugeridos, explicação de confiança e limitações; nunca CONFIRMED sem
+// validação controlada. Usa a Knowledge Base local para citar referências.
+
+record SecurityReasoningResult(
+    String status,
+    String mode,
+    Double confidence,
+    String summary,
+    List<String> observations,
+    List<String> hypotheses,
+    List<String> recommendations,
+    List<String> tests,
+    List<String> citations,
+    String report
+)
+
+String secRPick(Bool cond, String yes, String no) {
+    if (cond) {
+        return yes
+    }
+    return no
+}
+
+String secRFirstLine(String raw) {
+    if (raw == null || raw.trim().length() == 0) {
+        return ""
+    }
+    for (var ln in raw.split("\n")) {
+        if (ln.trim().length() > 0) {
+            return ln.trim()
+        }
+    }
+    return ""
+}
+
+String secRHeader(String raw, String name) {
+    if (raw == null) {
+        return ""
+    }
+    var want = name.toLowerCase().trim()
+    var lines = raw.split("\n")
+    var i = 0
+    while (i < lines.length) {
+        var ln = lines[i].trim()
+        var c = ln.indexOf(":")
+        if (c > 0) {
+            var k = ln.substring(0, c).trim().toLowerCase()
+            if (k == want) {
+                return ln.substring(c + 1).trim()
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// Retorna todas as ocorrências de um header (ex.: múltiplos Set-Cookie).
+List<String> secRHeaderAll(String raw, String name) {
+    var out: List<String> = listOf()
+    if (raw == null) {
+        return out
+    }
+    var want = name.toLowerCase().trim()
+    var lines = raw.split("\n")
+    var i = 0
+    while (i < lines.length) {
+        var ln = lines[i].trim()
+        var c = ln.indexOf(":")
+        if (c > 0) {
+            var k = ln.substring(0, c).trim().toLowerCase()
+            if (k == want) {
+                out.add(ln.substring(c + 1).trim())
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+String secRStatusLine(String raw) {
+    var first = secRFirstLine(raw).toUpperCase()
+    if (first.startsWith("HTTP/")) {
+        return first
+    }
+    return ""
+}
+
+Int secRStatusCode(String raw) {
+    var first = secRFirstLine(raw)
+    if (first.toUpperCase().startsWith("HTTP/")) {
+        var parts = first.split(" ")
+        if (parts.length >= 2) {
+            return math.parseIntOrDefault(parts[1], 0)
+        }
+    }
+    return 0
+}
+
+String secRBody(String raw) {
+    if (raw == null) {
+        return ""
+    }
+    var marker = raw.indexOf("\n\n")
+    if (marker >= 0) {
+        return raw.substring(marker + 2)
+    }
+    var marker2 = raw.indexOf("\r\n\r\n")
+    if (marker2 >= 0) {
+        return raw.substring(marker2 + 4)
+    }
+    return raw
+}
+
+String secRRequestHead(String raw) {
+    if (raw == null) {
+        return ""
+    }
+    var marker = raw.indexOf("\n\n")
+    if (marker >= 0) {
+        return raw.substring(0, marker)
+    }
+    var marker2 = raw.indexOf("\r\n\r\n")
+    if (marker2 >= 0) {
+        return raw.substring(0, marker2)
+    }
+    return raw
+}
+
+Bool secRContainsAny(String text, List<String> needles) {
+    var low = text.toLowerCase()
+    for (var n in needles) {
+        if (low.contains(n.toLowerCase())) {
+            return true
+        }
+    }
+    return false
+}
+
+String secRListText(List<String> xs) {
+    return secJoin(secUnique(xs), ",")
+}
+
+Int secRHex(String h) {
+    var v = 0
+    for (var c in h.toCharArray()) {
+        var code = c as Int
+        var d = -1
+        if (code >= 48 && code <= 57) {
+            d = code - 48
+        } else if (code >= 97 && code <= 102) {
+            d = code - 87
+        } else if (code >= 65 && code <= 70) {
+            d = code - 55
+        } else {
+            return -1
+        }
+        v = v * 16 + d
+    }
+    return v
+}
+
+// URL decode mínimo (para detectar payloads codificados em query string).
+String secRDecode(String raw) {
+    if (raw == null) {
+        return ""
+    }
+    var out = ""
+    var i = 0
+    var n = raw.length()
+    while (i < n) {
+        var ch = raw.charAt(i)
+        var code = ch as Int
+        if (code == 37 && i + 2 < n) {
+            var hv = secRHex(raw.substring(i + 1, i + 3))
+            if (hv >= 0) {
+                out += String.valueOf(hv as Char)
+                i = i + 3
+                continue
+            }
+        }
+        if (code == 43) {
+            out += " "
+        } else {
+            out += String.valueOf(ch)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+String secRHtmlDecode(String raw) {
+    if (raw == null) {
+        return ""
+    }
+    var out = ""
+    var i = 0
+    var n = raw.length()
+    while (i < n) {
+        var ch = raw.charAt(i)
+        if (ch == '&') {
+            var restLen = n - i
+            if (restLen >= 4 && raw.substring(i, i + 4).toLowerCase() == "&lt;") {
+                out += "<"
+                i = i + 4
+                continue
+            }
+            if (restLen >= 4 && raw.substring(i, i + 4).toLowerCase() == "&gt;") {
+                out += ">"
+                i = i + 4
+                continue
+            }
+            if (restLen >= 6 && raw.substring(i, i + 6).toLowerCase() == "&quot;") {
+                out += "\""
+                i = i + 6
+                continue
+            }
+            if (restLen >= 5 && raw.substring(i, i + 5).toLowerCase() == "&#39;") {
+                out += "'"
+                i = i + 5
+                continue
+            }
+            if (restLen >= 5 && raw.substring(i, i + 5).toLowerCase() == "&#60;") {
+                out += "<"
+                i = i + 5
+                continue
+            }
+            if (restLen >= 6 && raw.substring(i, i + 6).toLowerCase() == "&#x3c;") {
+                out += "<"
+                i = i + 6
+                continue
+            }
+            if (restLen >= 5 && raw.substring(i, i + 5).toLowerCase() == "&#62;") {
+                out += ">"
+                i = i + 5
+                continue
+            }
+            if (restLen >= 6 && raw.substring(i, i + 6).toLowerCase() == "&#x3e;") {
+                out += ">"
+                i = i + 6
+                continue
+            }
+        }
+        out += String.valueOf(ch)
+        i = i + 1
+    }
+    return out
+}
+
+// Decodificação profunda (percent-encoding repetido + entidades HTML) usada
+// apenas para detectar payloads; não altera o texto original armazenado.
+String secRDecodeDeep(String raw) {
+    if (raw == null) {
+        return ""
+    }
+    var d = secRDecode(raw)
+    d = secRDecode(d)
+    d = secRDecode(d)
+    return secRHtmlDecode(d)
+}
+
+// Scanner recursivo de JSON: coleta caminhos de chaves preservando aninhamento
+// e índices de array (ex.: user.role, items[0].owner_id). Tolerante a JSON
+// parcial/malformado (para no primeiro erro sem lançar exceção).
+class SecJsonPathScanner {
+    String s
+    Int n
+    List<String> out
+
+    constructor(String raw) {
+        this.s = raw.trim()
+        this.n = this.s.length()
+        this.out = listOf()
+    }
+
+    Int skipWs(Int i) {
+        while (i < this.n) {
+            var c = this.s.charAt(i)
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                i = i + 1
+            } else {
+                break
+            }
+        }
+        return i
+    }
+
+    Int skipString(Int i) {
+        // i aponta para aspas de abertura; retorna posição após aspas de fechamento.
+        i = i + 1
+        while (i < this.n) {
+            var c = this.s.charAt(i)
+            if (c == '\\') {
+                i = i + 2
+            } else if (c == '"') {
+                return i + 1
+            } else {
+                i = i + 1
+            }
+        }
+        return i
+    }
+
+    Int scanValue(Int i, String prefix) {
+        i = this.skipWs(i)
+        if (i >= this.n) {
+            return i
+        }
+        var ch = this.s.charAt(i)
+        if (ch == '{') {
+            return this.scanObject(i, prefix)
+        }
+        if (ch == '[') {
+            return this.scanArray(i, prefix)
+        }
+        if (ch == '"') {
+            return this.skipString(i)
+        }
+        while (i < this.n) {
+            var c = this.s.charAt(i)
+            if (c == ',' || c == '}' || c == ']' || c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                break
+            }
+            i = i + 1
+        }
+        return i
+    }
+
+    Int scanObject(Int i, String prefix) {
+        i = i + 1
+        i = this.skipWs(i)
+        if (i < this.n && this.s.charAt(i) == '}') {
+            return i + 1
+        }
+        var guard = 0
+        while (i < this.n && guard < 200000) {
+            guard = guard + 1
+            i = this.skipWs(i)
+            if (i >= this.n || this.s.charAt(i) != '"') {
+                break
+            }
+            var start = i + 1
+            var afterKey = this.skipString(i)
+            if (afterKey <= start + 1 || afterKey > this.n) {
+                break
+            }
+            var key = this.s.substring(start, afterKey - 1).trim()
+            var full = key
+            if (prefix.length() > 0) {
+                full = prefix + "." + key
+            }
+            if (key.length() > 0 && this.out.contains(full) == false) {
+                this.out.add(full)
+            }
+            i = this.skipWs(afterKey)
+            if (i >= this.n || this.s.charAt(i) != ':') {
+                break
+            }
+            i = this.scanValue(i + 1, full)
+            i = this.skipWs(i)
+            if (i < this.n && this.s.charAt(i) == ',') {
+                i = i + 1
+                continue
+            }
+            if (i < this.n && this.s.charAt(i) == '}') {
+                return i + 1
+            }
+            break
+        }
+        return i
+    }
+
+    Int scanArray(Int i, String prefix) {
+        i = i + 1
+        i = this.skipWs(i)
+        if (i < this.n && this.s.charAt(i) == ']') {
+            return i + 1
+        }
+        var idx = 0
+        var guard = 0
+        while (i < this.n && guard < 200000) {
+            guard = guard + 1
+            var elemPrefix = prefix + "[" + String.valueOf(idx) + "]"
+            i = this.scanValue(i, elemPrefix)
+            i = this.skipWs(i)
+            if (i < this.n && this.s.charAt(i) == ',') {
+                idx = idx + 1
+                i = i + 1
+                continue
+            }
+            if (i < this.n && this.s.charAt(i) == ']') {
+                return i + 1
+            }
+            break
+        }
+        return i
+    }
+
+    List<String> scan() {
+        if (this.n == 0) {
+            return this.out
+        }
+        this.scanValue(0, "")
+        return this.out
+    }
+}
+
+List<String> secRJsonPaths(String body) {
+    if (body == null || body.trim().length() == 0) {
+        return listOf()
+    }
+    var sc = SecJsonPathScanner(body)
+    return sc.scan()
+}
+
+String secRJsonLeaf(String path) {
+    var p = path
+    var dot = p.lastIndexOf(".")
+    if (dot >= 0) {
+        p = p.substring(dot + 1)
+    }
+    var br = p.indexOf("[")
+    if (br >= 0) {
+        p = p.substring(0, br)
+    }
+    return p.toLowerCase().trim()
+}
+
+List<String> secRJsonLeafKeys(List<String> paths) {
+    var out: List<String> = listOf()
+    for (var p in paths) {
+        var leaf = secRJsonLeaf(p)
+        if (leaf.length() > 0 && out.contains(leaf) == false) {
+            out.add(leaf)
+        }
+    }
+    return out
+}
+
+List<String> secRSensitiveJsonPaths(List<String> paths) {
+    var out: List<String> = listOf()
+    var sens = secRSensitiveKeys()
+    var ids = secRObjectIdKeys()
+    for (var p in paths) {
+        var leaf = secRJsonLeaf(p)
+        if (sens.contains(leaf) || ids.contains(leaf) || leaf.endsWith("_id")) {
+            if (out.contains(p) == false) {
+                out.add(p)
+            }
+        }
+    }
+    return out
+}
+
+// Headers repetidos não usuais (ex.: Content-Length/Transfer-Encoding/Host
+// duplicados) — sinal de ambiguidade de enquadramento/roteamento.
+List<String> secRDuplicateHeaders(String raw) {
+    var out: List<String> = listOf()
+    if (raw == null) {
+        return out
+    }
+    var lines = raw.split("\n")
+    var names: List<String> = listOf()
+    var counts: List<Int> = listOf()
+    var i = 1
+    while (i < lines.length) {
+        var ln = lines[i].trim()
+        if (ln.length() == 0) {
+            break
+        }
+        var c = ln.indexOf(":")
+        if (c > 0) {
+            var name = ln.substring(0, c).trim().toLowerCase()
+            var found = -1
+            var j = 0
+            while (j < names.size()) {
+                if (names[j] == name) {
+                    found = j
+                    break
+                }
+                j = j + 1
+            }
+            if (found < 0) {
+                names.add(name)
+                counts.add(1)
+            } else {
+                counts.set(found, counts[found] + 1)
+            }
+        }
+        i = i + 1
+    }
+    var allowed = listOf("set-cookie", "cookie", "accept", "via", "x-forwarded-for", "connection", "cache-control")
+    var k = 0
+    while (k < names.size()) {
+        if (counts[k] > 1 && allowed.contains(names[k]) == false) {
+            out.add(names[k])
+        }
+        k = k + 1
+    }
+    return out
+}
+
+List<String> secRMultipartNames(String contentType, String body, String marker) {
+    var out: List<String> = listOf()
+    if (contentType == null || contentType.toLowerCase().contains("multipart/form-data") == false) {
+        return out
+    }
+    var b = body
+    if (b == null) {
+        return out
+    }
+    var from = 0
+    while (true) {
+        var p = b.indexOf(marker, from)
+        if (p < 0) {
+            break
+        }
+        var start = p + marker.length()
+        var end = b.indexOf("\"", start)
+        if (end < 0) {
+            break
+        }
+        var fieldName = b.substring(start, end).trim()
+        if (fieldName.length() > 0 && out.contains(fieldName) == false) {
+            out.add(secClean(fieldName, 80))
+        }
+        from = end + 1
+    }
+    return out
+}
+
+List<String> secRMultipartFields(String contentType, String body) {
+    return secRMultipartNames(contentType, body, "name=\"")
+}
+
+List<String> secRMultipartFiles(String contentType, String body) {
+    return secRMultipartNames(contentType, body, "filename=\"")
+}
+
+// Extrai chaves de um objeto/array JSON (varredura manual, tolerante).
+List<String> secRJsonKeys(String body) {
+    var out: List<String> = listOf()
+    if (body == null) {
+        return out
+    }
+    var s = body.trim()
+    if (s.length() == 0 || (s.startsWith("{") == false && s.startsWith("[") == false)) {
+        return out
+    }
+    var inStr = false
+    var esc = false
+    var cur = ""
+    var i = 0
+    var n = s.length()
+    while (i < n) {
+        var ch = s.charAt(i)
+        var code = ch as Int
+        if (inStr) {
+            if (esc) {
+                esc = false
+            } else if (code == 92) {
+                esc = true
+            } else if (code == 34) {
+                inStr = false
+                var j = i + 1
+                while (j < n && (s.charAt(j) == ' ' || s.charAt(j) == '\n' || s.charAt(j) == '\r' || s.charAt(j) == '\t')) {
+                    j = j + 1
+                }
+                if (j < n && s.charAt(j) == ':') {
+                    var key = secClean(cur.toLowerCase(), 60)
+                    if (key.length() > 0 && out.contains(key) == false) {
+                        out.add(key)
+                    }
+                }
+            } else {
+                cur += String.valueOf(ch)
+            }
+        } else {
+            if (code == 34) {
+                inStr = true
+                cur = ""
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// Lê um número JSON simples (ex.: exp, nbf, iat); retorna -1 se ausente.
+Long secRJsonNumber(String body, String key) {
+    if (body == null) {
+        return -1
+    }
+    var token = "\"" + key + "\""
+    var p = body.indexOf(token)
+    if (p < 0) {
+        return -1
+    }
+    var i = p + token.length()
+    var n = body.length()
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\t' || body.charAt(i) == '\n' || body.charAt(i) == '\r')) {
+        i = i + 1
+    }
+    if (i >= n || body.charAt(i) != ':') {
+        return -1
+    }
+    i = i + 1
+    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\t' || body.charAt(i) == '\n' || body.charAt(i) == '\r')) {
+        i = i + 1
+    }
+    var start = i
+    if (i < n && body.charAt(i) == '-') {
+        i = i + 1
+    }
+    while (i < n) {
+        var code = body.charAt(i) as Int
+        if (code < 48 || code > 57) {
+            break
+        }
+        i = i + 1
+    }
+    if (i <= start) {
+        return -1
+    }
+    return math.parseLongOrDefault(body.substring(start, i), -1)
+}
+
+List<String> secRObjectIdKeys() {
+    return listOf("id", "user_id", "userid", "account_id", "account", "owner_id", "owner", "order_id", "invoice_id", "profile_id", "object_id", "uuid", "guid", "item_id", "resource_id", "document_id", "file_id", "customer_id", "tenant_id")
+}
+
+List<String> secRSensitiveKeys() {
+    return listOf("role", "roles", "is_admin", "admin", "owner", "owner_id", "user_id", "account_id", "balance", "secret", "token", "password", "email", "ssn", "credit", "credit_card", "internal", "debug", "api_key", "key", "private", "permissions", "verified", "tenant_id", "price", "discount")
+}
+
+Bool secRPathHasIdentifier(String path) {
+    for (var seg in path.split("/")) {
+        var s = seg.trim()
+        if (s.length() == 0) {
+            continue
+        }
+        var numeric = true
+        for (var ch in s.toCharArray()) {
+            var code = ch as Int
+            if (code < 48 || code > 57) {
+                numeric = false
+            }
+        }
+        if (numeric) {
+            return true
+        }
+        if (s.length() >= 16 && s.contains("-")) {
+            return true
+        }
+    }
+    return false
+}
+
+List<String> secRRemoteParamKeys() {
+    return listOf("url", "uri", "link", "next", "redirect", "redirect_uri", "target", "dest", "destination", "fetch", "callback", "webhook", "image", "src", "host", "endpoint", "proxy")
+}
+
+List<String> secRFileParamKeys() {
+    return listOf("file", "filename", "path", "dir", "directory", "folder", "document", "download", "template", "page", "include")
+}
+
+String secRTokenPath(String target) {
+    var p = target.indexOf("?")
+    if (p >= 0) {
+        return target.substring(0, p)
+    }
+    return target
+}
+
+List<String> secRQueryKeys(String target) {
+    var out: List<String> = listOf()
+    var q = target.indexOf("?")
+    if (q < 0) {
+        return out
+    }
+    var qs = target.substring(q + 1)
+    for (var part in qs.split("&")) {
+        var eq = part.indexOf("=")
+        var key = part
+        if (eq >= 0) {
+            key = part.substring(0, eq)
+        }
+        var clean = secClean(secRDecode(key).toLowerCase(), 40)
+        if (clean.length() > 0 && out.contains(clean) == false) {
+            out.add(clean)
+        }
+    }
+    return out
+}
+
+Bool secRKeyLooksObject(String key) {
+    var k = key.toLowerCase()
+    if (secRObjectIdKeys().contains(k)) {
+        return true
+    }
+    if (k.endsWith("_id")) {
+        return true
+    }
+    return false
+}
+
+List<String> secRMatchKeys(List<String> keys, List<String> wanted) {
+    var out: List<String> = listOf()
+    for (var k in keys) {
+        if (wanted.contains(k)) {
+            out.add(k)
+        } else {
+            for (var w in wanted) {
+                if (k.contains(w)) {
+                    if (out.contains(k) == false) {
+                        out.add(k)
+                    }
+                    break
+                }
+            }
+        }
+    }
+    return out
+}
+
+// Detecta payloads técnicos em requisição/contexto (apenas para levantar
+// hipóteses; não confirma exploração). Retorna rótulos internos.
+List<String> secRPayloadSignals(String raw) {
+    var out: List<String> = listOf()
+    var low = secRDecodeDeep(raw).toLowerCase()
+    var rawLow = ""
+    if (raw != null) {
+        rawLow = raw.toLowerCase()
+    }
+    if (low.contains("' or '1'='1") || low.contains("\" or \"1\"=\"1") || low.contains(" or 1=1") || low.contains("union select") || low.contains("sleep(") || low.contains("benchmark(") || low.contains("waitfor delay") || low.contains("' or 1=1") || rawLow.contains("union%20select") || rawLow.contains("%27%20or%20")) {
+        out.add("sql_injection")
+    }
+    if (low.contains("<script") || low.contains("javascript:") || low.contains("onerror=") || low.contains("onload=") || rawLow.contains("%3cscript")) {
+        out.add("xss")
+    }
+    if (low.contains("../") || low.contains("..\\") || low.contains("win.ini") || rawLow.contains("..%2f") || rawLow.contains("%2e%2e")) {
+        out.add("path_traversal")
+    }
+    if (low.contains("{{") || low.contains("${") || low.contains("<%=")) {
+        out.add("ssti")
+    }
+    if (low.contains("$ne") || low.contains("$gt") || low.contains("$where") || low.contains("[$ne]")) {
+        out.add("nosql_injection")
+    }
+    if (low.contains(";id") || low.contains("|id") || low.contains("$(whoami") || low.contains(";cat ") || low.contains("|whoami") || low.contains("`whoami")) {
+        out.add("command_injection")
+    }
+    if (low.contains("<!doctype") || low.contains("<!entity") || low.contains("system \"file://") || low.contains("system 'file://")) {
+        out.add("xxe")
+    }
+    return out
+}
+
+// Sinais contextuais avancados derivados de cenarios reais de laboratorio:
+// LLM/prompt injection, deserializacao, cloud metadata/IMDS, container/Docker,
+// rede/AD, race/business logic, HTTP cache/smuggling.
+List<String> secRAdvancedSignals(String raw) {
+    var out: List<String> = listOf()
+    if (raw == null) {
+        return out
+    }
+    var low = secRDecodeDeep(raw).toLowerCase()
+    if (low.contains("prompt injection") || low.contains("prompt-injection") || low.contains("system prompt") || low.contains("ignore previous instructions") || low.contains("ignore all previous") || low.contains("jailbreak") || low.contains("litellm") || low.contains("get_reset_code") || low.contains("tool call") || low.contains("mcp-rest") || low.contains("advisor") || low.contains("llm") || low.contains("assistente de ia")) {
+        out.add("prompt_injection")
+    }
+    if (low.contains("deserial") || low.contains("desserializ") || low.contains("phar://") || low.contains("unserialize(") || low.contains("__wakeup") || low.contains("__destruct") || low.contains("readobject") || low.contains("ysoserial") || low.contains("pickle") || low.contains("varchainpayload") || (low.contains("h2") && low.contains("jdbc"))) {
+        out.add("deserialization")
+    }
+    if (low.contains("169.254.169.254") || low.contains("metadata.google.internal") || low.contains("imds") || low.contains("instance metadata") || low.contains("iam role") || low.contains("machine_iam_role") || (low.contains("metadata") && (low.contains("aws") || low.contains("cloud") || low.contains("credencia")))) {
+        out.add("cloud_metadata")
+    }
+    if (low.contains("docker.sock") || low.contains("privileged") || low.contains("chroot") || low.contains("docker group") || low.contains("docker run") || low.contains("docker load") || low.contains("container escape") || low.contains("kubernetes") || low.contains("kubelet") || low.contains("service account") || low.contains("hostpath") || low.contains("cap_sys_admin")) {
+        out.add("container_docker")
+    }
+    if (low.contains("active directory") || low.contains("kerberos") || low.contains("ldap") || low.contains("winrm") || low.contains("smbclient") || low.contains("netbios") || low.contains("rpcbind") || low.contains("smb share") || low.contains("smb ")) {
+        out.add("network_ad")
+    }
+    if (low.contains("race condition") || low.contains("toctou") || low.contains("business logic") || low.contains("logic flaw") || low.contains("price manipulation") || low.contains("coupon") || low.contains("condicao de corrida")) {
+        out.add("race_logic")
+    }
+    if (low.contains("graphql")) {
+        out.add("graphql")
+    }
+    if (low.contains("websocket") || low.contains("ws://") || low.contains("wss://") || low.contains("upgrade: websocket") || low.contains("ws frame") || low.contains("websocket frame")) {
+        out.add("websocket")
+    }
+    if (low.contains("cache poisoning") || low.contains("web cache") || low.contains("request smuggling") || low.contains("http desync") || low.contains("dessincronia")) {
+        out.add("http_cache")
+    }
+    return out
+}
+
+String secRAdvHypothesis(String sig) {
+    if (sig == "prompt_injection") {
+        return "Hipotese (INVESTIGATION_REQUIRED): superficie LLM/assistente com possivel prompt injection — conteudo externo pode tentar alterar instrucoes, expor system prompt ou abusar de ferramentas; confirmar com dados sinteticos em laboratorio, checando permissoes de cada tool call e separacao instrucoes x dados."
+    }
+    if (sig == "deserialization") {
+        return "Hipotese (INVESTIGATION_REQUIRED): possivel deserializacao insegura (PHP phar/unserialize, Java readObject/PHAR, Python pickle, .NET) a partir de dados controlados — confirmar formato/consumidor em copia descartavel e allowlist de tipos."
+    }
+    if (sig == "cloud_metadata") {
+        return "Hipotese (INVESTIGATION_REQUIRED): possivel exposicao de metadata/credenciais cloud (IMDS/169.254.169.254/IAM role) via SSRF ou leitura local — validar com endpoint metadata de laboratorio e bloqueio de rede interna."
+    }
+    if (sig == "container_docker") {
+        return "Hipotese (INVESTIGATION_REQUIRED): risco de container/Docker (docker socket, privileged, docker group, chroot/escape, Kubernetes RBAC/service account) — revisar isolamento e permissoes em copia descartavel."
+    }
+    if (sig == "network_ad") {
+        return "Hipotese (HYPOTHESIS): superficie de rede/Active Directory (SMB/LDAP/Kerberos/WinRM/RPC) citada — revisar autenticacao, assinatura, delegacoes e segmentacao em laboratorio isolado."
+    }
+    if (sig == "race_logic") {
+        return "Hipotese (INVESTIGATION_REQUIRED): possivel condicao de corrida/logica de negocio (TOCTOU, cupom/saldo/limite/preco) — modelar fluxo esperado e validar concorrencia limitada em copia descartavel."
+    }
+    if (sig == "graphql") {
+        return "Hipotese (HYPOTHESIS): endpoint GraphQL — revisar introspeccao, limites de profundidade/complexidade e permissoes por campo em laboratorio."
+    }
+    if (sig == "websocket") {
+        return "Hipotese (INVESTIGATION_REQUIRED): WebSocket handshake/frames — validar Origin, checagem de credenciais no upgrade e permissoes por mensagem; risco de Cross-Site WebSocket Hijacking."
+    }
+    if (sig == "http_cache") {
+        return "Hipotese (INVESTIGATION_REQUIRED): sinais de HTTP request smuggling/cache poisoning — validar enquadramento TE/CL e chaves de cache em proxy reverso de laboratorio."
+    }
+    return ""
+}
+
+String secRAdvTest(String sig) {
+    if (sig == "prompt_injection") {
+        return "Prioridade 2 (LLM): em laboratorio com dados sinteticos, verificar se entrada maliciosa revela instrucoes internas ou aciona tools fora do escopo; confirmar allowlist/autorizacao de ferramentas e tratamento de conteudo externo como dado."
+    }
+    if (sig == "deserialization") {
+        return "Prioridade 1 (deserializacao): inspecionar formato/consumidor e testar apenas tipos/allowlist em copia descartavel; nunca reutilizar gadget de producao."
+    }
+    if (sig == "cloud_metadata") {
+        return "Prioridade 1 (cloud metadata): usar servico metadata simulado/loopback de laboratorio, confirmar se role/credenciais sao acessiveis e validar bloqueio de IMDS/rede interna."
+    }
+    if (sig == "container_docker") {
+        return "Prioridade 2 (container): auditar Dockerfile/compose/Cluster (privileged, mounts, docker socket, capabilities, RBAC) em copia de laboratorio; confirmar isolamento sem escapar do host."
+    }
+    if (sig == "network_ad") {
+        return "Prioridade 2 (rede/AD): inventariar servicos e autenticacao em laboratorio isolado; verificar signing, segmentacao e least privilege."
+    }
+    if (sig == "race_logic") {
+        return "Prioridade 2 (race/logic): repetir o fluxo com requisicoes concorrentes limitadas e dados descartaveis; medir consistencia/limite/efeito colateral e confirmar transacao."
+    }
+    if (sig == "graphql") {
+        return "Prioridade 2 (GraphQL): validar limites de query, introspeccao e permissoes por campo com consultas inofensivas em laboratorio."
+    }
+    if (sig == "websocket") {
+        return "Prioridade 2 (WebSocket): testar Origin cruzada e mensagens sem credencial em laboratorio controlado; verificar autorizacao por mensagem."
+    }
+    if (sig == "http_cache") {
+        return "Prioridade 2 (smuggling/cache): testar enquadramento e chaves de cache em proxy reverso de laboratorio; nunca contra terceiros."
+    }
+    return ""
+}
+
+String secREvidenceState(SecurityReasoningResult r) {
+    // Nunca retorna CONFIRMED: confirmacao exige evidencia reproduzida no
+    // SecurityLearningEngine, fora do Reasoning.
+    var status = r.status.toUpperCase()
+    if (status == "INCONCLUSIVE") {
+        return "INSUFFICIENT_EVIDENCE"
+    }
+    if (status == "OBSERVATION") {
+        if (r.confidence < 0.35) {
+            return "INSUFFICIENT_EVIDENCE"
+        }
+        return "LEGITIMATE_OBSERVATION"
+    }
+    if (r.confidence >= 0.78) {
+        return "SUPPORTED_BY_EVIDENCE"
+    }
+    if (r.confidence >= 0.58) {
+        return "HYPOTHESIS"
+    }
+    return "INSUFFICIENT_EVIDENCE"
+}
+
+String secRTechHypothesis(String sig) {
+    if (sig == "injection") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de SQL injection/NoSQL ou execucao de comando (RCE) em entrada/artefato — revisar ponto de entrada, contexto do interpretador e validar em copia descartavel com entrada inofensiva."
+    }
+    if (sig == "xss") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de XSS (cross-site scripting) — revisar codificacao de saida e contexto HTML/JS/atributo em laboratorio."
+    }
+    if (sig == "traversal") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de Path Traversal/LFI (leitura de arquivo local) — validar canonizacao de caminho e diretorio permitido em copia descartavel."
+    }
+    if (sig == "rfi") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de Remote File Inclusion (RFI) via include/require remoto — validar allowlist/URL include em copia descartavel isolada."
+    }
+    if (sig == "ssti") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de SSTI (Server-Side Template Injection) — validar avaliacao de template e contexto de saida em laboratorio."
+    }
+    if (sig == "xxe") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de XXE (XML External Entity) — validar parser XML com DTD/entidade controlada em laboratorio e bloqueio de entidades externas."
+    }
+    if (sig == "ssrf") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de SSRF (Server-Side Request Forgery) — validar com destino loopback/servico interno simulado de laboratorio e bloqueio de rede interna."
+    }
+    if (sig == "upload") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de upload/arquivo irrestrito ou execucao de arquivo enviado — validar extensao/tipo real, armazenamento fora do webroot e execucao em copia descartavel."
+    }
+    if (sig == "access_control") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de falha de controle de acesso (BOLA/IDOR/BFLA ou autorizacao por objeto/papel) — comparar identidades autorizadas e confirmar titularidade/papel."
+    }
+    if (sig == "session") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de sessao/cookie (hijacking, poisoning, cookie inseguro) — revisar atributos HttpOnly/Secure/SameSite, rotacao e invalidacao em laboratorio."
+    }
+    if (sig == "jwt") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de JWT/token de autenticacao — validar assinatura, alg, expiracao, audiencia e revogacao com token de laboratorio."
+    }
+    if (sig == "csrf") {
+        return "Hipotese (HYPOTHESIS): evidencia de CSRF — verificar token anti-CSRF, SameSite e validacao de Origin em laboratorio."
+    }
+    if (sig == "cors") {
+        return "Hipotese (INVESTIGATION_REQUIRED): evidencia de CORS permissivo/reflexivo — validar Allow-Origin x Allow-Credentials com origem de laboratorio."
+    }
+    if (sig == "privilege_escalation") {
+        return "Hipotese (HYPOTHESIS): evidencia de privilege escalation local (sudo/SUID/capabilities/PATH ou library hijacking/cron wildcard) — revisar permissoes e validar em copia descartavel isolada."
+    }
+    return ""
+}
+
+String secRTechTest(String sig) {
+    if (sig == "injection") {
+        return "Prioridade 1 (injection): em copia descartavel, comparar entrada normal com entrada inofensiva que altere a interpretacao; confirmar causa raiz e parametrizacao/allowlist."
+    }
+    if (sig == "xss") {
+        return "Prioridade 2 (XSS): enviar marcador inofensivo em copia descartavel e verificar codificacao de saida em HTML/JS/atributo."
+    }
+    if (sig == "traversal") {
+        return "Prioridade 2 (traversal): testar caminho relativo controlado em copia descartavel e confirmar bloqueio fora do diretorio permitido."
+    }
+    if (sig == "rfi") {
+        return "Prioridade 2 (RFI): validar include remoto/allowlist em copia descartavel isolada; nunca incluir URL externa real."
+    }
+    if (sig == "ssti") {
+        return "Prioridade 2 (SSTI): enviar expressao matematica inofensiva em copia descartavel e verificar se o template e avaliado no servidor."
+    }
+    if (sig == "xxe") {
+        return "Prioridade 1 (XXE): testar parser XML em copia descartavel com entidade externa inofensiva e confirmar bloqueio de DTD/entidades."
+    }
+    if (sig == "ssrf") {
+        return "Prioridade 1 (SSRF): usar URL loopback/servico de laboratorio controlado e confirmar bloqueio de metadata/rede interna."
+    }
+    if (sig == "upload") {
+        return "Prioridade 1 (upload): testar extensoes/tipos permitidos e conteudo inofensivo em laboratorio; confirmar armazenamento fora do webroot."
+    }
+    if (sig == "access_control") {
+        return "Prioridade 1 (access control): repetir a operacao com usuario A, usuario B e anonimo autorizados, comparando status/corpo redigido e titularidade."
+    }
+    if (sig == "session") {
+        return "Prioridade 2 (sessao): inspecionar Set-Cookie e ciclo login/logout/rotacao em copia descartavel."
+    }
+    if (sig == "jwt") {
+        return "Prioridade 2 (JWT): analisar token de laboratorio localmente e verificar alg, expiracao, audiencia e assinatura no servidor."
+    }
+    if (sig == "csrf") {
+        return "Prioridade 2 (CSRF): verificar token anti-CSRF/SameSite/Origin em laboratorio controlado."
+    }
+    if (sig == "cors") {
+        return "Prioridade 2 (CORS): testar Origin de laboratorio com/sem credenciais e confirmar cabecalhos."
+    }
+    if (sig == "privilege_escalation") {
+        return "Prioridade 2 (privesc): auditar sudoers, SUID/capabilities, PATH scripts e cron em copia descartavel; confirmar impacto sem sair do host."
+    }
+    return ""
+}
+
+List<String> secRContextTechSignals(String raw) {
+    var out: List<String> = listOf()
+    if (raw == null) {
+        return out
+    }
+    var low = secRDecodeDeep(raw).toLowerCase()
+    if (low.contains("sql injection") || low.contains("sqli") || low.contains("sql error") || low.contains("union select") || low.contains("error-based") || low.contains("nosql") || low.contains("command injection") || low.contains("remote code execution") || low.contains("rce") || low.contains("webshell") || low.contains("code execution") || low.contains("eval(")) {
+        out.add("injection")
+    }
+    if (low.contains("xss") || low.contains("cross-site scripting") || low.contains("stored xss") || low.contains("reflected xss")) {
+        out.add("xss")
+    }
+    if (low.contains("lfi") || low.contains("local file inclusion") || low.contains("path traversal") || low.contains("directory traversal") || low.contains("file inclusion")) {
+        out.add("traversal")
+    }
+    if (low.contains("rfi") || low.contains("remote file inclusion")) {
+        out.add("rfi")
+    }
+    if (low.contains("ssti") || low.contains("template injection") || low.contains("server-side template") || low.contains("twig") || low.contains("jinja") || low.contains("ejs")) {
+        out.add("ssti")
+    }
+    if (low.contains("xxe") || low.contains("xml external entity") || low.contains("dtd externo") || low.contains("external entity")) {
+        out.add("xxe")
+    }
+    if (low.contains("ssrf") || low.contains("server-side request") || low.contains("server side request")) {
+        out.add("ssrf")
+    }
+    if (low.contains("upload") && (low.contains("webshell") || low.contains("shell.php") || low.contains("shell.phar") || low.contains("unrestricted") || low.contains("upload de arquivo") || low.contains("upload irrestrito") || low.contains("multipart"))) {
+        out.add("upload")
+    }
+    if (low.contains("idor") || low.contains("bola") || low.contains("bfla") || low.contains("broken access") || low.contains("mass assignment") || low.contains("newrole") || low.contains("outro usuario") || low.contains("matriz de autorizacao") || low.contains("authorization bypass")) {
+        out.add("access_control")
+    }
+    if (low.contains("session hijack") || low.contains("session poisoning") || low.contains("cookie") || low.contains("sessao") || low.contains("session")) {
+        out.add("session")
+    }
+    if (low.contains("jwt") || low.contains("alg none") || low.contains("jsonwebtoken") || low.contains("pyjwt")) {
+        out.add("jwt")
+    }
+    if (low.contains("csrf") || low.contains("cross-site request forgery")) {
+        out.add("csrf")
+    }
+    if (low.contains("cors") || low.contains("access-control-allow-origin")) {
+        out.add("cors")
+    }
+    if (low.contains("sudo ") || low.contains("nopasswd") || low.contains("suid") || low.contains("cap_setuid") || low.contains("capabilities") || low.contains("path hijack") || low.contains("library hijack") || low.contains("cron wildcard") || low.contains("wildcard injection") || low.contains("privilege escalation") || low.contains("escalacao de privilegios")) {
+        out.add("privilege_escalation")
+    }
+    return out
+}
+
+Double secRConfidence(Double base, Int strong, Int medium, Int weak) {
+    // Confianca e probabilidade estimada de a hipotese merecer investigacao,
+    // nao certeza de vulnerabilidade; satura abaixo de 0.93 (nunca CONFIRMED).
+    // Caller passa base ~0.42-0.45; o piso pratico de hipotese investigavel
+    // fica ~0.62 e cresce com sinais convergentes.
+    var v = base + 0.18 + strong * 0.09 + medium * 0.055 + weak * 0.025
+    if (v > 0.93) {
+        v = 0.93
+    }
+    if (v < 0.2) {
+        v = 0.2
+    }
+    return math.roundTo(v, 2)
+}
+
+List<String> secRCitations(SecurityKnowledgeBase kb, String query, Int limit) {
+    var out: List<String> = listOf()
+    var hits = kb.search(query, "", limit)
+    for (var h in hits) {
+        out.add("[kb:" + h.chunk.docId + "#" + h.chunk.section + "] " + h.chunk.sources + " (" + h.chunk.sourceUrls + ")")
+    }
+    return out
+}
+
+List<String> secRFallbackCitations(SecurityKnowledgeBase kb, String query, Int limit) {
+    var out = secRCitations(kb, query, limit)
+    if (out.size() == 0) {
+        out = secRCitations(kb, "OWASP API security authentication authorization web security testing", limit)
+    }
+    return out
+}
+
+String secRReviewText(SecurityReasoningResult r) {
+    var out = "## Revisao critica (autorrevisao)\n\n"
+    out += "- Status=" + r.status + "; confianca=" + String.valueOf(math.roundTo(r.confidence, 2))
+        + "; hipoteses=" + String.valueOf(r.hypotheses.size()) + "; testes=" + String.valueOf(r.tests.size())
+        + "; fontes=" + String.valueOf(r.citations.size()) + ".\n"
+    if (r.status == "INVESTIGATION_REQUIRED" || r.status == "HYPOTHESIS" || r.status == "POTENTIAL_ISSUE") {
+        out += "- Nenhuma conclusao confirmada: as hipoteses exigem teste controlado e evidencia reproduzivel.\n"
+    }
+    if (r.hypotheses.size() == 0) {
+        out += "- Sem hipoteses suficientes: ampliar coleta de evidencias antes de concluir.\n"
+    }
+    if (r.tests.size() == 0) {
+        out += "- Sem testes sugeridos: revisar escopo/contexto e definir validacao segura.\n"
+    }
+    if (r.citations.size() == 0) {
+        out += "- Sem fontes locais relevantes: tratar conclusoes com cautela e atualizar a Knowledge Base.\n"
+    }
+    var all = secJoin(r.observations, "\n") + "\n" + secJoin(r.hypotheses, "\n")
+    if (all.toLowerCase().contains("contradicao") || all.toLowerCase().contains("conflito")) {
+        out += "- Contradicao/conflito apontado explicitamente: priorizar o teste que resolve a inconsistencia entre as evidencias.\n"
+    }
+    out += "- Explicacoes alternativas (design, outro usuario/recurso, validacao ausente sem exploracao) devem ser descartadas antes de classificar como vulnerabilidade.\n"
+    return out
+}
+
+String secRReport(String title, SecurityReasoningResult r) {
+    var out = "# " + title + "\n\n"
+    out += "- Status: " + r.status + "\n- Confianca: " + String.valueOf(math.roundTo(r.confidence, 2)) + "\n"
+    out += "- Estado da evidencia: " + secREvidenceState(r) + " (estimativa para investigacao; nunca CONFIRMED automatico)\n\n"
+    out += "## Sumario\n\n" + r.summary + "\n\n"
+    out += secRReviewText(r) + "\n"
+    out += "## Observacoes\n\n"
+    for (var o in r.observations) {
+        out += "- " + o + "\n"
+    }
+    out += "\n## Hipoteses e limitacoes\n\n"
+    for (var h in r.hypotheses) {
+        out += "- " + h + "\n"
+    }
+    out += "\n## Testes sugeridos (validacao controlada)\n\n"
+    var ti = 0
+    for (var t in r.tests) {
+        ti = ti + 1
+        out += String.valueOf(ti) + ". " + t + "\n"
+    }
+    out += "\n## Recomendacoes\n\n"
+    for (var rec in r.recommendations) {
+        out += "- " + rec + "\n"
+    }
+    out += "\n## Fontes consultadas\n\n"
+    for (var c in r.citations) {
+        out += "- " + c + "\n"
+    }
+    out += secStructuredFindingsMarkdown(secStructureReasoning(r, title))
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// Análise Diferencial (respostas HTTP)
+// ---------------------------------------------------------------------------
+SecurityReasoningResult secDifferentialAnalysis(SecurityKnowledgeBase kb, String labelA, String rawA, String labelB, String rawB) {
+    var obs: List<String> = listOf()
+    var hyps: List<String> = listOf()
+    var recs: List<String> = listOf()
+    var tests: List<String> = listOf()
+    var rawAL = rawA.toLowerCase()
+    var rawBL = rawB.toLowerCase()
+    if (rawA.trim().length() == 0 || rawB.trim().length() == 0) {
+        obs.add("Resposta ausente para " + labelA + " ou " + labelB + "; analise inconclusiva.")
+        recs.add("Coletar ambas as respostas completas (status, cabecalhos e corpo) antes de comparar.")
+        return SecurityReasoningResult("INCONCLUSIVE", "differential", 0.2,
+            "Comparacao diferencial sem dados suficientes; nenhuma hipotese formulada.",
+            obs, hyps, recs, tests, secRCitations(kb, "analise diferencial autenticacao autorizacao", 2),
+            secRReport("Analise Diferencial", SecurityReasoningResult("INCONCLUSIVE", "differential", 0.2,
+                "Comparacao diferencial sem dados suficientes; nenhuma hipotese formulada.", obs, hyps, recs, tests, listOf(), "")))
+    }
+    var stA = secRStatusCode(rawA)
+    var stB = secRStatusCode(rawB)
+    var bodyA = secRBody(rawA)
+    var bodyB = secRBody(rawB)
+    var ctA = secRHeader(rawA, "content-type").toLowerCase()
+    var ctB = secRHeader(rawB, "content-type").toLowerCase()
+    var setCookiesA = secRHeaderAll(rawA, "set-cookie")
+    var setCookiesB = secRHeaderAll(rawB, "set-cookie")
+    var cookieA = secJoin(setCookiesA, " ; ")
+    var cookieB = secJoin(setCookiesB, " ; ")
+    var corsA = secRHeader(rawA, "access-control-allow-origin")
+    var corsB = secRHeader(rawB, "access-control-allow-origin")
+    var acacA = secRHeader(rawA, "access-control-allow-credentials")
+    var acacB = secRHeader(rawB, "access-control-allow-credentials")
+    var cacheA = secRHeader(rawA, "cache-control")
+    var cacheB = secRHeader(rawB, "cache-control")
+    var wwwA = secRHeader(rawA, "www-authenticate")
+    var wwwB = secRHeader(rawB, "www-authenticate")
+    var locA = secRHeader(rawA, "location")
+    var locB = secRHeader(rawB, "location")
+    var teA = secRHeader(rawA, "transfer-encoding")
+    var teB = secRHeader(rawB, "transfer-encoding")
+    var clA = secRHeader(rawA, "content-length")
+    var clB = secRHeader(rawB, "content-length")
+    var keysA = secRJsonKeys(bodyA)
+    var keysB = secRJsonKeys(bodyB)
+    var pathsA = secRJsonPaths(bodyA)
+    var pathsB = secRJsonPaths(bodyB)
+    var dupHeadersA = secRDuplicateHeaders(rawA)
+    var dupHeadersB = secRDuplicateHeaders(rawB)
+
+    var strong = 0
+    var medium = 0
+    var weak = 0
+    var risky = false
+
+    obs.add(labelA + ": status=" + String.valueOf(stA) + ", bytes=" + String.valueOf(bodyA.length()) + ", content-type=" + ctA + ", cache=" + cacheA + ", json_keys=" + String.valueOf(keysA.size()))
+    obs.add(labelB + ": status=" + String.valueOf(stB) + ", bytes=" + String.valueOf(bodyB.length()) + ", content-type=" + ctB + ", cache=" + cacheB + ", json_keys=" + String.valueOf(keysB.size()))
+
+    // 1) Diferença de status: autenticação/autorização, existência e erro.
+    if (stA != stB && stA > 0 && stB > 0) {
+        obs.add("Diferenca de status HTTP: " + String.valueOf(stA) + " vs " + String.valueOf(stB) + ".")
+        var a2xx = stA >= 200 && stA < 300
+        var b2xx = stB >= 200 && stB < 300
+        var aAuth = stA == 401 || stA == 403
+        var bAuth = stB == 401 || stB == 403
+        if ((a2xx && bAuth) || (b2xx && aAuth)) {
+            strong = strong + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): diferenca 2xx vs 4xx entre os contextos sugere verificacao incompleta de autenticacao/autorizacao (possivel BOLA/BFLA/IDOR). Confirmar no mesmo endpoint com usuario A e B autorizados.")
+            tests.add("Prioridade 1 (autorizacao): repetir a mesma requisicao no mesmo endpoint com usuario A e usuario B autorizados, comparando status, cabecalhos e corpo.")
+        } else if ((a2xx && stB == 404) || (b2xx && stA == 404)) {
+            medium = medium + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): 2xx vs 404 pode indicar diferenca de existencia/enumeracao de objeto (IDOR/BOLA) ou apenas recurso distinto; validar no mesmo endpoint com identificadores controlados.")
+            tests.add("Prioridade 1 (existencia): repetir no mesmo endpoint com identificadores validos, inexistentes e de outro usuario autorizado, sem alterar estado.")
+        } else if (stA >= 500 || stB >= 500) {
+            medium = medium + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): erro 5xx em um dos contextos — revisar corpo/cabecalhos para possivel info disclosure e estabilidade; confirmar em laboratorio.")
+            tests.add("Prioridade 1 (erro): reproduzir o 5xx em laboratorio com entrada inofensiva e verificar mensagem/corpo expostos.")
+        } else if ((stA == 301 || stA == 302 || stA == 307 || stA == 308) || (stB == 301 || stB == 302 || stB == 307 || stB == 308)) {
+            weak = weak + 1
+            obs.add("Diferenca de redirecionamento entre contextos; verificar destino (Location) e validacao de URL.")
+        }
+    }
+
+    // 2) Diff de chaves JSON e campos sensíveis.
+    var addedKeys: List<String> = listOf()
+    var removedKeys: List<String> = listOf()
+    var sensitiveFlatFlagged = false
+    for (var k in keysA) {
+        if (keysB.contains(k) == false) {
+            removedKeys.add(k)
+        }
+    }
+    for (var k2 in keysB) {
+        if (keysA.contains(k2) == false) {
+            addedKeys.add(k2)
+        }
+    }
+    if (addedKeys.size() > 0 || removedKeys.size() > 0) {
+        obs.add("Chaves JSON diferentes: apenas_em_" + labelA + "=[" + secRListText(removedKeys) + "] apenas_em_" + labelB + "=[" + secRListText(addedKeys) + "].")
+        var sensAll = secRSensitiveKeys()
+        var sensDiff: List<String> = listOf()
+        for (var k3 in addedKeys) {
+            if (sensAll.contains(k3)) {
+                sensDiff.add(k3)
+            }
+        }
+        for (var k4 in removedKeys) {
+            if (sensAll.contains(k4)) {
+                sensDiff.add(k4)
+            }
+        }
+        if (sensDiff.size() > 0) {
+            strong = strong + 1
+            risky = true
+            sensitiveFlatFlagged = true
+            obs.add("Campos sensiveis diferentes: [" + secRListText(sensDiff) + "].")
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): campos sensiveis/privilegiados diferentes entre respostas (possivel exposicao de dados ou BOLA/IDOR). Confirmar se os dados pertencem ao titular testado e se a resposta altera estado.")
+            tests.add("Prioridade 1 (dados): confirmar a titularidade dos campos retornados (" + secRListText(sensDiff) + ") com usuario A e B autorizados; nunca usar dados reais de terceiros.")
+        }
+    }
+    var bodyDiff = bodyA != bodyB
+    if (pathsA.size() > 0 || pathsB.size() > 0) {
+        var pAdded: List<String> = listOf()
+        var pRemoved: List<String> = listOf()
+        for (var pa in pathsA) {
+            if (pathsB.contains(pa) == false) {
+                pRemoved.add(pa)
+            }
+        }
+        for (var pb in pathsB) {
+            if (pathsA.contains(pb) == false) {
+                pAdded.add(pb)
+            }
+        }
+        if (pAdded.size() > 0 || pRemoved.size() > 0) {
+            obs.add("Caminhos JSON (inclui aninhados/arrays) diferentes: apenas_" + labelA + "=[" + secRListText(pRemoved) + "] apenas_" + labelB + "=[" + secRListText(pAdded) + "].")
+            var nestedSens: List<String> = listOf()
+            for (var pa2 in pRemoved) {
+                if (secRSensitiveJsonPaths(listOf(pa2)).size() > 0) {
+                    nestedSens.add(pa2)
+                }
+            }
+            for (var pb2 in pAdded) {
+                if (secRSensitiveJsonPaths(listOf(pb2)).size() > 0) {
+                    nestedSens.add(pb2)
+                }
+            }
+            if (nestedSens.size() > 0 && sensitiveFlatFlagged == false) {
+                strong = strong + 1
+                risky = true
+                hyps.add("Hipotese (INVESTIGATION_REQUIRED): campos sensiveis em caminhos JSON aninhados diferentes entre contextos (" + secRListText(nestedSens) + ") — possivel BOLA/IDOR/exposicao de dados; confirmar titularidade e autorizacao por objeto.")
+                tests.add("Prioridade 1 (dados aninhados): verificar cada campo sensivel aninhado (" + secRListText(nestedSens) + ") com usuario A e B autorizados.")
+            }
+        }
+    }
+    if (dupHeadersA.size() > 0 || dupHeadersB.size() > 0) {
+        obs.add("Headers repetidos: A=[" + secRListText(dupHeadersA) + "] B=[" + secRListText(dupHeadersB) + "].")
+        var framing = false
+        for (var dh in dupHeadersA) {
+            if (dh == "content-length" || dh == "transfer-encoding" || dh == "host") {
+                framing = true
+            }
+        }
+        for (var dh2 in dupHeadersB) {
+            if (dh2 == "content-length" || dh2 == "transfer-encoding" || dh2 == "host") {
+                framing = true
+            }
+        }
+        if (framing) {
+            strong = strong + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): headers de enquadramento/roteamento repetidos (Content-Length/Transfer-Encoding/Host) — possivel request smuggling ou host routing ambiguo; validar em proxy de laboratorio.")
+            tests.add("Prioridade 1 (smuggling): validar headers duplicados em proxy reverso de laboratorio; registrar como cada hop interpreta a mensagem.")
+        } else {
+            weak = weak + 1
+        }
+    }
+    if (bodyDiff) {
+        obs.add("Corpos diferem (A=" + String.valueOf(bodyA.length()) + " bytes; B=" + String.valueOf(bodyB.length()) + " bytes).")
+        var sensitiveWords = listOf("admin", "secret", "token", "password", "internal", "private", "role", "email", "ssn", "invoice", "balance", "debug", "api_key", "credit")
+        var inA: List<String> = listOf()
+        var inB: List<String> = listOf()
+        for (var s in sensitiveWords) {
+            if (bodyA.toLowerCase().contains(s)) {
+                inA.add(s)
+            }
+            if (bodyB.toLowerCase().contains(s)) {
+                inB.add(s)
+            }
+        }
+        var onlyA: List<String> = listOf()
+        var onlyB: List<String> = listOf()
+        for (var sa in inA) {
+            if (inB.contains(sa) == false) {
+                onlyA.add(sa)
+            }
+        }
+        for (var sb in inB) {
+            if (inA.contains(sb) == false) {
+                onlyB.add(sb)
+            }
+        }
+        if (onlyA.size() > 0 || onlyB.size() > 0) {
+            medium = medium + 1
+            risky = true
+            obs.add("Palavras sensiveis exclusivas: A=[" + secRListText(onlyA) + "] B=[" + secRListText(onlyB) + "].")
+            if (addedKeys.size() == 0 && removedKeys.size() == 0) {
+                hyps.add("Hipotese (INVESTIGATION_REQUIRED): diferenca de conteudo com termos sensiveis entre contextos (possivel exposicao de dados/BOLA/IDOR). Confirmar no mesmo endpoint com papeis diferentes.")
+            }
+        }
+        if (secRContainsAny(bodyA, listOf("stack trace", "traceback", "sqlstate", "sqlexception", "exception", "at line", "syntax error")) || secRContainsAny(bodyB, listOf("stack trace", "traceback", "sqlstate", "sqlexception", "exception", "at line", "syntax error"))) {
+            medium = medium + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): mensagem de erro detalhada/stack trace em um dos corpos — possivel info disclosure; revisar logs e mensagem exposta.")
+            tests.add("Prioridade 2 (erro): coletar a resposta de erro completa em laboratorio e verificar quais detalhes internos sao expostos.")
+        }
+        if (secRContainsAny(bodyA, listOf("syntax error", "invalid query", "unterminated")) || secRContainsAny(bodyB, listOf("syntax error", "invalid query", "unterminated"))) {
+            weak = weak + 1
+            obs.add("Mensagem sugere erro de consulta/interpretacao; revisar entrada e tratamento de erros.")
+        }
+    } else {
+        obs.add("Corpos identicos (comparacao textual direta).")
+    }
+    if (ctA != ctB) {
+        obs.add("Content-Type difere: A=[" + ctA + "] B=[" + ctB + "] (pode ser comportamento esperado de representacao/negociacao).")
+        weak = weak + 1
+    }
+
+    // 3) Cookies e sessão.
+    var cookieToCheck = cookieB
+    if (cookieToCheck.length() == 0) {
+        cookieToCheck = cookieA
+    }
+    if (cookieA != cookieB) {
+        obs.add("Set-Cookie difere entre os contextos (A_headers=" + String.valueOf(setCookiesA.size()) + ", B_headers=" + String.valueOf(setCookiesB.size()) + ").")
+        weak = weak + 1
+    }
+    if (cookieToCheck.length() > 0) {
+        var missing = ""
+        if (cookieToCheck.contains("HttpOnly") == false) {
+            missing += "HttpOnly "
+        }
+        if (cookieToCheck.contains("Secure") == false) {
+            missing += "Secure "
+        }
+        if (cookieToCheck.contains("SameSite") == false) {
+            missing += "SameSite "
+        }
+        if (missing.length() > 0) {
+            medium = medium + 1
+            risky = true
+            obs.add("Cookie observado sem atributos: " + missing.trim() + ".")
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): cookie de sessao com atributos ausentes (" + missing.trim() + ") — revisar politica de sessao/transporte; confirmar impacto em laboratorio.")
+            tests.add("Prioridade 2 (sessao): inspecionar todos os Set-Cookie (HttpOnly/Secure/SameSite/Path/Domain/Max-Age) e o ciclo de sessao com conta de laboratorio.")
+        } else {
+            obs.add("Cookie observado com HttpOnly/Secure/SameSite presentes; ainda revisar expiracao/escopo/rotacao.")
+        }
+    }
+
+    // 4) CORS.
+    if (corsA.length() > 0 || corsB.length() > 0) {
+        obs.add("CORS Allow-Origin: A=[" + corsA + "] B=[" + corsB + "]; Allow-Credentials: A=[" + acacA + "] B=[" + acacB + "].")
+        var wildcard = corsA == "*" || corsB == "*" || corsA == "null" || corsB == "null"
+        var creds = acacA.toLowerCase() == "true" || acacB.toLowerCase() == "true"
+        if (wildcard) {
+            strong = strong + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): CORS com origem curinga/null" + secRPick(creds, " e credenciais", "") + " — validar com origem de laboratorio; confirmar se dados autenticados sao expostos.")
+            tests.add("Prioridade 2 (CORS): testar preflight/GET com Origin de laboratorio e sem credenciais reais, observando Allow-Origin/Allow-Credentials.")
+        } else if (corsA != corsB) {
+            weak = weak + 1
+            obs.add("Allow-Origin difere entre contextos; verificar se a origem e refletida dinamicamente.")
+        }
+    }
+
+    // 5) Cache e smuggling.
+    if (cacheA != cacheB) {
+        obs.add("Cache-Control difere: A=[" + cacheA + "] B=[" + cacheB + "].")
+        var aPublic = cacheA.toLowerCase().contains("public") || cacheA.toLowerCase().contains("max-age")
+        var bPublic = cacheB.toLowerCase().contains("public") || cacheB.toLowerCase().contains("max-age")
+        var aPrivate = cacheA.toLowerCase().contains("private") || cacheA.toLowerCase().contains("no-store")
+        var bPrivate = cacheB.toLowerCase().contains("private") || cacheB.toLowerCase().contains("no-store")
+        if ((aPublic || bPublic) && (aPrivate || bPrivate || cookieA.length() > 0 || cookieB.length() > 0)) {
+            medium = medium + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): configuracao de cache divergente entre respostas com potencial de cache poisoning/vazamento entre usuarios; validar chaves de cache e cabecalhos Vary.")
+            tests.add("Prioridade 2 (cache): comparar respostas com/sem cookie e cabecalhos de cache em proxy de laboratorio; confirmar se conteudo autenticado e cacheavel.")
+        } else {
+            weak = weak + 1
+        }
+    }
+    if ((teA.length() > 0 && clA.length() > 0) || (teB.length() > 0 && clB.length() > 0)) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): Transfer-Encoding e Content-Length presentes simultaneamente na resposta — possivel ambiguidade de enquadramento HTTP (request smuggling/desync) a validar em proxy de laboratorio.")
+        tests.add("Prioridade 2 (smuggling): validar em proxy reverso de laboratorio como TE/CL sao tratados; nunca testar contra terceiros.")
+    }
+    if (wwwA.length() > 0 || wwwB.length() > 0) {
+        obs.add("WWW-Authenticate: A=[" + wwwA + "] B=[" + wwwB + "].")
+    }
+    if (locA.length() > 0 || locB.length() > 0) {
+        if (locA != locB) {
+            obs.add("Location difere: A=[" + locA + "] B=[" + locB + "].")
+            weak = weak + 1
+            if (locA.length() > 0 && (locA.toLowerCase().contains("http://") || locA.toLowerCase().contains("https://"))) {
+                hyps.add("Hipotese (HYPOTHESIS): redirecionamento para URL absoluta/fornecida — verificar validacao de destino (open redirect) em laboratorio.")
+            }
+        }
+    }
+
+    // Testes de base e priorização (evita duplicar os já adicionados).
+    var baseTests = listOf(
+        "Repetir a mesma requisicao no mesmo endpoint com usuario A e usuario B autorizados e comparar status, cabecalhos e corpo.",
+        "Trocar/remover cabecalhos de autenticacao (Authorization/Cookie) em laboratorio e verificar se a resposta muda de forma coerente.",
+        "Confirmar se qualquer dado recebido pertence ao usuario testado; nunca usar dados reais de terceiros."
+    )
+    for (var bt in baseTests) {
+        if (tests.contains(bt) == false && tests.size() < 8) {
+            tests.add(bt)
+        }
+    }
+    if (tests.size() > 0 && tests.get(0).startsWith("Prioridade 1:") == false) {
+        var prio = tests.get(0)
+        tests.set(0, "Prioridade 1: " + prio)
+    }
+    recs.add("Antes de concluir, descartar explicacoes alternativas: endpoints/recursos distintos podem diferir por design; confirmar no mesmo endpoint e contexto controlado.")
+    recs.add("Nao classificar como CONFIRMED sem reproducao controlada, evidencia e criterio de impacto.")
+    var query = "analise diferencial autenticacao autorizacao BOLA IDOR sessoes cookies CORS cache"
+    var cits = secRFallbackCitations(kb, query, 3)
+    var conf = 0.45
+    var status = "OBSERVATION"
+    if (risky) {
+        status = "INVESTIGATION_REQUIRED"
+        conf = secRConfidence(0.45, strong, medium, weak)
+    }
+    var summary = "Comparacao " + labelA + " vs " + labelB + ": status " + String.valueOf(stA) + " vs " + String.valueOf(stB)
+        + ", corpos " + secRPick(bodyDiff, "diferentes", "iguais") + ". Resultado e hipotese/observacao; exige validacao controlada. Confianca derivada de "
+        + String.valueOf(strong) + " sinal(is) forte(s), " + String.valueOf(medium) + " moderado(s) e " + String.valueOf(weak) + " fraco(s)."
+    if (risky == false) {
+        hyps.add("Nenhuma diferenca de risco evidente nos criterios analisados; ausencia de diferenca nao prova seguranca.")
+    }
+    var base = SecurityReasoningResult(status, "differential", conf, summary, obs, hyps, recs, tests, cits, "")
+    return SecurityReasoningResult(status, "differential", conf, summary, obs, hyps, recs, tests, cits, secRReport("Analise Diferencial: " + labelA + " vs " + labelB, base))
+}
+
+// ---------------------------------------------------------------------------
+// Análise de endpoint (requisição + resposta HTTP)
+// ---------------------------------------------------------------------------
+Int sensDiffFromPaths(List<String> paths) {
+    return paths.size()
+}
+
+SecurityReasoningResult secAnalyzeHttpExchange(SecurityKnowledgeBase kb, String requestText, String responseText) {
+    var obs: List<String> = listOf()
+    var hyps: List<String> = listOf()
+    var recs: List<String> = listOf()
+    var tests: List<String> = listOf()
+    var reqLine = secRFirstLine(requestText)
+    var method = ""
+    var target = ""
+    var parts = reqLine.split(" ")
+    if (parts.length >= 2) {
+        method = parts[0].toUpperCase()
+        target = parts[1]
+    }
+    var path = secRTokenPath(target)
+    var query = ""
+    var qpos = target.indexOf("?")
+    if (qpos >= 0) {
+        query = target.substring(qpos + 1)
+    }
+    var headerBlock = secRRequestHead(requestText)
+    var reqBody = ""
+    var reqMarker = requestText.indexOf("\n\n")
+    if (reqMarker >= 0) {
+        reqBody = requestText.substring(reqMarker + 2)
+    }
+    var reqCt = secRHeader(requestText, "content-type").toLowerCase()
+    var auth = secRHeader(requestText, "authorization")
+    var cookie = secRHeader(requestText, "cookie")
+    var origin = secRHeader(requestText, "origin")
+    var csrfHeader = secRHeader(requestText, "x-csrf-token")
+    if (csrfHeader.length() == 0) {
+        csrfHeader = secRHeader(requestText, "x-xsrf-token")
+    }
+    var queryKeys = secRQueryKeys(target)
+    var bodyKeys: List<String> = listOf()
+    if (reqBody.trim().length() > 0 && (reqCt.contains("json") || reqBody.trim().startsWith("{") || reqBody.trim().startsWith("["))) {
+        bodyKeys = secRJsonKeys(reqBody)
+    }
+    var reqPaths = secRJsonPaths(reqBody)
+    var multipartFields = secRMultipartFields(reqCt, reqBody)
+    var multipartFiles = secRMultipartFiles(reqCt, reqBody)
+    for (var mf in multipartFields) {
+        if (bodyKeys.contains(mf) == false) {
+            bodyKeys.add(mf)
+        }
+    }
+    var allReqKeys: List<String> = listOf()
+    for (var qk in queryKeys) {
+        if (allReqKeys.contains(qk) == false) {
+            allReqKeys.add(qk)
+        }
+    }
+    for (var bk in bodyKeys) {
+        if (allReqKeys.contains(bk) == false) {
+            allReqKeys.add(bk)
+        }
+    }
+    obs.add("Requisicao: " + secRPick(reqLine.length() > 0, reqLine, "(linha de requisicao ausente)"))
+    if (method.length() > 0) {
+        obs.add("Metodo=" + method + " Path=" + path + " Query=" + secClean(query, 160) + ".")
+    }
+    if (allReqKeys.size() > 0) {
+        obs.add("Parametros/campos observados na requisicao: [" + secRListText(allReqKeys) + "].")
+    }
+    obs.add("Autenticacao declarada: Authorization=" + secRPick(auth.length() > 0, "presente", "ausente") + ", Cookie=" + secRPick(cookie.length() > 0, "presente", "ausente") + ", Content-Type=" + reqCt + ".")
+
+    var st = secRStatusCode(responseText)
+    var ct = secRHeader(responseText, "content-type").toLowerCase()
+    var body = secRBody(responseText)
+    var setCookies = secRHeaderAll(responseText, "set-cookie")
+    var setCookie = secJoin(setCookies, " ; ")
+    var cors = secRHeader(responseText, "access-control-allow-origin")
+    var acac = secRHeader(responseText, "access-control-allow-credentials")
+    var hsts = secRHeader(responseText, "strict-transport-security")
+    var xcto = secRHeader(responseText, "x-content-type-options")
+    var xfo = secRHeader(responseText, "x-frame-options")
+    var csp = secRHeader(responseText, "content-security-policy")
+    var respBodyKeys = secRJsonKeys(body)
+    var respPaths = secRJsonPaths(body)
+    var respSensitivePaths = secRSensitiveJsonPaths(respPaths)
+    var location = secRHeader(responseText, "location")
+    var dupReqHeaders = secRDuplicateHeaders(requestText)
+    var dupRespHeaders = secRDuplicateHeaders(responseText)
+    obs.add("Resposta: status=" + String.valueOf(st) + ", content-type=" + ct + ", bytes=" + String.valueOf(body.length()) + ", json_keys=" + String.valueOf(respBodyKeys.size()) + ".")
+    if (respBodyKeys.size() > 0) {
+        obs.add("Campos JSON na resposta: [" + secRListText(respBodyKeys) + "].")
+    }
+    if (reqPaths.size() > 0) {
+        obs.add("Caminhos JSON da requisicao (aninhados): [" + secRListText(reqPaths) + "].")
+    }
+    if (respPaths.size() > 0) {
+        obs.add("Caminhos JSON da resposta (aninhados): [" + secRListText(respPaths) + "].")
+    }
+    if (multipartFields.size() > 0 || multipartFiles.size() > 0) {
+        obs.add("Multipart: campos=[" + secRListText(multipartFields) + "] arquivos=[" + secRListText(multipartFiles) + "].")
+    }
+    if (reqCt.contains("octet-stream") || reqCt.startsWith("image/") || reqCt.startsWith("audio/") || reqCt.startsWith("video/") || reqBody.startsWith("%PDF-")) {
+        obs.add("Corpo de requisicao binario/arquivo detectado (Content-Type=" + reqCt + "); analise textual limitada.")
+    }
+    if (ct.contains("octet-stream") || ct.startsWith("image/") || ct.startsWith("audio/") || ct.startsWith("video/") || body.startsWith("%PDF-")) {
+        obs.add("Corpo de resposta binario/arquivo detectado (Content-Type=" + ct + ").")
+    }
+    if (dupReqHeaders.size() > 0 || dupRespHeaders.size() > 0) {
+        obs.add("Headers repetidos nao usuais: requisicao=[" + secRListText(dupReqHeaders) + "] resposta=[" + secRListText(dupRespHeaders) + "].")
+    }
+
+    var strong = 0
+    var medium = 0
+    var weak = 0
+    var risky = false
+
+    // 1) Identificadores de objeto -> BOLA/IDOR.
+    var objectKeys: List<String> = listOf()
+    for (var k in allReqKeys) {
+        if (secRKeyLooksObject(k)) {
+            objectKeys.add(k)
+        }
+    }
+    var pathHasId = secRPathHasIdentifier(path)
+    if (objectKeys.size() > 0 || pathHasId) {
+        if (auth.length() == 0 && cookie.length() == 0) {
+            strong = strong + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): endpoint com identificador de objeto e sem credencial explicita na requisicao — possivel BOLA/IDOR. Testar com duas contas autorizadas e comparar dados.")
+        } else {
+            medium = medium + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): endpoint expoe identificador de objeto (" + secRListText(objectKeys) + ") — verificar autorizacao por objeto (BOLA/IDOR) com usuario A x usuario B.")
+        }
+        tests.add("Prioridade 1 (autorizacao): repetir a mesma requisicao com usuario A, usuario B e anonimo (quando autorizado), comparando status, cabecalhos e corpo; confirmar se dados de outro titular sao retornados.")
+    }
+
+    // 2) OAuth/redirect/SSRF e arquivos.
+    var remoteKeys = secRMatchKeys(allReqKeys, secRRemoteParamKeys())
+    var fileKeys = secRMatchKeys(allReqKeys, secRFileParamKeys())
+    var decodedTarget = secRDecode(target).toLowerCase()
+    if (remoteKeys.size() > 0 || decodedTarget.contains("url=http") || path.toLowerCase().contains("/fetch")) {
+        var loopback = decodedTarget.contains("127.0.0.1") || decodedTarget.contains("localhost") || decodedTarget.contains("169.254") || decodedTarget.contains("metadata") || decodedTarget.contains("internal")
+        if (loopback) {
+            strong = strong + 1
+        } else {
+            medium = medium + 1
+        }
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): parametro de URL/destino (" + secRListText(remoteKeys) + ") pode permitir SSRF (Server-Side Request Forgery) ou redirecionamento; validar com destino loopback de laboratorio e allowlist.")
+        tests.add("Prioridade 1 (SSRF): testar com URL de loopback/servico de laboratorio controlado e observar resposta; confirmar bloqueio de metadata/rede interna.")
+    }
+    if (fileKeys.size() > 0 && multipartFiles.size() == 0) {
+        weak = weak + 1
+        hyps.add("Hipotese (HYPOTHESIS): parametro de arquivo/caminho (" + secRListText(fileKeys) + ") — verificar Path Traversal/LFI com caminho relativo de laboratorio e canonizacao.")
+        tests.add("Prioridade 2 (arquivo): testar com caminhos canonicos e tentativa de traversal em copia descartavel; observar erros e conteudo retornado.")
+    }
+    var locLow = location.toLowerCase()
+    if (remoteKeys.size() > 0 && (locLow.startsWith("http://") || locLow.startsWith("https://") || locLow.startsWith("//"))) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): parametro de destino controla redirecionamento para URL externa (Location=" + secClean(location, 120) + ") — possivel Open Redirect; validar allowlist de destinos em laboratorio.")
+        tests.add("Prioridade 2 (open redirect): testar destinos internos/externos de laboratorio e confirmar validacao por allowlist.")
+    }
+    if (multipartFiles.size() > 0 || path.toLowerCase().contains("upload")) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): upload/arquivo multipart detectado (" + secRListText(multipartFiles) + ") — validar extensao, tipo real, nome/caminho, armazenamento fora do webroot e limite de tamanho em copia descartavel.")
+        tests.add("Prioridade 1 (upload): testar extensoes/tipos permitidos e conteudo inofensivo em laboratorio; confirmar que nao ha execucao nem manipulacao de caminho no nome.")
+    }
+
+    // 3) Injeção / XSS / traversal / SSTI / NoSQL / comando (via payload ou reflexo).
+    var signals = secRPayloadSignals(requestText + "\n" + responseText)
+    if (signals.contains("sql_injection")) {
+        strong = strong + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): padrao de SQL Injection detectado em parametro/entrada; confirmar com consulta controlada/parametrizada em laboratorio e observar erros/diferencas de resposta.")
+        tests.add("Prioridade 1 (injection): repetir com variacoes de aspas/operadores em ambiente de laboratorio; comparar resposta e erros; validar uso de consulta parametrizada.")
+    }
+    if (signals.contains("nosql_injection")) {
+        strong = strong + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): padrao de NoSQL Injection detectado (operadores $ne/$gt/$where); validar tratamento de tipos/operadores no servidor em laboratorio.")
+        tests.add("Prioridade 1 (injection): testar operadores NoSQL em copia descartavel e verificar se entrada e tratada como dado.")
+    }
+    if (signals.contains("xss")) {
+        medium = medium + 1
+        risky = true
+        var reflected = body.toLowerCase().contains("<script") || body.toLowerCase().contains("alert(")
+        if (reflected) {
+            strong = strong + 1
+        }
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): XSS (cross-site scripting) potencial — payload refletido ou presente na resposta; confirmar codificacao de saida e contexto HTML em laboratorio.")
+        tests.add("Prioridade 1 (XSS): testar payload inofensivo em copia descartavel e verificar se a resposta codifica saida em contexto HTML/JS/atributo.")
+    }
+    if (signals.contains("path_traversal")) {
+        strong = strong + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): padrao de Path Traversal/LFI detectado em parametro; confirmar com caminho canonico e copia descartavel, verificando leitura fora do diretorio permitido.")
+        tests.add("Prioridade 1 (traversal): testar variantes de ../ e caminho canonico em copia descartavel; confirmar bloqueio fora do diretorio permitido.")
+    }
+    if (signals.contains("ssti")) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): expressao de template (SSTI) detectada na entrada; validar avaliacao de template em laboratorio e contexto de saida.")
+        tests.add("Prioridade 2 (SSTI): enviar expressao matematica inofensiva em copia descartavel e verificar se e avaliada no servidor.")
+    }
+    if (signals.contains("command_injection")) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (HYPOTHESIS): padrao compativel com command injection; validar em laboratorio isolado sem comandos destrutivos.")
+        tests.add("Prioridade 2 (comando): testar em ambiente descartavel com comando inofensivo e verificar se ha execucao no servidor.")
+    }
+    if (signals.contains("xxe")) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): XML com DOCTYPE/entidade externa (XXE) detectado — validar em parser de laboratorio com DTD controlada e verificar resolucao de entidades externas.")
+        tests.add("Prioridade 1 (XXE): testar parser XML em copia descartavel com entidade externa inofensiva e confirmar bloqueio de DTD/entidades.")
+    }
+    var advSignals = secRAdvancedSignals(requestText + "\n" + responseText)
+    for (var adv in advSignals) {
+        if (adv == "graphql" || adv == "websocket" || adv == "http_cache") {
+            continue
+        }
+        medium = medium + 1
+        risky = true
+        hyps.add(secRAdvHypothesis(adv))
+        tests.add(secRAdvTest(adv))
+    }
+
+    // 4) Mass assignment / CSRF em métodos mutáveis.
+    if (method == "POST" || method == "PUT" || method == "PATCH" || method == "DELETE") {
+        obs.add("Metodo potencialmente mutavel: " + method + ".")
+        var sensBody = secRMatchKeys(bodyKeys, secRSensitiveKeys())
+        if (sensBody.size() > 0) {
+            strong = strong + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): campos sensiveis/privilegiados no corpo JSON (" + secRListText(sensBody) + ") — possivel Mass Assignment; confirmar se o servidor permite alterar campos nao previstos.")
+            tests.add("Prioridade 1 (mass assignment): testar em laboratorio com campos nao previstos (role/admin/owner/balance) e verificar se sao persistidos ou ignorados.")
+        } else if (bodyKeys.size() > 0) {
+            obs.add("Corpo JSON com campos [" + secRListText(bodyKeys) + "]; revisar se ha campos alem dos permitidos pela API.")
+        }
+        if (cookie.length() > 0 && csrfHeader.length() == 0 && origin.length() == 0) {
+            weak = weak + 1
+            hyps.add("Hipotese (HYPOTHESIS): metodo mutavel autenticado por cookie sem token CSRF/cabecalho Origin observado — verificar protecao CSRF (SameSite/token) em laboratorio.")
+            tests.add("Prioridade 2 (CSRF): verificar presenca de token CSRF/SameSite e testar origem cruzada em laboratorio controlado.")
+        }
+        tests.add("Verificar autorizacao da operacao mutavel e efeitos colaterais; usar apenas dados descartaveis.")
+    }
+
+    // 5) Sessão/cookies, CORS, segurança de cabeçalhos.
+    if (setCookie.length() > 0) {
+        var cookieBodies = setCookies
+        if (cookieBodies.size() == 0) {
+            cookieBodies.add(setCookie)
+        }
+        for (var ck in cookieBodies) {
+            var missing = ""
+            if (ck.contains("HttpOnly") == false) {
+                missing += "HttpOnly "
+            }
+            if (ck.contains("Secure") == false) {
+                missing += "Secure "
+            }
+            if (ck.contains("SameSite") == false) {
+                missing += "SameSite "
+            }
+            if (missing.length() > 0) {
+                medium = medium + 1
+                risky = true
+                obs.add("Set-Cookie sem atributos: " + missing.trim() + ".")
+                hyps.add("Hipotese (INVESTIGATION_REQUIRED): cookie de sessao sem " + missing.trim() + " — revisar configuracao de sessao/transporte.")
+                tests.add("Prioridade 2 (sessao): inspecionar atributos de cookie e ciclo de login/logout em copia descartavel.")
+            }
+        }
+    }
+    if (cors.length() > 0) {
+        if (cors == "*" || cors.toLowerCase() == "null" || (origin.length() > 0 && cors.toLowerCase() == origin.toLowerCase() && acac.toLowerCase() == "true")) {
+            strong = strong + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): CORS permissivo/reflexivo (" + cors + ", credentials=" + acac + ") — validar com origem de laboratorio e acesso a dados autenticados.")
+            tests.add("Prioridade 2 (CORS): testar Origin de laboratorio com/sem credenciais e confirmar cabecalhos Allow-Origin/Allow-Credentials.")
+        } else {
+            weak = weak + 1
+            obs.add("CORS Allow-Origin=" + cors + ".")
+        }
+    }
+    if (hsts.length() == 0 || xcto.length() == 0 || xfo.length() == 0 || csp.length() == 0) {
+        obs.add("Cabecalhos de seguranca: HSTS=" + secRPick(hsts.length() > 0, "presente", "ausente") + ", X-Content-Type-Options=" + secRPick(xcto.length() > 0, "presente", "ausente") + ", X-Frame-Options=" + secRPick(xfo.length() > 0, "presente", "ausente") + ", CSP=" + secRPick(csp.length() > 0, "presente", "ausente") + ".")
+        if (ct.toLowerCase().contains("html")) {
+            weak = weak + 1
+            hyps.add("Hipotese (HYPOTHESIS): pagina HTML sem alguns cabecalhos de endurecimento (HSTS/X-Content-Type-Options/X-Frame-Options/CSP) — configuracao defensiva; confirmar impacto antes de classificar.")
+        }
+    }
+    if (secRContainsAny(body, listOf("stack trace", "traceback", "sqlstate", "sqlexception", "exception", "at line", "syntax error", "debug", "internal server error"))) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): corpo de resposta contem indicios de erro/depuracao (potencial info disclosure) — revisar mensagem exposta e logs.")
+        tests.add("Prioridade 2 (erro): reproduzir erro em laboratorio e verificar detalhes internos expostos.")
+    }
+    if (secRContainsAny(body, listOf("\"role\"", "\"is_admin\"", "\"password\"", "\"secret\"", "\"token\"", "\"internal\"", "\"api_key\"", "\"credit\"")) || respSensitivePaths.size() > 0) {
+        medium = medium + 1
+        risky = true
+        var sensResp = secRMatchKeys(respBodyKeys, secRSensitiveKeys())
+        var sensPathText = secRPick(respSensitivePaths.size() > 0, "; caminhos=" + secRListText(respSensitivePaths), "")
+        hyps.add("Hipotese (HYPOTHESIS): resposta JSON contem campos sensiveis (" + secRListText(sensResp) + sensPathText + ") — validar exposicao excessiva de dados e necessidade real.")
+        tests.add("Prioridade 2 (dados): verificar se campos sensiveis retornados sao necessarios e se pertencem ao usuario autenticado.")
+    }
+    if ((secRHeader(requestText, "transfer-encoding").length() > 0 && secRHeader(requestText, "content-length").length() > 0) || (secRHeader(responseText, "transfer-encoding").length() > 0 && secRHeader(responseText, "content-length").length() > 0)) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): Transfer-Encoding e Content-Length simultaneos — possivel HTTP request smuggling/desync; validar em proxy de laboratorio.")
+        tests.add("Prioridade 2 (smuggling): testar enquadramento de mensagens HTTP em proxy reverso de laboratorio; nunca contra terceiros.")
+    }
+    var dupFraming = false
+    for (var dh in dupReqHeaders) {
+        if (dh == "content-length" || dh == "transfer-encoding" || dh == "host") {
+            dupFraming = true
+        }
+    }
+    for (var dh2 in dupRespHeaders) {
+        if (dh2 == "content-length" || dh2 == "transfer-encoding") {
+            dupFraming = true
+        }
+    }
+    if (dupFraming) {
+        strong = strong + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): headers de enquadramento duplicados (Content-Length/Transfer-Encoding/Host) — possivel smuggling/desync ou host ambiguo; validar em proxy de laboratorio.")
+        tests.add("Prioridade 1 (smuggling): reproduzir headers duplicados em proxy reverso de laboratorio e comparar interpretacao entre hops.")
+    }
+    var cacheCtrl = secRHeader(responseText, "cache-control").toLowerCase()
+    if (setCookie.length() > 0 && (cacheCtrl.contains("public") || cacheCtrl.contains("max-age")) && cacheCtrl.contains("no-store") == false && cacheCtrl.contains("private") == false) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): resposta autenticada com Set-Cookie e Cache-Control cacheavel (" + secClean(cacheCtrl, 80) + ") — possivel web cache poisoning/exposicao entre usuarios; validar chaves de cache e Vary em proxy de laboratorio.")
+        tests.add("Prioridade 1 (cache): testar em proxy de laboratorio com duas contas e cabecalhos de identidade, verificando se a chave de cache separa usuarios.")
+    }
+    if (path.toLowerCase().contains("graphql") || reqCt.contains("graphql") || reqBody.toLowerCase().contains("__schema") || reqBody.toLowerCase().contains("query")) {
+        var gqlDepth = 0
+        var gqlCur = 0
+        for (var gc in reqBody.toCharArray()) {
+            if (gc == '{') {
+                gqlCur = gqlCur + 1
+                if (gqlCur > gqlDepth) {
+                    gqlDepth = gqlCur
+                }
+            } else if (gc == '}' && gqlCur > 0) {
+                gqlCur = gqlCur - 1
+            }
+        }
+        var gqlLow = reqBody.toLowerCase()
+        var gqlIntro = gqlLow.contains("__schema") || gqlLow.contains("__type") || gqlLow.contains("introspection")
+        var gqlMutation = gqlLow.contains("mutation")
+        obs.add("GraphQL: profundidade_max=" + String.valueOf(gqlDepth) + ", introspeccao=" + secBool(gqlIntro) + ", mutation=" + secBool(gqlMutation) + ".")
+        if (gqlIntro || gqlMutation || gqlDepth >= 5) {
+            medium = medium + 1
+        } else {
+            weak = weak + 1
+        }
+        risky = true
+        hyps.add(secRAdvHypothesis("graphql"))
+        tests.add(secRAdvTest("graphql"))
+    }
+    var upgrade = secRHeader(requestText, "upgrade").toLowerCase()
+    if (upgrade.contains("websocket")) {
+        medium = medium + 1
+        risky = true
+        obs.add("Handshake WebSocket observado (Upgrade: websocket); Origin=" + secRPick(origin.length() > 0, secClean(origin, 120), "(ausente)") + ".")
+        if (origin.length() == 0) {
+            medium = medium + 1
+            obs.add("Handshake WebSocket sem cabecalho Origin; verificar protecao CSRF/hijacking no upgrade.")
+        }
+        hyps.add(secRAdvHypothesis("websocket"))
+        tests.add(secRAdvTest("websocket"))
+    }
+
+    // 6) Correlação com JWT no Authorization (sem expor token).
+    var authLower = auth.toLowerCase()
+    if (authLower.startsWith("bearer ")) {
+        var token = auth.substring(7).trim()
+        if (token.split(".").length == 3) {
+            var jr = secAnalyzeJwt(kb, token)
+            obs.add("JWT detectado no cabecalho Authorization (Bearer); analise local incorporada sem expor o token.")
+            for (var jo in jr.observations) {
+                if (jo.toLowerCase().contains("payload decodificado") == false) {
+                    obs.add("JWT: " + jo)
+                }
+            }
+            for (var jh in jr.hypotheses) {
+                if (hyps.contains(jh) == false) {
+                    hyps.add(jh)
+                }
+                risky = true
+            }
+            for (var jt in jr.tests) {
+                if (tests.contains(jt) == false) {
+                    tests.add(jt)
+                }
+            }
+        }
+    }
+
+    if (tests.size() == 0) {
+        tests.add("Comparar a mesma requisicao como usuario A, usuario B e anonimo (quando autorizado), registrando status, cabecalhos e corpo.")
+        tests.add("Revisar validacao de entrada e superficie de metodos sem enviar metodos nao idempotentes automaticamente.")
+    } else if (tests.get(0).startsWith("Prioridade 1:") == false) {
+        var prio = tests.get(0)
+        tests.set(0, "Prioridade 1: " + prio)
+    }
+    recs.add("Confirmar cada hipotese com teste controlado e evidencia reproduzivel antes de classificar como CONFIRMED.")
+    recs.add("Considerar explicacoes alternativas: comportamento esperado do endpoint, validacao ausente sem execucao e configuracao sem impacto exploravel.")
+    var q = "endpoint " + method + " " + path + " " + query + " autenticacao autorizacao BOLA IDOR injection XSS SSRF"
+    var cits = secRFallbackCitations(kb, q, 4)
+    var status = "OBSERVATION"
+    var conf = 0.45
+    if (risky) {
+        status = "INVESTIGATION_REQUIRED"
+        conf = secRConfidence(0.42, strong, medium, weak)
+    }
+    var summary = "Endpoint " + method + " " + path + ": status " + String.valueOf(st) + "; " + String.valueOf(hyps.size()) + " hipotese(s) para investigar. Resultado e hipotese/observacao; exige validacao controlada. Confianca derivada de "
+        + String.valueOf(strong) + " sinal(is) forte(s), " + String.valueOf(medium) + " moderado(s) e " + String.valueOf(weak) + " fraco(s)."
+    var base = SecurityReasoningResult(status, "endpoint", conf, summary, obs, hyps, recs, tests, cits, "")
+    return SecurityReasoningResult(status, "endpoint", conf, summary, obs, hyps, recs, tests, cits, secRReport("Analise de Endpoint " + method + " " + path, base))
+}
+
+// ---------------------------------------------------------------------------
+// Análise local de JWT (sem expor o token)
+// ---------------------------------------------------------------------------
+SecurityReasoningResult secAnalyzeJwt(SecurityKnowledgeBase kb, String token) {
+    var obs: List<String> = listOf()
+    var hyps: List<String> = listOf()
+    var recs: List<String> = listOf()
+    var tests: List<String> = listOf()
+    var parts = token.trim().split(".")
+    if (parts.length != 2 && parts.length != 3) {
+        obs.add("Token nao possui 2 ou 3 segmentos JWT.")
+        recs.add("Fornecer um JWT valido (header.payload.signature) sem dados reais.")
+        return SecurityReasoningResult("INCONCLUSIVE", "jwt", 0.2, "JWT invalido ou incompleto.", obs, hyps, recs, tests,
+            secRCitations(kb, "jwt autenticacao", 2),
+            secRReport("Analise JWT", SecurityReasoningResult("INCONCLUSIVE", "jwt", 0.2, "JWT invalido ou incompleto.", obs, hyps, recs, tests, listOf(), "")))
+    }
+    var header = ""
+    var payload = ""
+    try {
+        header = encoding.base64UrlDecode(parts[0])
+    } catch (String e) {
+        header = ""
+    }
+    try {
+        payload = encoding.base64UrlDecode(parts[1])
+    } catch (String e2) {
+        payload = ""
+    }
+    var hlow = header.toLowerCase()
+    var plow = payload.toLowerCase()
+    obs.add("JWT com " + String.valueOf(parts.length) + " segmento(s); header decodificado=" + secRPick(header.length() > 0, secSanitizeText(header, 200), "(falha ao decodificar)") + ".")
+    obs.add("Payload decodificado (sem assinatura)=" + secRPick(payload.length() > 0, secSanitizeText(secRedactSecretsInText(payload), 260), "(falha ao decodificar)") + ".")
+    var sigPart = ""
+    if (parts.length == 3) {
+        sigPart = parts[2]
+    }
+    var strong = 0
+    var medium = 0
+    var weak = 0
+    var risky = false
+    var alg = secJsonField(header, "alg")
+    if (alg.length() == 0) {
+        alg = secJsonField(header, "alg")
+    }
+    obs.add("Algoritmo declarado: " + secRPick(alg.length() > 0, secClean(alg, 40), "(ausente)") + "; assinatura=" + secRPick(sigPart.trim().length() > 0, "presente", "ausente") + ".")
+    if (sigPart.trim().length() == 0) {
+        strong = strong + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): JWT sem assinatura (segmento de assinatura vazio) — verificar se o servidor rejeita tokens nao assinados; testar em laboratorio.")
+        tests.add("Prioridade 1 (JWT): em laboratorio, repetir a requisicao com token sem assinatura e comparar com token valido; confirmar rejeicao.")
+    }
+    if (hlow.contains("\"alg\":\"none\"") || hlow.contains("\"alg\": \"none\"") || alg.toLowerCase() == "none") {
+        strong = strong + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): JWT com algoritmo alg=none declarado — confirmar se o servidor aceita tokens nao assinados em laboratorio.")
+        tests.add("Prioridade 1 (JWT): testar explicitamente token alg=none contra copia de laboratorio e verificar rejeicao.")
+    }
+    if (alg.length() == 0) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): JWT sem campo alg no header — revisar validacao de algoritmo no servidor.")
+    }
+    if (hlow.contains("\"alg\":\"hs256\"") || hlow.contains("\"alg\": \"hs256\"")) {
+        obs.add("Algoritmo HMAC (HS256) exige segredo forte e rotacao; verificar resistencia a forca bruta fora do escopo passivo.")
+    }
+    var exp = secRJsonNumber(payload, "exp")
+    var nbf = secRJsonNumber(payload, "nbf")
+    var nowSec = time.now() / 1000
+    if (exp < 0) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): JWT sem claim exp (expiracao ausente) — validar validade do token e revogacao em laboratorio.")
+        tests.add("Prioridade 2 (JWT): verificar se token sem exp continua aceito apos tempo/rotacao em laboratorio.")
+    } else if (exp > 0 && exp < nowSec) {
+        weak = weak + 1
+        obs.add("Claim exp=" + String.valueOf(exp) + " ja expirou em relacao ao relogio local; se o servidor aceitar, revisar validacao de expiracao.")
+        hyps.add("Hipotese (HYPOTHESIS): token com expiracao vencida — verificar se o servidor rejeita tokens expirados.")
+        tests.add("Prioridade 2 (JWT): testar token expirado em laboratorio e verificar rejeicao.")
+    } else if (exp > nowSec + 31536000) {
+        medium = medium + 1
+        hyps.add("Hipotese (HYPOTHESIS): expiracao muito longa (> 1 ano) — revisar politica de tempo de vida/rotacao de JWT.")
+    }
+    if (nbf > 0 && nbf > nowSec) {
+        weak = weak + 1
+        obs.add("Claim nbf no futuro (" + String.valueOf(nbf) + "); revisar sincronizacao/uso antes do tempo.")
+    }
+    if (payload.toLowerCase().contains("\"role\"") || payload.toLowerCase().contains("admin") || payload.toLowerCase().contains("is_admin") || payload.toLowerCase().contains("\"permissions\"")) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (HYPOTHESIS): JWT contem claim de papel/privilegio (role/admin/permissions) — verificar se o servidor confia apenas no token assinado e se alteracao exige nova assinatura.")
+        tests.add("Prioridade 2 (JWT): em laboratorio, verificar que alterar claims de papel invalida a assinatura e que o servidor valida iss/aud.")
+    }
+    if (payload.toLowerCase().contains("password") || payload.toLowerCase().contains("secret") || payload.toLowerCase().contains("credit") || payload.toLowerCase().contains("ssn") || payload.toLowerCase().contains("api_key")) {
+        medium = medium + 1
+        risky = true
+        obs.add("Payload contem termos sensiveis.")
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): dados sensiveis em JWT sao legiveis pelo cliente — revisar exposicao de informacao.")
+        tests.add("Prioridade 2 (dados): verificar se claims sensiveis sao necessarias e se o token e armazenado de forma segura.")
+    }
+    if (payload.toLowerCase().contains("\"iss\"") == false || payload.toLowerCase().contains("\"aud\"") == false) {
+        weak = weak + 1
+        obs.add("Claims iss/aud ausentes ou parciais; revisar validacao de emissor/audiencia no servidor.")
+    }
+    if (tests.size() == 0) {
+        tests.add("Verificar validacao de assinatura, exp, nbf, aud e iss com token de laboratorio expirado/alterado.")
+        tests.add("Nao usar tokens reais em ferramentas externas; registrar apenas metadados.")
+    } else if (tests.get(0).startsWith("Prioridade 1:") == false) {
+        var prio = tests.get(0)
+        tests.set(0, "Prioridade 1: " + prio)
+    }
+    var cits = secRFallbackCitations(kb, "jwt autenticacao claims assinatura alg none expiracao", 3)
+    recs.add("Revisar validacao de JWT no servidor e rotacao de chaves; confirmar apenas com testes controlados.")
+    recs.add("Considerar explicacoes alternativas (token de laboratorio proposital, ambiente de teste) antes de classificar exposicao.")
+    var status = "OBSERVATION"
+    var conf = 0.45
+    if (risky) {
+        status = "INVESTIGATION_REQUIRED"
+        conf = secRConfidence(0.42, strong, medium, weak)
+    }
+    var summary = "Analise local de JWT: " + String.valueOf(hyps.size()) + " hipotese(s) de validacao. Resultado e hipotese/observacao; exige validacao controlada."
+    var base = SecurityReasoningResult(status, "jwt", conf, summary, obs, hyps, recs, tests, cits, "")
+    return SecurityReasoningResult(status, "jwt", conf, summary, obs, hyps, recs, tests, cits, secRReport("Analise JWT", base))
+}
+
+// ---------------------------------------------------------------------------
+// Análise de contexto passivo (campanha HEXRA, logs, evidências em texto)
+// ---------------------------------------------------------------------------
+List<String> secRContextEndpointKeys(String linesJoined) {
+    return listOf()
+}
+
+SecurityReasoningResult secAnalyzePassiveContext(SecurityKnowledgeBase kb, String projectId, String mode, String context) {
+    var obs: List<String> = listOf()
+    var hyps: List<String> = listOf()
+    var recs: List<String> = listOf()
+    var tests: List<String> = listOf()
+    var clean = secSanitizeText(context, 12000)
+    if (clean.trim().length() == 0) {
+        obs.add("Contexto vazio.")
+        recs.add("Fornecer contexto da campanha (endpoints, evidencias, cabecalhos, achados).")
+        return SecurityReasoningResult("INCONCLUSIVE", "passive-" + mode.toLowerCase(), 0.2, "Sem contexto para analisar.",
+            obs, hyps, recs, tests, listOf(), "Sem contexto para analisar.")
+    }
+    var lines = clean.split("\n")
+    var epKeys: List<String> = listOf()
+    var epStatuses: List<String> = listOf()
+    var findings = 0
+    var authHits = 0
+    var idHits = 0
+    var secretHits = 0
+    var corsHits = 0
+    var jwtHits = 0
+    var ssrfHits = 0
+    var cookieHits = 0
+    var sample = ""
+    var rawJoined = clean
+    var i = 0
+    var methods = listOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD")
+    while (i < lines.length) {
+        var ln = lines[i].trim()
+        if (ln.length() > 0) {
+            var low = ln.toLowerCase()
+            // Extrai pares METHOD /path e status HTTP da linha.
+            var toks = ln.split(" ")
+            var t = 0
+            var foundStatus = ""
+            while (t < toks.length) {
+                var tok = toks[t].trim()
+                var up = tok.toUpperCase()
+                if (up == "GET" || up == "POST" || up == "PUT" || up == "PATCH" || up == "DELETE" || up == "OPTIONS" || up == "HEAD" || up == "TRACE") {
+                    if (t + 1 < toks.length) {
+                        var nxt = toks[t + 1]
+                        if (nxt.startsWith("/") || nxt.startsWith("http://") || nxt.startsWith("https://")) {
+                            var cleanedUrl = nxt
+                            if (cleanedUrl.startsWith("http://")) {
+                                cleanedUrl = cleanedUrl.substring(7)
+                            }
+                            if (cleanedUrl.startsWith("https://")) {
+                                cleanedUrl = cleanedUrl.substring(8)
+                            }
+                            var pth = secRTokenPath(cleanedUrl)
+                            var slash = pth.indexOf("/")
+                            if (slash < 0) {
+                                pth = "/" + pth
+                            } else {
+                                pth = pth.substring(slash)
+                            }
+                            var key = up + " " + pth
+                            if (epKeys.contains(key) == false) {
+                                epKeys.add(key)
+                                epStatuses.add("")
+                            }
+                        }
+                    }
+                }
+                if (tok.length() == 3 && (tok.startsWith("2") || tok.startsWith("4") || tok.startsWith("5") || tok.startsWith("3"))) {
+                    var code = math.parseIntOrDefault(tok, 0)
+                    if ((code >= 200 && code < 300) || (code >= 300 && code < 400) || (code >= 400 && code < 500) || (code >= 500 && code < 600)) {
+                        foundStatus = String.valueOf(code)
+                    }
+                }
+                t = t + 1
+            }
+            if (foundStatus.length() > 0 && epKeys.size() > 0) {
+                // associa status ao último endpoint detectado na linha
+                var idx = epKeys.size() - 1
+                var prev = epStatuses[idx]
+                if (prev.length() == 0) {
+                    epStatuses.set(idx, foundStatus)
+                } else if (prev != foundStatus) {
+                    epStatuses.set(idx, prev + "," + foundStatus)
+                }
+            }
+            if (low.contains("finding") || low.contains("achado") || low.contains("secret_candidate") || low.contains("source_map_exposed") || low.contains("error_disclosure")) {
+                findings = findings + 1
+            }
+            if (low.contains("auth") || low.contains("401") || low.contains("403") || low.contains("login") || low.contains("session") || low.contains("sessao")) {
+                authHits = authHits + 1
+            }
+            if (low.contains("id=") || low.contains("bola") || low.contains("idor") || low.contains("object") || low.contains("uuid") || low.contains("account_id") || low.contains("user_id") || low.contains("param id")) {
+                idHits = idHits + 1
+            }
+            if (low.contains("secret") || low.contains("api_key") || low.contains("apikey") || low.contains("token") || low.contains("password")) {
+                secretHits = secretHits + 1
+            }
+            if (low.contains("cors") || low.contains("access-control-allow-origin")) {
+                corsHits = corsHits + 1
+            }
+            if (low.contains("jwt") || low.contains("bearer ")) {
+                jwtHits = jwtHits + 1
+            }
+            if (low.contains("ssrf") || low.contains("fetch") || low.contains("url=")) {
+                ssrfHits = ssrfHits + 1
+            }
+            if (low.contains("cookie") || low.contains("set-cookie") || low.contains("samesite") || low.contains("httponly")) {
+                cookieHits = cookieHits + 1
+            }
+            if ((epKeys.size() > 0 && sample.length() < 360) || (low.contains("/api/") && sample.length() < 360)) {
+                sample += secRedactSecretsInText(ln) + " ; "
+            }
+        }
+        i = i + 1
+    }
+    obs.add("Contexto de " + projectId + ": " + String.valueOf(lines.length) + " linha(s), " + String.valueOf(epKeys.size()) + " endpoint(s) unico(s) referenciado(s), " + String.valueOf(findings) + " achado(s) candidato(s)/finding(s).")
+    if (sample.length() > 0) {
+        obs.add("Amostra de endpoints/linhas citadas: " + sample)
+    }
+    obs.add("Sinais agregados: auth=" + String.valueOf(authHits) + ", identificadores=" + String.valueOf(idHits) + ", segredos=" + String.valueOf(secretHits) + ", cookies=" + String.valueOf(cookieHits) + ", cors=" + String.valueOf(corsHits) + ", jwt=" + String.valueOf(jwtHits) + ", ssrf=" + String.valueOf(ssrfHits) + ".")
+
+    var strong = 0
+    var medium = 0
+    var weak = 0
+    var risky = false
+    var contradictionFirst = false
+
+    // Contradicações: mesmo endpoint com 2xx e 4xx/5xx no mesmo contexto.
+    var ci = 0
+    while (ci < epKeys.size()) {
+        var stSet = epStatuses[ci]
+        if (stSet.contains(",")) {
+            var has2 = false
+            var has4 = false
+            for (var sv in stSet.split(",")) {
+                var code = math.parseIntOrDefault(sv, 0)
+                if (code >= 200 && code < 300) {
+                    has2 = true
+                }
+                if (code >= 400) {
+                    has4 = true
+                }
+            }
+            if (has2 && has4) {
+                strong = strong + 1
+                risky = true
+                contradictionFirst = true
+                obs.add("Contradicao aparente: " + epKeys[ci] + " aparece com status [" + stSet + "] no mesmo contexto.")
+                hyps.add("Hipotese (INVESTIGATION_REQUIRED): contradicao aparente para " + epKeys[ci] + " (status " + stSet + ") — pode indicar diferenca de autenticacao/contexto ou dados contraditorios; repetir a coleta antes de concluir.")
+                tests.add("Prioridade 1 (contradicao): repetir a coleta de " + epKeys[ci] + " em condicoes controladas para confirmar qual status/comportamento prevalece.")
+            }
+        }
+        ci = ci + 1
+    }
+
+    if (contradictionFirst == false) {
+        // preencher prioridade 1 vazia depois
+    }
+    if (idHits > 0) {
+        if (authHits > 0 || findings > 0) {
+            strong = strong + 1
+        } else {
+            medium = medium + 1
+        }
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): endpoints com identificadores de objeto podem ter BOLA/IDOR — revisar autorizacao e testar com duas contas autorizadas.")
+        tests.add("Prioridade 1 (BOLA/IDOR): comparar respostas do mesmo endpoint com usuario A e usuario B; verificar se ha dados de outro titular.")
+    }
+    if (authHits > 0) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): superficie de autenticacao/sessao presente — revisar cookies, expiracao, logout e diferencas de privilegio entre contas.")
+        tests.add("Prioridade 2 (sessao): inspecionar Set-Cookie (HttpOnly/Secure/SameSite) e ciclo de login/logout/rotacao em laboratorio.")
+    }
+    if (cookieHits > 0 && authHits == 0) {
+        weak = weak + 1
+        obs.add("Referencias a cookies/sessao encontradas; revisar atributos e escopo.")
+    }
+    if (secretHits > 0 || findings > 0) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (HYPOTHESIS): achados/segredos candidatos exigem revisao humana; nao tratar como credenciais confirmadas nem usar valores reais.")
+        tests.add("Prioridade 2 (evidencia): revisar contexto do candidato, confirmar com o proprietario e redigir valores sensiveis.")
+    }
+    if (corsHits > 0) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): observacoes de CORS — validar Allow-Origin x Allow-Credentials com origem de laboratorio.")
+        tests.add("Prioridade 2 (CORS): testar CORS com origem de laboratorio e sem credenciais reais.")
+    }
+    if (jwtHits > 0) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (HYPOTHESIS): token JWT/Bearer citado — analisar claims, expiracao e validacao de assinatura no servidor (sem reutilizar token real).")
+        tests.add("Prioridade 2 (JWT): analisar JWT com token de laboratorio; verificar alg, expiracao e assinatura.")
+    }
+    if (ssrfHits > 0) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): parametro de URL/fetch citado — verificar SSRF (Server-Side Request Forgery) com destino loopback de laboratorio.")
+        tests.add("Prioridade 2 (SSRF): usar URL de loopback de laboratorio e confirmar somente com resposta interna reproduzivel.")
+    }
+    var payloadSignals = secRPayloadSignals(rawJoined)
+    if (payloadSignals.contains("sql_injection")) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): padrao de SQL Injection citado no contexto — revisar parametro e confirmar com teste controlado em laboratorio.")
+        tests.add("Prioridade 2 (injection): validar parametro com teste controlado em copia descartavel e verificar consulta parametrizada.")
+    }
+    if (payloadSignals.contains("xss")) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): padrao de XSS (cross-site scripting) citado no contexto — verificar codificacao de saida em laboratorio.")
+        tests.add("Prioridade 2 (XSS): testar payload inofensivo em copia descartavel e verificar codificacao de saida.")
+    }
+    if (payloadSignals.contains("path_traversal")) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): padrao de Path Traversal citado no contexto — validar canonizacao de caminho em copia descartavel.")
+        tests.add("Prioridade 2 (traversal): testar caminho relativo controlado em copia descartavel e verificar bloqueio.")
+    }
+    if (payloadSignals.contains("ssti") || payloadSignals.contains("nosql_injection") || payloadSignals.contains("command_injection")) {
+        weak = weak + 1
+        obs.add("Outros padroes de entrada (template/NoSQL/comando) observados no contexto; revisar manualmente.")
+    }
+    var advCtx = secRAdvancedSignals(rawJoined)
+    var techCtx = secRContextTechSignals(rawJoined)
+    if (techCtx.size() > 0) {
+        obs.add("Sinais tecnicos contextuais: [" + secRListText(techCtx) + "].")
+    }
+    for (var tsig in techCtx) {
+        if (tsig == "injection" && (payloadSignals.contains("sql_injection") || payloadSignals.contains("nosql_injection") || payloadSignals.contains("command_injection"))) {
+            continue
+        }
+        if (tsig == "xss" && payloadSignals.contains("xss")) {
+            continue
+        }
+        if (tsig == "traversal" && payloadSignals.contains("path_traversal")) {
+            continue
+        }
+        if (tsig == "ssti" && payloadSignals.contains("ssti")) {
+            continue
+        }
+        if (tsig == "xxe" && payloadSignals.contains("xxe")) {
+            continue
+        }
+        medium = medium + 1
+        risky = true
+        hyps.add(secRTechHypothesis(tsig))
+        tests.add(secRTechTest(tsig))
+    }
+    if (advCtx.size() > 0) {
+        obs.add("Sinais contextuais avancados: [" + secRListText(advCtx) + "].")
+    }
+    for (var adv in advCtx) {
+        medium = medium + 1
+        risky = true
+        hyps.add(secRAdvHypothesis(adv))
+        tests.add(secRAdvTest(adv))
+    }
+    if (hyps.size() == 0) {
+        hyps.add("Nenhuma hipotese especifica derivada do contexto; faltam evidencias para concluir.")
+    }
+    recs.add("Usar os testes sugeridos dentro do escopo autorizado e registrar evidencias; hipoteses nao sao vulnerabilidades confirmadas.")
+    recs.add("Cobrir categorias OWASP/API ainda nao avaliadas (BOLA, BFLA, autenticacao, configuracao, SSRF, logging) conforme o escopo.")
+    recs.add("Se o contexto nao contiver resposta HTTP completa nem evidencias reproduziveis, coletar mais dados antes de formular novas hipoteses.")
+    if (tests.size() > 0) {
+        var firstTest = tests.get(0)
+        if (firstTest.startsWith("Prioridade 1:") == false) {
+            tests.set(0, "Prioridade 1: " + firstTest)
+        }
+    }
+    var q = "web api security " + secClean(context, 900)
+    var cits = secRFallbackCitations(kb, q, 4)
+    var status = "OBSERVATION"
+    var conf = 0.45
+    if (risky) {
+        status = "INVESTIGATION_REQUIRED"
+        conf = secRConfidence(0.42, strong, medium, weak)
+    }
+    var summary = "Analise passiva (" + mode + ") de " + projectId + ": " + String.valueOf(hyps.size()) + " hipotese(s) e "
+        + String.valueOf(epKeys.size()) + " endpoint(s) unico(s) citados no contexto. Confianca derivada de "
+        + String.valueOf(strong) + " sinal(is) forte(s), " + String.valueOf(medium) + " moderado(s) e " + String.valueOf(weak) + " fraco(s)."
+    var base = SecurityReasoningResult(status, "passive-" + mode.toLowerCase(), conf, summary, obs, hyps, recs, tests, cits, "")
+    return SecurityReasoningResult(status, "passive-" + mode.toLowerCase(), conf, summary, obs, hyps, recs, tests, cits, secRReport("Analise de Contexto " + projectId, base))
+}
+
+// ---------------------------------------------------------------------------
+// Sequências de requisições e matriz de autorização multi-identidade
+// ---------------------------------------------------------------------------
+List<String> secRTokens(String line) {
+    var out: List<String> = listOf()
+    if (line == null) {
+        return out
+    }
+    for (var t in line.trim().split(" ")) {
+        var c = t.trim()
+        if (c.length() > 0) {
+            out.add(c)
+        }
+    }
+    return out
+}
+
+Bool secRIsHttpMethod(String up) {
+    return up == "GET" || up == "POST" || up == "PUT" || up == "PATCH" || up == "DELETE" || up == "OPTIONS" || up == "HEAD" || up == "TRACE"
+}
+
+Int secRMethodPos(List<String> toks) {
+    var i = 0
+    while (i < toks.size()) {
+        if (secRIsHttpMethod(toks[i].toUpperCase())) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+String secRNormalizePathToken(String raw) {
+    var t = raw
+    if (t.toLowerCase().startsWith("http://")) {
+        t = t.substring(7)
+    } else if (t.toLowerCase().startsWith("https://")) {
+        t = t.substring(8)
+    }
+    if (t.startsWith("/") == false) {
+        var slash = t.indexOf("/")
+        if (slash >= 0) {
+            t = t.substring(slash)
+        } else {
+            t = "/" + t
+        }
+    }
+    return secRTokenPath(t)
+}
+
+Int secRStatusAfter(List<String> toks, Int fromPos) {
+    var i = fromPos
+    while (i < toks.size()) {
+        var raw = toks[i].trim()
+        var cand = raw
+        if (cand.startsWith("->")) {
+            cand = cand.substring(2).trim()
+        }
+        if (cand.startsWith("status=")) {
+            cand = cand.substring(7).trim()
+        }
+        if (cand.length() == 3) {
+            var allDigits = true
+            for (var ch in cand.toCharArray()) {
+                var code = ch as Int
+                if (code < 48 || code > 57) {
+                    allDigits = false
+                }
+            }
+            if (allDigits) {
+                var n = math.parseIntOrDefault(cand, 0)
+                if (n >= 100 && n <= 599) {
+                    return n
+                }
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// Analisa uma sequência ordenada de requisições/respostas (uma por linha):
+//   GET /api/orders/1 401
+//   POST /api/login -> 200
+//   GET /api/orders/1 200
+// Detecta transições de sessão/autenticação, falhas repetidas, erros 5xx e
+// operações mutáveis. Nunca confirma exploração; gera hipóteses e testes.
+SecurityReasoningResult secAnalyzeRequestSequence(SecurityKnowledgeBase kb, String projectId, String transcript) {
+    var obs: List<String> = listOf()
+    var hyps: List<String> = listOf()
+    var recs: List<String> = listOf()
+    var tests: List<String> = listOf()
+    var clean = secSanitizeText(transcript, 14000)
+    if (clean.trim().length() == 0) {
+        obs.add("Sequencia vazia.")
+        recs.add("Fornecer a sequencia de requisicoes (metodo, caminho, status; opcionalmente identidade/cabecalhos).")
+        return SecurityReasoningResult("INCONCLUSIVE", "sequence", 0.2,
+            "Sem sequencia de requisicoes para analisar.", obs, hyps, recs, tests, listOf(),
+            secRReport("Analise de Sequencia " + projectId, SecurityReasoningResult("INCONCLUSIVE", "sequence", 0.2,
+                "Sem sequencia de requisicoes para analisar.", obs, hyps, recs, tests, listOf(), "")))
+    }
+    var paths: List<String> = listOf()
+    var methods: List<String> = listOf()
+    var statuses: List<Int> = listOf()
+    var mutating: List<Bool> = listOf()
+    var loginMarks: List<Bool> = listOf()
+    var lineLabels: List<String> = listOf()
+    var total = 0
+    var authFail = 0
+    var serverErr = 0
+    var success = 0
+    var mutateOk = 0
+    var mutateOkNoAuth = 0
+    var loginSteps = 0
+    var shown = 0
+    for (var rawLine in clean.split("\n")) {
+        var line = rawLine.trim()
+        if (line.length() == 0) {
+            continue
+        }
+        var toks = secRTokens(line)
+        var mp = secRMethodPos(toks)
+        if (mp < 0 || mp + 1 >= toks.size()) {
+            continue
+        }
+        var method = toks[mp].toUpperCase()
+        var path = secRNormalizePathToken(toks[mp + 1])
+        var status = secRStatusAfter(toks, mp + 2)
+        var isLogin = path.toLowerCase().contains("login") || path.toLowerCase().contains("signin") || path.toLowerCase().contains("auth/token") || path.toLowerCase().contains("session")
+        var isMut = method == "POST" || method == "PUT" || method == "PATCH" || method == "DELETE"
+        var hasAuthHint = line.toLowerCase().contains("cookie") || line.toLowerCase().contains("authorization") || line.toLowerCase().contains("bearer") || line.toLowerCase().contains("session=")
+        paths.add(path)
+        methods.add(method)
+        statuses.add(status)
+        mutating.add(isMut)
+        loginMarks.add(isLogin)
+        lineLabels.add("[" + String.valueOf(total + 1) + "] " + method + " " + path + " -> " + String.valueOf(status))
+        total = total + 1
+        if (shown < 10) {
+            obs.add("Passo " + String.valueOf(total) + ": " + method + " " + path + " -> " + String.valueOf(status) + secRPick(isLogin, " (login/sessao)", ""))
+            shown = shown + 1
+        }
+        if (status == 401 || status == 403) {
+            authFail = authFail + 1
+        }
+        if (status >= 500 && status <= 599) {
+            serverErr = serverErr + 1
+        }
+        if (status >= 200 && status < 300) {
+            success = success + 1
+        }
+        if (isLogin && status >= 200 && status < 300) {
+            loginSteps = loginSteps + 1
+        }
+        if (isMut && status >= 200 && status < 300) {
+            mutateOk = mutateOk + 1
+            if (hasAuthHint == false && isLogin == false) {
+                mutateOkNoAuth = mutateOkNoAuth + 1
+            }
+        }
+    }
+    if (total == 0) {
+        obs.add("Nenhuma linha no formato 'METODO /path status' foi reconhecida.")
+        recs.add("Usar linhas como 'GET /api/users/1 200' ou 'userA POST /api/orders -> 201'.")
+        return SecurityReasoningResult("INCONCLUSIVE", "sequence", 0.2,
+            "Sequencia sem requisicoes reconheciveis.", obs, hyps, recs, tests, listOf(),
+            secRReport("Analise de Sequencia " + projectId, SecurityReasoningResult("INCONCLUSIVE", "sequence", 0.2,
+                "Sequencia sem requisicoes reconheciveis.", obs, hyps, recs, tests, listOf(), "")))
+    }
+    obs.add("Sequencia " + projectId + ": " + String.valueOf(total) + " passo(s), " + String.valueOf(success) + " 2xx, "
+        + String.valueOf(authFail) + " 401/403, " + String.valueOf(serverErr) + " 5xx, " + String.valueOf(mutateOk) + " mutavel(is) 2xx.")
+
+    var strong = 0
+    var medium = 0
+    var weak = 0
+    var risky = false
+
+    // Transição 401/403 -> 2xx no mesmo endpoint sem passo de login entre eles.
+    var i = 0
+    while (i < paths.size()) {
+        var st = statuses[i]
+        if (st == 401 || st == 403) {
+            var j = i + 1
+            var sawLogin = false
+            while (j < paths.size() && j <= i + 5) {
+                if (loginMarks[j] && statuses[j] >= 200 && statuses[j] < 300) {
+                    sawLogin = true
+                }
+                if (paths[j] == paths[i] && statuses[j] >= 200 && statuses[j] < 300) {
+                    if (sawLogin) {
+                        obs.add("Transicao coerente: " + paths[i] + " negado (" + String.valueOf(st) + ") seguido de login 2xx e novo 2xx.")
+                    } else {
+                        medium = medium + 1
+                        risky = true
+                        hyps.add("Hipotese (INVESTIGATION_REQUIRED): " + paths[i] + " retornou " + String.valueOf(st) + " e depois 2xx sem passo de login/sessao explicito na sequencia — verificar se a sessao/credencial mudou ou se ha bypass/fixacao de autenticacao.")
+                        tests.add("Prioridade 1 (sequencia/auth): repetir a sequencia com sessao controlada em laboratorio, registrando cookie/token entre passos e verificando expiracao/revogacao.")
+                    }
+                    break
+                }
+                j = j + 1
+            }
+        }
+        i = i + 1
+    }
+    if (authFail >= 3) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (HYPOTHESIS): " + String.valueOf(authFail) + " falhas 401/403 na sequencia — revisar rate limit/bloqueio progressivo e possivel forca bruta/credential stuffing; confirmar em laboratorio.")
+        tests.add("Prioridade 2 (auth abuse): verificar limite de tentativas e resposta uniforme em laboratorio; nao executar forca bruta contra terceiros.")
+    }
+    if (serverErr > 0) {
+        medium = medium + 1
+        risky = true
+        hyps.add("Hipotese (INVESTIGATION_REQUIRED): " + String.valueOf(serverErr) + " resposta(s) 5xx na sequencia — revisar estabilidade, mensagens de erro e possivel info disclosure.")
+        tests.add("Prioridade 2 (erro): reproduzir o 5xx em laboratorio com a mesma sequencia e inspecionar corpo/logs.")
+    }
+    if (mutateOkNoAuth > 0) {
+        weak = weak + 1
+        obs.add(String.valueOf(mutateOkNoAuth) + " passo(s) mutavel(is) 2xx sem marcador de autenticacao na linha; verificar se a sessao e implicita ou ausente.")
+    }
+    // Oscilação de sessão no mesmo endpoint (2xx -> 401/403 -> 2xx).
+    var e = 0
+    while (e < paths.size()) {
+        var seenOk = false
+        var seenDeny = false
+        var k = e
+        while (k < paths.size()) {
+            if (paths[k] == paths[e]) {
+                if (statuses[k] >= 200 && statuses[k] < 300) {
+                    if (seenOk && seenDeny) {
+                        if (hyps.size() > 0) {
+                            // já há hipótese de transição; adiciona observação específica
+                        }
+                        var dup = false
+                        for (var hx in hyps) {
+                            if (hx.contains("oscilacao de sessao") && hx.contains(paths[e])) {
+                                dup = true
+                            }
+                        }
+                        if (dup == false) {
+                            medium = medium + 1
+                            risky = true
+                            hyps.add("Hipotese (INVESTIGATION_REQUIRED): oscilacao de sessao em " + paths[e] + " (2xx -> 4xx -> 2xx) — revisar revogacao/expiracoes e coerencia de autenticacao.")
+                            tests.add("Prioridade 1 (sessao): repetir com sessao controlada e verificar invalidacao/rotacao de token entre passos.")
+                        }
+                        break
+                    }
+                    seenOk = true
+                } else if (statuses[k] == 401 || statuses[k] == 403) {
+                    if (seenOk) {
+                        seenDeny = true
+                    }
+                }
+            }
+            k = k + 1
+        }
+        e = e + 1
+    }
+    if (tests.size() == 0) {
+        tests.add("Repetir a sequencia em laboratorio com duas sessoes autorizadas e registrar status/cabecalhos/corpo por passo.")
+    }
+    if (tests.get(0).startsWith("Prioridade 1:") == false) {
+        var p0 = tests.get(0)
+        tests.set(0, "Prioridade 1: " + p0)
+    }
+    recs.add("Sequencia nao prova exploracao: confirmar qualquer hipotese com repeticao controlada e evidencia por passo.")
+    recs.add("Registrar identidade, cookie/token (redigido) e efeito colateral de cada passo em copia descartavel.")
+    if (hyps.size() == 0) {
+        obs.add("Nenhuma anomalia de sequencia evidente; registrar linha de base para comparacao futura.")
+    }
+    var cits = secRFallbackCitations(kb, "sequencia requisicoes sessao autenticacao autorizacao CSRF rate limit", 3)
+    var status = "OBSERVATION"
+    var conf = 0.45
+    if (risky) {
+        status = "INVESTIGATION_REQUIRED"
+        conf = secRConfidence(0.42, strong, medium, weak)
+    }
+    var summary = "Sequencia " + projectId + ": " + String.valueOf(total) + " passo(s), " + String.valueOf(hyps.size())
+        + " hipotese(s); confianca derivada de " + String.valueOf(strong) + " forte(s), " + String.valueOf(medium)
+        + " moderado(s), " + String.valueOf(weak) + " fraco(s)."
+    var base = SecurityReasoningResult(status, "sequence", conf, summary, obs, hyps, recs, tests, cits, "")
+    return SecurityReasoningResult(status, "sequence", conf, summary, obs, hyps, recs, tests, cits, secRReport("Analise de Sequencia " + projectId, base))
+}
+
+// Matriz de autorização multi-identidade. Formato por linha:
+//   <identidade> <METODO> <path> [->] <status> [nota]
+// Ex.: userA GET /api/orders/1 200
+//      userB GET /api/orders/1 403
+// Compara respostas por endpoint/objeto e por identidade; aponta BOLA/IDOR
+// (mesmo objeto 2xx para identidades distintas), BFLA (rota admin acessível a
+// identidade não-admin) e acesso anônimo. Não confirma exploração.
+SecurityReasoningResult secAnalyzeAuthorizationMatrix(SecurityKnowledgeBase kb, String projectId, String matrixText) {
+    var obs: List<String> = listOf()
+    var hyps: List<String> = listOf()
+    var recs: List<String> = listOf()
+    var tests: List<String> = listOf()
+    var clean = secSanitizeText(matrixText, 14000)
+    if (clean.trim().length() == 0) {
+        obs.add("Matriz vazia.")
+        recs.add("Fornecer linhas '<identidade> <METODO> <path> <status>' (ex.: userA GET /api/orders/1 200).")
+        return SecurityReasoningResult("INCONCLUSIVE", "authorization-matrix", 0.2,
+            "Sem matriz de autorizacao para analisar.", obs, hyps, recs, tests, listOf(),
+            secRReport("Matriz de Autorizacao " + projectId, SecurityReasoningResult("INCONCLUSIVE", "authorization-matrix", 0.2,
+                "Sem matriz de autorizacao para analisar.", obs, hyps, recs, tests, listOf(), "")))
+    }
+    var keys: List<String> = listOf()
+    var identities: List<String> = listOf()
+    var statuses: List<Int> = listOf()
+    var rows = 0
+    var distinctIds: List<String> = listOf()
+    for (var rawLine in clean.split("\n")) {
+        var line = rawLine.trim()
+        if (line.length() == 0) {
+            continue
+        }
+        var toks = secRTokens(line)
+        var mp = secRMethodPos(toks)
+        if (mp < 0 || mp + 1 >= toks.size()) {
+            continue
+        }
+        var ident = "anon"
+        if (mp > 0) {
+            ident = toks[0].toLowerCase()
+        }
+        var method = toks[mp].toUpperCase()
+        var path = secRNormalizePathToken(toks[mp + 1])
+        var status = secRStatusAfter(toks, mp + 2)
+        var key = method + " " + path
+        keys.add(key)
+        identities.add(ident)
+        statuses.add(status)
+        rows = rows + 1
+        if (distinctIds.contains(ident) == false) {
+            distinctIds.add(ident)
+        }
+        if (rows <= 12) {
+            obs.add("Matriz: " + ident + " " + key + " -> " + String.valueOf(status))
+        }
+    }
+    if (rows == 0) {
+        obs.add("Nenhuma linha de matriz reconhecida.")
+        recs.add("Usar formato: userA GET /api/orders/1 200.")
+        return SecurityReasoningResult("INCONCLUSIVE", "authorization-matrix", 0.2,
+            "Matriz sem linhas reconhecidas.", obs, hyps, recs, tests, listOf(),
+            secRReport("Matriz de Autorizacao " + projectId, SecurityReasoningResult("INCONCLUSIVE", "authorization-matrix", 0.2,
+                "Matriz sem linhas reconhecidas.", obs, hyps, recs, tests, listOf(), "")))
+    }
+    obs.add("Matriz " + projectId + ": " + String.valueOf(rows) + " linha(s), " + String.valueOf(distinctIds.size())
+        + " identidade(s): [" + secRListText(distinctIds) + "].")
+
+    var strong = 0
+    var medium = 0
+    var weak = 0
+    var risky = false
+    var seenKeys: List<String> = listOf()
+    var ki = 0
+    while (ki < keys.size()) {
+        var key = keys[ki]
+        if (seenKeys.contains(key)) {
+            ki = ki + 1
+            continue
+        }
+        seenKeys.add(key)
+        var okIds: List<String> = listOf()
+        var nonAdminOkIds: List<String> = listOf()
+        var denyIds: List<String> = listOf()
+        var okCount = 0
+        var denyCount = 0
+        var anonOk = false
+        var nonAdminOk = false
+        var adminOk = false
+        var allSame = true
+        var firstStatus = -1
+        var kj = 0
+        while (kj < keys.size()) {
+            if (keys[kj] == key) {
+                var st = statuses[kj]
+                if (firstStatus < 0) {
+                    firstStatus = st
+                } else if (firstStatus != st) {
+                    allSame = false
+                }
+                var idl = identities[kj]
+                if (st >= 200 && st < 300) {
+                    okCount = okCount + 1
+                    if (okIds.contains(idl) == false) {
+                        okIds.add(idl)
+                    }
+                    if (idl == "anon" || idl == "anonymous" || idl == "guest" || idl == "public" || idl == "unauth" || idl == "none") {
+                        anonOk = true
+                    } else if (idl.contains("admin") || idl.contains("root") || idl.contains("super")) {
+                        adminOk = true
+                    } else {
+                        nonAdminOk = true
+                        if (nonAdminOkIds.contains(idl) == false) {
+                            nonAdminOkIds.add(idl)
+                        }
+                    }
+                } else if (st == 401 || st == 403) {
+                    denyCount = denyCount + 1
+                    if (denyIds.contains(idl) == false) {
+                        denyIds.add(idl)
+                    }
+                }
+            }
+            kj = kj + 1
+        }
+        var keyLow = key.toLowerCase()
+        var publicPath = keyLow.contains("/health") || keyLow.contains("/public") || keyLow.contains("/login") || keyLow.contains("/signin") || keyLow.contains("/static") || keyLow.contains("/assets") || keyLow.contains("/openapi") || keyLow.contains("/docs") || keyLow.contains("/api/status")
+        if (nonAdminOkIds.size() >= 2) {
+            if (publicPath) {
+                obs.add("Acesso 2xx por multiplas identidades em caminho potencialmente publico: " + key + " [" + secRListText(nonAdminOkIds) + "] — confirmar intencao.")
+                weak = weak + 1
+            } else {
+                strong = strong + 1
+                risky = true
+                hyps.add("Hipotese (INVESTIGATION_REQUIRED): " + key + " retornou 2xx para identidades comuns distintas [" + secRListText(nonAdminOkIds) + "] — possivel BOLA/IDOR (mesmo objeto) ou autorizacao insuficiente; confirmar titularidade/papel de cada identidade.")
+                tests.add("Prioridade 1 (matriz): confirmar para " + key + " qual identidade e titular do objeto e se a outra deveria receber 403; repetir com dados descartaveis.")
+            }
+        } else if (okIds.size() >= 2 && nonAdminOkIds.size() < 2) {
+            obs.add("Multiplas identidades com 2xx em " + key + " [" + secRListText(okIds) + "], incluindo papel privilegiado; confirmar se o privilegio justifica o acesso.")
+            weak = weak + 1
+        }
+        if (anonOk) {
+            if (publicPath) {
+                obs.add("Acesso anonimo 2xx em " + key + " (caminho publico presumido); confirmar ausencia de dados sensiveis.")
+            } else if (denyCount > 0) {
+                strong = strong + 1
+                risky = true
+                hyps.add("Hipotese (INVESTIGATION_REQUIRED): acesso anonimo 2xx em " + key + " enquanto identidades autenticadas recebem 401/403 — possivel bypass de autenticacao; confirmar em laboratorio.")
+                tests.add("Prioridade 1 (matriz): repetir " + key + " sem credenciais e com credenciais validas; confirmar se dados/acao exigem autenticacao.")
+            } else {
+                medium = medium + 1
+                risky = true
+                hyps.add("Hipotese (INVESTIGATION_REQUIRED): acesso anonimo 2xx em endpoint nao publico presumido (" + key + ") — validar se e intencional e se expoe dados/acao.")
+                tests.add("Prioridade 2 (matriz): confirmar politica de acesso de " + key + " para anonimo/autenticado.")
+            }
+        }
+        if ((keyLow.contains("/admin") || keyLow.contains("/internal") || keyLow.contains("/manage")) && nonAdminOk) {
+            strong = strong + 1
+            risky = true
+            hyps.add("Hipotese (INVESTIGATION_REQUIRED): rota administrativa/interna " + key + " retornou 2xx para identidade nao-admin [" + secRListText(okIds) + "] — possivel BFLA (Broken Function Level Authorization); confirmar matriz de papeis.")
+            tests.add("Prioridade 1 (BFLA): validar papeis autorizados para " + key + " e confirmar que usuario comum nao deveria executar a acao.")
+        }
+        if (okCount > 0 && denyCount > 0 && okIds.size() < 2) {
+            obs.add("Controle diferenciado em " + key + ": 2xx para [" + secRListText(okIds) + "], 401/403 para [" + secRListText(denyIds) + "] — verificar se a negacao corresponde ao papel/titular esperado.")
+            weak = weak + 1
+        }
+        if (denyCount > 0 && okCount == 0 && anonOk == false) {
+            obs.add("Negacao consistente em " + key + " para [" + secRListText(denyIds) + "].")
+        }
+        ki = ki + 1
+    }
+    if (distinctIds.size() < 2) {
+        obs.add("Matriz com apenas " + String.valueOf(distinctIds.size()) + " identidade; adicionar outra identidade/papel para comparar autorizacao.")
+        recs.add("Incluir ao menos duas identidades (ex.: userA, userB, admin, anon) para avaliar BOLA/BFLA.")
+    }
+    if (tests.size() == 0) {
+        tests.add("Ampliar a matriz com usuario A, usuario B, admin e anonimo no mesmo objeto/rota; registrar status e corpo redigido.")
+    }
+    if (tests.get(0).startsWith("Prioridade 1:") == false) {
+        var p0 = tests.get(0)
+        tests.set(0, "Prioridade 1: " + p0)
+    }
+    recs.add("Matriz 2xx+2xx nao confirma falha sem saber titularidade/papel esperado; validar com dono do sistema e dados descartaveis.")
+    recs.add("Nunca usar dados reais de outros titulares; registrar apenas status, campos e conclusao por identidade.")
+    if (hyps.size() == 0) {
+        obs.add("Nenhuma inconsistencia de autorizacao evidente na matriz; ampliar identidades/objetos para maior confianca.")
+    }
+    var cits = secRFallbackCitations(kb, "BOLA IDOR BFLA autorizacao por objeto papel matriz identidades", 3)
+    var status = "OBSERVATION"
+    var conf = 0.45
+    if (risky) {
+        status = "INVESTIGATION_REQUIRED"
+        conf = secRConfidence(0.42, strong, medium, weak)
+    }
+    var summary = "Matriz de autorizacao " + projectId + ": " + String.valueOf(rows) + " linha(s), " + String.valueOf(distinctIds.size())
+        + " identidade(s), " + String.valueOf(hyps.size()) + " hipotese(s); confianca derivada de " + String.valueOf(strong)
+        + " forte(s), " + String.valueOf(medium) + " moderado(s), " + String.valueOf(weak) + " fraco(s)."
+    var base = SecurityReasoningResult(status, "authorization-matrix", conf, summary, obs, hyps, recs, tests, cits, "")
+    return SecurityReasoningResult(status, "authorization-matrix", conf, summary, obs, hyps, recs, tests, cits, secRReport("Matriz de Autorizacao " + projectId, base))
+}

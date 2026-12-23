@@ -1,18 +1,9 @@
 package kofmind.bench
 
-import kofmind.core.DialogueEngine
-import kofmind.core.AutonomousAgent
-import kofmind.memory.MemoryStore
-import kofmind.memory.EpisodeStore
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
-import kofmind.tools.MemoryTool
-import kofmind.tools.Permissions
-import kofmind.tools.Planner
-import kofmind.runtime.DialogueBank
-import kofmind.runtime.Fs
-import kofmind.tools.FileSystemTool
+import kofmind.core.*
+import kofmind.memory.*
+import kofmind.tools.*
+import kofmind.runtime.*
 
 // BENCHMARK DE INTELIGÊNCIA CONVERSACIONAL
 //

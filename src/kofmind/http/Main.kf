@@ -1,8 +1,7 @@
 package kofmind.http
 
-import kofmind.cli.Main
-import kofmind.core.DialogueEngine
-import kofmind.http.HttpApi
+import kofmind.cli.*
+import kofmind.core.*
 
 // Entrypoint do servidor HTTP (alvo JVM). Separado do CLI para que o binário
 // native — onde kof.web não existe (Kof4j#1159 WEB001) — compile sem servidor.

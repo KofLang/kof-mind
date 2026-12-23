@@ -1,0 +1,1331 @@
+package kofmind.security
+
+import kofmind.research.*
+
+// Auto-aprendizagem e pesquisa autônoma da especialização de segurança.
+//
+// Cada uso do SecurityEngineeringEngine executa um ciclo de treinamento:
+// 1) transforma experiência rotulada (confirmados, falsos positivos, feedback
+//    e técnicas) em exemplos com features hash (sem armazenar texto do alvo);
+// 2) treina online a política logística de triagem (pesos persistidos em
+//    <home>/security/model/) com rollback se a acurácia observada piorar;
+// 3) quando existe uma lacuna (hipótese aberta / categoria sem evidência),
+//    pesquisa na internet (MITRE CWE e Wikipédia) com cache e sanitização,
+//    incorporando notas citáveis à Knowledge Base aprendida.
+//
+// O modelo é local, determinístico e simbólico-estatístico (não é transformer
+// nem LLM); nada do alvo é enviado para a rede — apenas o tópico genérico
+// canônico (ex.: "SQL injection"), após mapeamento de palavras-chave.
+
+record SecuritySelfImproveResult(
+    Bool ok,
+    Int examplesAdded,
+    Int examplesTotal,
+    Int trainingSteps,
+    Int correct,
+    Double accuracy,
+    Int researchNotes,
+    String detail,
+    Double brier,
+    Double evalAccuracy,
+    Int evalCount
+)
+
+record SecPolicyMetrics(
+    Int count,
+    Int correct,
+    Double accuracy,
+    Double precision,
+    Double recall,
+    Double brier
+)
+
+Int secPolicyDims() {
+    // 80 dimensões com compatibilidade retroativa:
+    //   0..47  tokens (mesma função hash da v1; modelos antigos de 48 pesos
+    //          são carregados com padding de zeros e continuam válidos)
+    //   48..63 bigramas de tokens (contexto local, reduz colisão semântica)
+    //   64..79 features explícitas de domínio de segurança (interpretáveis)
+    return 80
+}
+
+Int secPolicyLegacyDims() {
+    return 48
+}
+
+Bool secResearchEnvEnabled() {
+    var v = config.env("KOFMIND_RESEARCH")
+    if (v != null && v == "0") {
+        return false
+    }
+    return true
+}
+
+String secPolicyShort(String s, Int maxLen) {
+    if (s == null) {
+        return ""
+    }
+    if (s.length() <= maxLen) {
+        return s
+    }
+    return s.substring(0, maxLen)
+}
+
+// Bag-of-tokens determinístico com bigramas e features explícitas de domínio.
+// Os primeiros 48 índices preservam exatamente o cálculo da versão anterior.
+List<Double> secPolicyVector(String text) {
+    var dim = secPolicyDims()
+    var vec: List<Double> = listOf()
+    var i = 0
+    while (i < dim) {
+        vec.add(0.0)
+        i = i + 1
+    }
+    var tokens = secKbTokens(text)
+    for (var tok in tokens) {
+        var h = 7
+        for (var ch in tok.toCharArray()) {
+            h = (h * 31 + (ch as Int)) % 1000003
+        }
+        var idx = h % secPolicyLegacyDims()
+        vec.set(idx, 1.0)
+    }
+    // Bigramas sobre a sequência de tokens (inclui repetições de contexto,
+    // diferente de secKbTokens que deduplica). Buckets 48..63.
+    var seq: List<String> = listOf()
+    if (text != null) {
+        var low = text.toLowerCase()
+        var cur = ""
+        for (var ch in low.toCharArray()) {
+            var code = ch as Int
+            var alnum = (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code >= 128
+            if (alnum) {
+                cur += String.valueOf(ch)
+            } else {
+                if (cur.length() >= 2 && secKbStopword(cur) == false) {
+                    seq.add(cur)
+                }
+                cur = ""
+            }
+        }
+        if (cur.length() >= 2 && secKbStopword(cur) == false) {
+            seq.add(cur)
+        }
+    }
+    var bi = 0
+    while (bi + 1 < seq.size()) {
+        var pair = seq[bi] + "_" + seq[bi + 1]
+        var bh = 11
+        for (var ch2 in pair.toCharArray()) {
+            bh = (bh * 33 + (ch2 as Int)) % 1000003
+        }
+        vec.set(48 + (bh % 16), 1.0)
+        bi = bi + 1
+    }
+    // Features explícitas (64..79): cada slot representa um conceito de
+    // segurança; reduzem a dependência de colisões de hash.
+    var low2 = ""
+    if (text != null) {
+        low2 = text.toLowerCase()
+    }
+    var conceptIdx = 64
+    if (low2.contains("sql injection") || low2.contains("sqli") || low2.contains("union select") || low2.contains("' or ") || low2.contains("nosql")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("xss") || low2.contains("cross-site scripting") || low2.contains("<script")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("bola") || low2.contains("idor") || low2.contains("access control") || low2.contains("autoriza") || low2.contains("mass assignment") || low2.contains("bfla")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("ssrf") || low2.contains("server-side request") || low2.contains("loopback") || low2.contains("169.254")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("traversal") || low2.contains("lfi") || low2.contains("../") || low2.contains("file inclusion")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("cookie") || low2.contains("session") || low2.contains("sessao") || low2.contains("httponly") || low2.contains("samesite")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("jwt") || low2.contains("alg none") || low2.contains("token") || low2.contains("oauth") || low2.contains("bearer") || low2.contains("claim")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("csrf") || low2.contains("cors") || low2.contains("access-control-allow-origin")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("smuggling") || low2.contains("transfer-encoding") || low2.contains("cache poison") || low2.contains("desync")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("race") || low2.contains("toctou") || low2.contains("business logic") || low2.contains("concurrency")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("graphql") || low2.contains("upload") || low2.contains("websocket")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("false positive") || low2.contains("noise") || low2.contains("falso positivo") || low2.contains("wordlist") || low2.contains("404") || low2.contains("health") || low2.contains("benign") || low2.contains("safe") || low2.contains("documented") || low2.contains("public static")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("remediation") || low2.contains("remediacao") || low2.contains("prepared statement") || low2.contains("parametrized") || low2.contains("parameterized") || low2.contains("retest") || low2.contains("validated") || low2.contains("fix")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("confirmed") || low2.contains("confirmado") || low2.contains("evidence") || low2.contains("evidencia") || low2.contains("reproducibility")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("stack trace") || low2.contains("error") || low2.contains("erro") || low2.contains("disclosure") || low2.contains("debug") || low2.contains("secret")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    conceptIdx = conceptIdx + 1
+    if (low2.contains("owasp") || low2.contains("cwe") || low2.contains("research") || low2.contains("knowledge") || low2.contains("cite") || low2.contains("source")) {
+        vec.set(conceptIdx, 1.0)
+    }
+    return vec
+}
+
+String secPolicyIndicesText(List<Double> vec) {
+    var out = ""
+    var i = 0
+    while (i < vec.size()) {
+        if (vec.get(i) > 0.0) {
+            if (out.length() > 0) {
+                out += ","
+            }
+            out += String.valueOf(i)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+List<Int> secPolicyParseIndices(String raw) {
+    var out: List<Int> = listOf()
+    if (raw == null || raw.trim().length() == 0) {
+        return out
+    }
+    for (var part in raw.split(",")) {
+        var n = math.parseIntOrDefault(part.trim(), -1)
+        if (n >= 0 && n < secPolicyDims()) {
+            out.add(n)
+        }
+    }
+    return out
+}
+
+Double secPolicySigmoid(Double x) {
+    return 1.0 / (1.0 + math.exp(-x))
+}
+
+Double secPolicyDot(List<Double> a, List<Double> b) {
+    var s = 0.0
+    var i = 0
+    while (i < a.size() && i < b.size()) {
+        s = s + a.get(i) * b.get(i)
+        i = i + 1
+    }
+    return s
+}
+
+// Política de triagem treinável (regressão logística online com features hash).
+class SecurityPolicyModel {
+    String home
+    String modelPath
+    String examplesPath
+    String historyPath
+    Int dim
+    List<Double> weights
+    Double bias
+    Int version
+    Int steps
+    Int correct
+    Double accuracy
+    Double brier
+    Double evalAccuracy
+    Double evalBrier
+    Int evalCount
+    Int rollbacks
+    List<String> examples
+    String updatedAt
+
+    constructor(String home) {
+        this.home = home
+        this.modelPath = home + "/security/model/policy.txt"
+        this.examplesPath = home + "/security/model/examples.txt"
+        this.historyPath = home + "/security/model/history.jsonl"
+        this.dim = secPolicyDims()
+        this.weights = listOf()
+        var i = 0
+        while (i < this.dim) {
+            this.weights.add(0.0)
+            i = i + 1
+        }
+        this.bias = 0.0
+        this.version = 0
+        this.steps = 0
+        this.correct = 0
+        this.accuracy = 0.0
+        this.brier = 0.0
+        this.evalAccuracy = 0.0
+        this.evalBrier = 0.0
+        this.evalCount = 0
+        this.rollbacks = 0
+        this.examples = listOf()
+        this.updatedAt = ""
+        this.load()
+    }
+
+    Int exampleCount() {
+        return this.examples.size()
+    }
+
+    void load() {
+        this.examples = listOf()
+        for (var line in secFileLines(this.examplesPath)) {
+            if (line.startsWith("ex|")) {
+                var p = secFields(line)
+                if (p.size() >= 3) {
+                    this.examples.add(line)
+                }
+            }
+        }
+        for (var line in secFileLines(this.modelPath)) {
+            if (line.startsWith("state|")) {
+                var p = secFields(line)
+                if (p.size() >= 9) {
+                    if (p[1].length() > 0 && secFieldInt(p, 1) == 0 && this.version > 0) {
+                        // mantém versão existente quando o campo está vazio
+                    } else {
+                        this.version = secFieldInt(p, 1)
+                    }
+                    this.steps = secFieldInt(p, 2)
+                    this.bias = secFieldDouble(p, 4)
+                    this.accuracy = secFieldDouble(p, 5)
+                    this.correct = secFieldInt(p, 6)
+                    this.updatedAt = secField(p, 7)
+                    var ws = p[8].split(",")
+                    var k = 0
+                    while (k < ws.length && k < this.dim) {
+                        this.weights.set(k, math.parseDoubleOrDefault(ws[k].trim(), 0.0))
+                        k = k + 1
+                    }
+                    if (p.size() > 9) {
+                        this.brier = secFieldDouble(p, 9)
+                    }
+                    if (p.size() > 10) {
+                        this.evalAccuracy = secFieldDouble(p, 10)
+                    }
+                    if (p.size() > 11) {
+                        this.evalBrier = secFieldDouble(p, 11)
+                    }
+                    if (p.size() > 12) {
+                        this.evalCount = secFieldInt(p, 12)
+                    }
+                    if (p.size() > 13) {
+                        this.rollbacks = secFieldInt(p, 13)
+                    }
+                }
+            }
+        }
+    }
+
+    String weightCsv() {
+        var wt = ""
+        var i = 0
+        while (i < this.weights.size()) {
+            if (i > 0) {
+                wt += ","
+            }
+            wt += String.valueOf(math.roundTo(this.weights.get(i), 6))
+            i = i + 1
+        }
+        return wt
+    }
+
+    String snapshotPath(Int v) {
+        return this.home + "/security/model/snapshots/v" + String.valueOf(v) + ".txt"
+    }
+
+    void saveSnapshot() {
+        if (this.version <= 0) {
+            return
+        }
+        var line = "snap|" + String.valueOf(this.version) + "|" + String.valueOf(this.steps) + "|"
+            + String.valueOf(math.roundTo(this.bias, 6)) + "|" + String.valueOf(math.roundTo(this.accuracy, 4)) + "|"
+            + String.valueOf(math.roundTo(this.brier, 4)) + "|" + String.valueOf(math.roundTo(this.evalAccuracy, 4)) + "|"
+            + String.valueOf(math.roundTo(this.evalBrier, 4)) + "|" + String.valueOf(this.evalCount) + "|"
+            + String.valueOf(this.rollbacks) + "|" + this.weightCsv() + "|" + String.valueOf(this.examples.size()) + "\n"
+        secWriteFile(this.snapshotPath(this.version), line)
+    }
+
+    // Rollback manual para um snapshot versionado: cria uma NOVA versão com
+    // os pesos restaurados (não reescreve o histórico) e registra rollback.
+    Bool rollbackTo(Int target) {
+        if (target <= 0) {
+            return false
+        }
+        var path = this.snapshotPath(target)
+        if (File(path).exists() == false) {
+            return false
+        }
+        var raw = secReadFile(path)
+        for (var line in secFileLines(path)) {
+            if (line.startsWith("snap|")) {
+                var p = secFields(line)
+                if (p.size() < 12) {
+                    return false
+                }
+                var ws = p[10].split(",")
+                if (ws.length == 0) {
+                    return false
+                }
+                this.bias = secFieldDouble(p, 3)
+                this.accuracy = secFieldDouble(p, 4)
+                this.brier = secFieldDouble(p, 5)
+                this.evalAccuracy = secFieldDouble(p, 6)
+                this.evalBrier = secFieldDouble(p, 7)
+                this.evalCount = secFieldInt(p, 8)
+                var k = 0
+                while (k < this.dim) {
+                    this.weights.set(k, 0.0)
+                    k = k + 1
+                }
+                k = 0
+                while (k < ws.length && k < this.dim) {
+                    this.weights.set(k, math.parseDoubleOrDefault(ws[k].trim(), 0.0))
+                    k = k + 1
+                }
+                this.rollbacks = this.rollbacks + 1
+                this.version = this.version + 1
+                this.updatedAt = secNowStamp()
+                this.saveSnapshot()
+                this.appendHistory(true)
+                this.persist()
+                return true
+            }
+        }
+        return false
+    }
+
+    String historySummary(Int maxLines) {
+        var lines = secFileLines(this.historyPath)
+        var start = lines.size() - maxLines
+        if (start < 0) {
+            start = 0
+        }
+        var out = ""
+        var i = start
+        while (i < lines.size()) {
+            out += secSanitizeText(lines[i], 260) + "\n"
+            i = i + 1
+        }
+        if (out.length() == 0) {
+            return "(sem historico de versoes)"
+        }
+        return out.trim()
+    }
+
+    Int latestSnapshotVersion() {
+        var lines = secFileLines(this.historyPath)
+        var best = 0
+        for (var ln in lines) {
+            var v = secJsonRawNum(ln, "version")
+            if (v > best) {
+                best = v
+            }
+        }
+        return best
+    }
+
+    void persist() {
+        var wt = this.weightCsv()
+        var state = "state|" + String.valueOf(this.version) + "|" + String.valueOf(this.steps) + "|"
+            + String.valueOf(this.examples.size()) + "|" + String.valueOf(math.roundTo(this.bias, 6)) + "|"
+            + String.valueOf(math.roundTo(this.accuracy, 4)) + "|" + String.valueOf(this.correct) + "|"
+            + secClean(this.updatedAt, 40) + "|" + wt + "|" + String.valueOf(math.roundTo(this.brier, 4))
+            + "|" + String.valueOf(math.roundTo(this.evalAccuracy, 4)) + "|" + String.valueOf(math.roundTo(this.evalBrier, 4))
+            + "|" + String.valueOf(this.evalCount) + "|" + String.valueOf(this.rollbacks) + "\n"
+        secWriteFile(this.modelPath, state)
+        var body = ""
+        for (var line in this.examples) {
+            body += line + "\n"
+        }
+        secWriteFile(this.examplesPath, body)
+    }
+
+    // Exemplo rotulado: só os índices hash são persistidos (sem texto do alvo).
+    Bool addExample(String label, String text) {
+        var vec = secPolicyVector(text)
+        var idx = secPolicyIndicesText(vec)
+        if (idx.length() == 0) {
+            return false
+        }
+        var line = "ex|" + label + "|" + idx
+        if (this.examples.contains(line)) {
+            return false
+        }
+        this.examples.add(line)
+        return true
+    }
+
+    SecPolicyMetrics metricsFor(List<String> lines) {
+        if (lines == null || lines.size() == 0) {
+            return SecPolicyMetrics(0, 0, 0.0, 0.0, 0.0, 0.0)
+        }
+        var correctCount = 0
+        var tp = 0
+        var fp = 0
+        var fnCount = 0
+        var tn = 0
+        var brierSum = 0.0
+        for (var line in lines) {
+            var p = secFields(line)
+            var y = 0
+            if (p.size() >= 3 && p[1] == "1") {
+                y = 1
+            }
+            var idxs = secPolicyParseIndices(secField(p, 2))
+            var z = this.bias
+            for (var ix in idxs) {
+                z = z + this.weights.get(ix)
+            }
+            var prob = secPolicySigmoid(z)
+            var pred = 0
+            if (prob >= 0.5) {
+                pred = 1
+            }
+            if (pred == y) {
+                correctCount = correctCount + 1
+            }
+            if (pred == 1 && y == 1) {
+                tp = tp + 1
+            } else if (pred == 1 && y == 0) {
+                fp = fp + 1
+            } else if (pred == 0 && y == 1) {
+                fnCount = fnCount + 1
+            } else {
+                tn = tn + 1
+            }
+            var d = prob - y * 1.0
+            brierSum = brierSum + d * d
+        }
+        var n = lines.size()
+        var acc = correctCount * 1.0 / n
+        var prec = 0.0
+        if (tp + fp > 0) {
+            prec = tp * 1.0 / (tp + fp)
+        }
+        var rec = 0.0
+        if (tp + fnCount > 0) {
+            rec = tp * 1.0 / (tp + fnCount)
+        }
+        return SecPolicyMetrics(n, correctCount, math.roundTo(acc, 4), math.roundTo(prec, 4),
+            math.roundTo(rec, 4), math.roundTo(brierSum / n, 4))
+    }
+
+    void evaluate() {
+        var m = this.metricsFor(this.examples)
+        this.correct = m.correct
+        this.accuracy = m.accuracy
+        this.brier = m.brier
+    }
+
+    // Uma passada de treino online (SGD logístico) com validação holdout
+    // estratificada (a cada 3º exemplo de cada classe), refit em todos os
+    // exemplos e rollback se acurácia/Brier piorarem no conjunto completo.
+    void trainPass(Double lr, Int epochs) {
+        if (this.examples.size() == 0) {
+            this.correct = 0
+            this.accuracy = 0.0
+            this.brier = 0.0
+            this.steps = this.steps + 1
+            this.version = this.version + 1
+            this.updatedAt = secNowStamp()
+            this.appendHistory(false)
+            this.saveSnapshot()
+            return
+        }
+        var oldWeights: List<Double> = listOf()
+        for (var w in this.weights) {
+            oldWeights.add(w)
+        }
+        var oldBias = this.bias
+        var oldMetricsAll = this.metricsFor(this.examples)
+
+        // Split estratificado determinístico com holdout ROTATIVO: a cada
+        // versão o offset muda (version % 3), evitando que o mesmo terço de
+        // exemplos seja sempre holdout. Versão 0 mantém o corte clássico.
+        var trainLines: List<String> = listOf()
+        var evalLines: List<String> = listOf()
+        var posOcc = 0
+        var negOcc = 0
+        var rotate = this.version % 3
+        for (var line in this.examples) {
+            var p = secFields(line)
+            var label = "0"
+            if (p.size() >= 2) {
+                label = p[1]
+            }
+            if (label == "1") {
+                posOcc = posOcc + 1
+                if (posOcc % 3 == rotate) {
+                    evalLines.add(line)
+                } else {
+                    trainLines.add(line)
+                }
+            } else {
+                negOcc = negOcc + 1
+                if (negOcc % 3 == rotate) {
+                    evalLines.add(line)
+                } else {
+                    trainLines.add(line)
+                }
+            }
+        }
+        if (trainLines.size() == 0) {
+            for (var l0 in this.examples) {
+                trainLines.add(l0)
+            }
+            evalLines = listOf()
+        }
+        if (evalLines.size() == 0 && trainLines.size() > 1) {
+            var keep: List<String> = listOf()
+            var movedOne = false
+            for (var lx in trainLines) {
+                if (movedOne == false) {
+                    evalLines.add(lx)
+                    movedOne = true
+                } else {
+                    keep.add(lx)
+                }
+            }
+            trainLines = keep
+        }
+
+        // 1) treina no split de treino e mede no holdout
+        var e = 0
+        while (e < epochs) {
+            for (var line in trainLines) {
+                this.sgdStep(line, lr)
+            }
+            e = e + 1
+        }
+        var evalMetrics = this.metricsFor(evalLines)
+        if (evalLines.size() == 0) {
+            evalMetrics = this.metricsFor(trainLines)
+        }
+
+        // 2) refit de produção em todos os exemplos (validação acima foi honesta)
+        var e2 = 0
+        while (e2 < epochs) {
+            for (var line2 in this.examples) {
+                this.sgdStep(line2, lr)
+            }
+            e2 = e2 + 1
+        }
+        var prodMetrics = this.metricsFor(this.examples)
+        var rolled = false
+        if (prodMetrics.accuracy < oldMetricsAll.accuracy || (prodMetrics.accuracy == oldMetricsAll.accuracy && prodMetrics.brier > oldMetricsAll.brier + 0.002)) {
+            this.weights = oldWeights
+            this.bias = oldBias
+            rolled = true
+            this.rollbacks = this.rollbacks + 1
+            prodMetrics = oldMetricsAll
+        } else if (evalLines.size() > 0) {
+            this.evalAccuracy = evalMetrics.accuracy
+            this.evalBrier = evalMetrics.brier
+            this.evalCount = evalMetrics.count
+        }
+        this.accuracy = prodMetrics.accuracy
+        this.correct = prodMetrics.correct
+        this.brier = prodMetrics.brier
+        this.steps = this.steps + 1
+        this.version = this.version + 1
+        this.updatedAt = secNowStamp()
+        this.appendHistory(rolled)
+        this.saveSnapshot()
+    }
+
+    void sgdStep(String line, Double lr) {
+        var p = secFields(line)
+        var y = 0.0
+        if (p.size() >= 3 && p[1] == "1") {
+            y = 1.0
+        }
+        var idxs = secPolicyParseIndices(secField(p, 2))
+        var z = this.bias
+        for (var ix in idxs) {
+            z = z + this.weights.get(ix)
+        }
+        var err = y - secPolicySigmoid(z)
+        this.bias = this.bias + lr * err
+        for (var ix2 in idxs) {
+            this.weights.set(ix2, this.weights.get(ix2) + lr * err)
+        }
+    }
+
+    void appendHistory(Bool rolled) {
+        var line = "{\"version\":" + String.valueOf(this.version) + ",\"at\":\"" + secJsonEscape(secNowStamp())
+            + "\",\"examples\":" + String.valueOf(this.examples.size())
+            + ",\"accuracy\":" + String.valueOf(math.roundTo(this.accuracy, 4))
+            + ",\"brier\":" + String.valueOf(math.roundTo(this.brier, 4))
+            + ",\"eval_accuracy\":" + String.valueOf(math.roundTo(this.evalAccuracy, 4))
+            + ",\"eval_brier\":" + String.valueOf(math.roundTo(this.evalBrier, 4))
+            + ",\"eval_count\":" + String.valueOf(this.evalCount)
+            + ",\"rollback\":" + secBool(rolled) + "}"
+        secAppendFile(this.historyPath, line + "\n")
+    }
+
+    Double probability(String text) {
+        var vec = secPolicyVector(text)
+        var z = this.bias
+        var i = 0
+        while (i < vec.size()) {
+            if (vec.get(i) > 0.0) {
+                z = z + this.weights.get(i)
+            }
+            i = i + 1
+        }
+        return math.roundTo(secPolicySigmoid(z), 4)
+    }
+
+    String summaryLine() {
+        return "passos=" + String.valueOf(this.steps) + " exemplos=" + String.valueOf(this.examples.size())
+            + " acuracia=" + String.valueOf(this.accuracy) + " brier=" + String.valueOf(this.brier)
+            + " aval=" + String.valueOf(this.evalAccuracy) + " (n=" + String.valueOf(this.evalCount) + ")"
+            + " versao=" + String.valueOf(this.version)
+    }
+}
+
+// Mapeia texto livre (inclusive contexto do alvo) para um tópico genérico de
+// pesquisa. O texto original NUNCA é enviado à internet.
+String secTopicFromText(String text) {
+    if (text == null || text.trim().length() == 0) {
+        return ""
+    }
+    var low = text.toLowerCase()
+    if (low.contains("smuggling") || low.contains("dessincron") || low.contains("desync")) {
+        return "HTTP request smuggling"
+    }
+    if (low.contains("cache poison") || low.contains("web cache") || low.contains("chave de cache")) {
+        return "web cache poisoning"
+    }
+    if (low.contains("xxe") || low.contains("external entity")) {
+        return "XML external entity XXE"
+    }
+    if (low.contains("ssti") || low.contains("template injection")) {
+        return "server-side template injection"
+    }
+    if (low.contains("nosql")) {
+        return "NoSQL injection"
+    }
+    if (low.contains("oauth") || low.contains("oidc")) {
+        return "OAuth OIDC security"
+    }
+    if (low.contains("websocket")) {
+        return "WebSocket security"
+    }
+    if (low.contains("race") || low.contains("corrida") || low.contains("toctou")) {
+        return "race condition concurrency"
+    }
+    if (low.contains("deserial")) {
+        return "insecure deserialization"
+    }
+    if (low.contains("kubernetes") || low.contains("container") || low.contains("k8s")) {
+        return "container Kubernetes security"
+    }
+    if (low.contains("active directory") || low.contains("kerberos")) {
+        return "Active Directory security"
+    }
+    if (low.contains("malware") || low.contains("ransomware")) {
+        return "malware analysis"
+    }
+    if (low.contains("reverse engineering") || low.contains("engenharia reversa")) {
+        return "reverse engineering"
+    }
+    if (low.contains("threat hunt") || low.contains("detection engineering") || low.contains("sigma")) {
+        return "detection engineering threat hunting"
+    }
+    if (low.contains("forensic") || low.contains("forense")) {
+        return "digital forensics"
+    }
+    if (low.contains("tls") || low.contains("ssl")) {
+        return "TLS security"
+    }
+    if (low.contains("linux") || low.contains("kernel") || low.contains("suid")) {
+        return "Linux hardening"
+    }
+    if (low.contains("open redirect") || low.contains("redirect_uri")) {
+        return "open redirect"
+    }
+    if (low.contains("business logic") || low.contains("logica de negocio")) {
+        return "business logic vulnerabilities"
+    }
+    if (low.contains("bola") || low.contains("idor") || low.contains("broken object") || low.contains("access control") || low.contains("autoriza")) {
+        return "BOLA / IDOR broken object level authorization"
+    }
+    if (low.contains("sql")) {
+        return "SQL injection"
+    }
+    if (low.contains("xss") || low.contains("cross-site scripting")) {
+        return "cross-site scripting XSS"
+    }
+    if (low.contains("ssrf") || low.contains("server-side request")) {
+        return "server-side request forgery SSRF"
+    }
+    if (low.contains("traversal") || low.contains("../")) {
+        return "path traversal directory traversal"
+    }
+    if (low.contains("cookie") || low.contains("sessao") || low.contains("session")) {
+        return "session cookie security attributes"
+    }
+    if (low.contains("jwt")) {
+        return "JWT authentication token validation"
+    }
+    if (low.contains("csrf")) {
+        return "cross-site request forgery CSRF"
+    }
+    if (low.contains("cors")) {
+        return "CORS cross-origin resource sharing misconfiguration"
+    }
+    if (low.contains("graphql")) {
+        return "GraphQL security"
+    }
+    if (low.contains("upload")) {
+        return "unrestricted file upload"
+    }
+    if (low.contains("header") || low.contains("cabecalho")) {
+        return "HTTP security headers"
+    }
+    if (low.contains("race") || low.contains("corrida")) {
+        return "race condition concurrency"
+    }
+    if (low.contains("auth") || low.contains("autentica")) {
+        return "authentication and authorization weaknesses"
+    }
+    if (low.contains("injection") || low.contains("injec")) {
+        return "injection vulnerabilities"
+    }
+    if (low.contains("owasp")) {
+        return "OWASP web security testing"
+    }
+    return ""
+}
+
+String secCweForTopic(String topic) {
+    var low = topic.toLowerCase()
+    if (low.contains("smuggling")) {
+        return "444"
+    }
+    if (low.contains("cache")) {
+        return "524"
+    }
+    if (low.contains("xxe") || low.contains("external entity")) {
+        return "611"
+    }
+    if (low.contains("ssti") || low.contains("template")) {
+        return "1336"
+    }
+    if (low.contains("nosql")) {
+        return "943"
+    }
+    if (low.contains("oauth") || low.contains("oidc") || low.contains("active directory") || low.contains("kerberos") || low.contains("auth")) {
+        return "287"
+    }
+    if (low.contains("websocket")) {
+        return "346"
+    }
+    if (low.contains("race") || low.contains("toctou")) {
+        return "362"
+    }
+    if (low.contains("deserial")) {
+        return "502"
+    }
+    if (low.contains("kubernetes") || low.contains("container") || low.contains("linux") || low.contains("kernel")) {
+        return "250"
+    }
+    if (low.contains("malware") || low.contains("ransomware")) {
+        return "506"
+    }
+    if (low.contains("redirect")) {
+        return "601"
+    }
+    if (low.contains("business logic")) {
+        return "840"
+    }
+    if (low.contains("tls") || low.contains("ssl")) {
+        return "295"
+    }
+    if (low.contains("sql")) {
+        return "89"
+    }
+    if (low.contains("xss") || low.contains("cross-site scripting")) {
+        return "79"
+    }
+    if (low.contains("bola") || low.contains("idor") || low.contains("access control") || low.contains("authorization")) {
+        return "639"
+    }
+    if (low.contains("ssrf")) {
+        return "918"
+    }
+    if (low.contains("traversal")) {
+        return "22"
+    }
+    if (low.contains("cookie") || low.contains("session")) {
+        return "614"
+    }
+    if (low.contains("jwt") || low.contains("auth")) {
+        return "287"
+    }
+    if (low.contains("csrf")) {
+        return "352"
+    }
+    if (low.contains("cors")) {
+        return "346"
+    }
+    if (low.contains("upload")) {
+        return "434"
+    }
+    if (low.contains("race")) {
+        return "362"
+    }
+    if (low.contains("header")) {
+        return "693"
+    }
+    if (low.contains("injection")) {
+        return "74"
+    }
+    if (low.contains("graphql")) {
+        return "200"
+    }
+    return "200"
+}
+
+// HTTP GET com timeout curto e User-Agent identificável; falha vira "". A
+// pesquisa é opcional e nunca deve travar o uso local quando a rede falha.
+String secSelfHttpGet(String url) {
+    try {
+        http.timeout(3000)
+        http.retry(0)
+        return http.get(url, "User-Agent: " + kofmindUserAgent())
+    } catch (String e) {
+        return ""
+    }
+}
+
+class SecuritySelfTrainer {
+    String home
+    SecurityKnowledgeBase kb
+    SecurityPolicyModel policy
+    Bool researchEnabled
+
+    constructor(String home, SecurityKnowledgeBase kb, Bool researchEnabled) {
+        this.home = home
+        this.kb = kb
+        this.policy = SecurityPolicyModel(home)
+        this.researchEnabled = researchEnabled
+    }
+
+    String cachePath() {
+        return this.home + "/security/self/research_cache.txt"
+    }
+
+    String usagePath() {
+        return this.home + "/security/self/usage.jsonl"
+    }
+
+    Bool researchAllowed() {
+        if (this.researchEnabled == false) {
+            return false
+        }
+        return secResearchEnvEnabled()
+    }
+
+    // TTL configurável (horas) para tópicos já pesquisados; tentativas que
+    // falharam (rede fora) expiram em 15 min para permitir nova tentativa.
+    Double researchTtlMs() {
+        var hours = 168.0
+        var raw = config.env("KOFMIND_RESEARCH_TTL_HOURS")
+        if (raw != null && raw.trim().length() > 0) {
+            var h = math.parseDoubleOrDefault(raw.trim(), 168.0)
+            if (h >= 0.1 && h <= 8760.0) {
+                hours = h
+            }
+        }
+        return hours * 3600000.0
+    }
+
+    Bool topicCached(String topic) {
+        var key = secClean(topic.toLowerCase(), 120)
+        var latest = 0L
+        var latestStatus = ""
+        for (var line in secFileLines(this.cachePath())) {
+            var p = secFields(line)
+            if (p.size() >= 3 && p[0] == key) {
+                var ts = math.parseLongOrDefault(p[1], 0L)
+                if (ts > latest) {
+                    latest = ts
+                    latestStatus = p[2]
+                }
+            }
+        }
+        if (latest <= 0) {
+            return false
+        }
+        var ttl = this.researchTtlMs()
+        if (latestStatus == "attempt") {
+            ttl = 900000.0
+        }
+        return (time.now() * 1.0 - latest * 1.0) < ttl
+    }
+
+    void cacheTopic(String topic, String status) {
+        var key = secClean(topic.toLowerCase(), 120)
+        secAppendFile(this.cachePath(), key + "|" + secNowStamp() + "|" + secClean(status, 40) + "\n")
+    }
+
+    // Coleta exemplos rotulados da experiência do projeto (sem localização).
+    Int addExamples(SecurityLearningEngine learning) {
+        if (learning == null) {
+            return 0
+        }
+        var added = 0
+        for (var v in learning.vulnerabilities) {
+            var text = v.title + " " + v.category + " " + v.recommendation + " " + v.hypothesis
+            if (v.state == "CONFIRMED" && this.policy.addExample("1", text)) {
+                added = added + 1
+            } else if (v.state == "FALSE_POSITIVE" && this.policy.addExample("0", text)) {
+                added = added + 1
+            }
+        }
+        for (var fp in learning.falsePositives) {
+            var ftext = fp.signature + " " + fp.claim + " " + fp.reason
+            if (this.policy.addExample("0", ftext)) {
+                added = added + 1
+            }
+        }
+        for (var fb in learning.feedbacks) {
+            var fbtext = fb.kind + " " + fb.subject
+            if ((fb.verdict == "helpful" || fb.verdict == "accepted" || fb.verdict == "confirmed") && this.policy.addExample("1", fbtext)) {
+                added = added + 1
+            } else if ((fb.verdict == "not_helpful" || fb.verdict == "dismissed" || fb.verdict == "rejected" || fb.verdict == "false_positive") && this.policy.addExample("0", fbtext)) {
+                added = added + 1
+            }
+        }
+        for (var t in learning.techniques) {
+            if (t.successes > t.failures && this.policy.addExample("1", t.technique)) {
+                added = added + 1
+            } else if (t.failures > t.successes && this.policy.addExample("0", t.technique)) {
+                added = added + 1
+            }
+        }
+        for (var r in learning.remediations) {
+            if (r.validated && this.policy.addExample("1", "remediacao validada " + r.rootCause + " " + r.changeSummary)) {
+                added = added + 1
+            }
+        }
+        return added
+    }
+
+    String nextTopic(SecurityLearningEngine learning, List<String> hypotheses, List<String> findings, List<String> recommendations) {
+        var texts: List<String> = listOf()
+        if (hypotheses != null) {
+            for (var h in hypotheses) {
+                texts.add(h)
+            }
+        }
+        if (recommendations != null) {
+            for (var r in recommendations) {
+                texts.add(r)
+            }
+        }
+        if (findings != null) {
+            for (var f in findings) {
+                texts.add(f)
+            }
+        }
+        if (learning != null) {
+            for (var r2 in learning.nextTestRecommendations()) {
+                texts.add(r2)
+            }
+        }
+        for (var t in texts) {
+            var topic = secTopicFromText(t)
+            if (topic.length() > 0 && this.topicCached(topic) == false) {
+                return topic
+            }
+        }
+        return ""
+    }
+
+    // Pesquisa na internet (CWE + Wikipédia), sanitiza e grava na KB aprendida.
+    Int researchAndLearn(String rawTopic, String projectId, Bool force) {
+        var topic = secClean(rawTopic, 120)
+        if (topic.length() == 0) {
+            return 0
+        }
+        var mapped = secTopicFromText(topic)
+        if (mapped.length() > 0) {
+            topic = mapped
+        }
+        if (force == false && this.topicCached(topic)) {
+            return 0
+        }
+        if (this.researchAllowed() == false) {
+            return 0
+        }
+        this.cacheTopic(topic, "attempt")
+        var notes = 0
+        var cwe = secCweForTopic(topic)
+        var cweUrl = "https://cwe-api.mitre.org/api/v1/cwe/weakness/" + cwe
+        var cweBody = secSelfHttpGet(cweUrl)
+        if (cweBody.length() > 0) {
+            var cweName = secJsonField(cweBody, "Name")
+            var cweDesc = secJsonField(cweBody, "Description")
+            if (cweName.length() > 0) {
+                var cweText = secSanitizeText(cweName + ". " + cweDesc, 900)
+                var refUrl = "https://cwe.mitre.org/data/definitions/" + cwe + ".html"
+                if (this.kb.addLearnedNote("learned-cwe-" + cwe, "vulnerability-research",
+                        "CWE-" + cwe + " " + cweName, "Resumo", cweText, "MITRE CWE", refUrl,
+                        "MITRE CWE (referencia publica; resumo local)", "2026-12", "high", projectId)) {
+                    notes = notes + 1
+                }
+            }
+        }
+        // A Wikipédia só é consultada se a fonte primária (MITRE CWE) respondeu:
+        // rede indisponível falha rápido e não atrasa o uso local.
+        if (cweBody.length() > 0) {
+            try {
+                var searchBody = secSelfHttpGet(wikiSearchUrl(topic + " seguranca", 2))
+                var whits = parseWikiSearch(searchBody)
+                if (whits.size > 0) {
+                    var hit = whits[0]
+                    var extBody = secSelfHttpGet(wikiExtractUrl(hit.title))
+                    var exts = jsonStringValues(extBody, "extract")
+                    if (exts.size() > 0) {
+                        var safe = secSanitizeText(exts[0], 900)
+                        if (safe.length() > 0) {
+                            if (looksLikeInjection(safe)) {
+                                safe = "[conteudo externo com padrao de injecao; tratado como dado] " + safe
+                            }
+                            var wid = crypto.sha256(hit.title).substring(0, 10)
+                            if (this.kb.addLearnedNote("learned-wiki-" + wid, "web-security", hit.title,
+                                    "Extrato pesquisado", safe, "Wikipedia PT-BR", hit.url,
+                                    "CC BY-SA 4.0 (extrato citado)", "live", "medium", projectId)) {
+                                notes = notes + 1
+                            }
+                        }
+                    }
+                }
+            } catch (String e) {
+                // pesquisa externa e opcional; falha nao interrompe o uso local
+            }
+        }
+        if (notes > 0 || cweBody.length() > 0) {
+            this.cacheTopic(topic, "ok")
+        }
+        return notes
+    }
+
+    // Ordena hipóteses/recomendações pela probabilidade da política treinada
+    // (triagem aprendida). Empates preservam a ordem original (seleção estável).
+    List<String> prioritize(List<String> items) {
+        var out: List<String> = listOf()
+        if (items == null || items.size() == 0) {
+            return out
+        }
+        var used: List<Int> = listOf()
+        while (out.size() < items.size()) {
+            var best = -1
+            var i = 0
+            while (i < items.size()) {
+                if (used.contains(i) == false) {
+                    if (best < 0) {
+                        best = i
+                    } else {
+                        var si = this.policy.probability(items[i])
+                        var sb = this.policy.probability(items[best])
+                        if (si > sb) {
+                            best = i
+                        }
+                    }
+                }
+                i = i + 1
+            }
+            if (best < 0) {
+                break
+            }
+            used.add(best)
+            out.add(items[best])
+        }
+        return out
+    }
+
+    // Ciclo chamado após cada uso do motor: treina a política e, se houver
+    // lacuna nova, busca conhecimento externo com cache.
+    SecuritySelfImproveResult afterUse(SecurityLearningEngine learning, String projectId, String mode, String summary,
+            List<String> hypotheses, List<String> findings, List<String> recommendations) {
+        var added = 0
+        if (learning != null) {
+            added = this.addExamples(learning)
+        }
+        this.policy.trainPass(0.15, 4)
+        var notes = 0
+        if (this.researchAllowed()) {
+            var topic = this.nextTopic(learning, hypotheses, findings, recommendations)
+            if (topic.length() > 0) {
+                notes = this.researchAndLearn(topic, projectId, false)
+            }
+        }
+        this.policy.persist()
+        var detail = "Auto-treinamento: +" + String.valueOf(added) + " exemplo(s), total="
+            + String.valueOf(this.policy.exampleCount()) + ", passos=" + String.valueOf(this.policy.steps)
+            + ", acuracia=" + String.valueOf(this.policy.accuracy) + ", brier=" + String.valueOf(this.policy.brier)
+            + ", avaliacao=" + String.valueOf(this.policy.evalAccuracy) + " (n=" + String.valueOf(this.policy.evalCount)
+            + "), rollbacks=" + String.valueOf(this.policy.rollbacks) + ", notas de pesquisa=" + String.valueOf(notes) + "."
+        var logLine = "{\"at\":\"" + secJsonEscape(secNowStamp()) + "\",\"project\":\"" + secJsonEscape(secSafeId(projectId))
+            + "\",\"mode\":\"" + secJsonEscape(secClean(mode, 40)) + "\",\"examples_added\":" + String.valueOf(added)
+            + ",\"examples_total\":" + String.valueOf(this.policy.exampleCount()) + ",\"steps\":" + String.valueOf(this.policy.steps)
+            + ",\"accuracy\":" + String.valueOf(this.policy.accuracy) + ",\"brier\":" + String.valueOf(this.policy.brier)
+            + ",\"eval_accuracy\":" + String.valueOf(this.policy.evalAccuracy) + ",\"eval_count\":" + String.valueOf(this.policy.evalCount)
+            + ",\"research_notes\":" + String.valueOf(notes) + "}"
+        secAppendFile(this.usagePath(), logLine + "\n")
+        return SecuritySelfImproveResult(true, added, this.policy.exampleCount(), this.policy.steps,
+            this.policy.correct, this.policy.accuracy, notes, detail, this.policy.brier, this.policy.evalAccuracy, this.policy.evalCount)
+    }
+}
+
+String securitySelfImproveJson(SecuritySelfImproveResult r) {
+    return "{\"ok\":" + secBool(r.ok) + ",\"examples_added\":" + String.valueOf(r.examplesAdded)
+        + ",\"examples_total\":" + String.valueOf(r.examplesTotal) + ",\"training_steps\":" + String.valueOf(r.trainingSteps)
+        + ",\"correct\":" + String.valueOf(r.correct) + ",\"accuracy\":" + String.valueOf(math.roundTo(r.accuracy, 4))
+        + ",\"brier\":" + String.valueOf(math.roundTo(r.brier, 4)) + ",\"eval_accuracy\":" + String.valueOf(math.roundTo(r.evalAccuracy, 4))
+        + ",\"eval_count\":" + String.valueOf(r.evalCount)
+        + ",\"research_notes\":" + String.valueOf(r.researchNotes) + ",\"detail\":\"" + secJsonEscape(r.detail) + "\"}"
+}
+
+// Re-indexa a KB aprendida persistida (usado nos testes e ao iniciar o motor).
+Int secReloadLearned(String home) {
+    var kb = SecurityKnowledgeBase("knowledge")
+    kb.loadLearned(home + "/security/kb/learned.jsonl")
+    return kb.learnedNoteCount()
+}
+
+test "policy model trains and persists hashed examples", "unit" {
+    var home = "/tmp/kofmind-policytest-" + String.valueOf(time.now())
+    Directory(home).createDirectories()
+    var m = SecurityPolicyModel(home)
+    assert(m.addExample("1", "SQL injection A03 injection consulta parametrizada"), "exemplo positivo")
+    assert(m.addExample("0", "falso positivo cabecalho ausente endpoint json"), "exemplo negativo")
+    assert(m.addExample("1", "SQL injection A03 injection consulta parametrizada") == false, "dedupe")
+    m.trainPass(0.2, 12)
+    assert(m.accuracy == 1.0, "acuracia treinada")
+    assert(m.probability("SQL injection A03 injection") > m.probability("falso positivo cabecalho"), "probabilidade separa")
+    m.persist()
+    var raw = secReadFile(home + "/security/model/examples.txt")
+    assert(raw.contains("ex|1|") && raw.contains("SQL") == false, "exemplos persistidos sem texto cru")
+    var m2 = SecurityPolicyModel(home)
+    assert(m2.steps == m.steps && m2.exampleCount() == 2 && m2.accuracy == 1.0, "modelo recarrega")
+}
+
+test "learned KB overlay loads cited notes", "unit" {
+    var home = "/tmp/kofmind-learnedtest-" + String.valueOf(time.now())
+    Directory(home).createDirectories()
+    var kb = SecurityKnowledgeBase("knowledge")
+    kb.loadLearned(home + "/security/kb/learned.jsonl")
+    var added = kb.addLearnedNote("learned-cwe-639", "vulnerability-research", "CWE-639 Authorization Bypass",
+        "Resumo", "BOLA IDOR objeto autorizacao usuario", "MITRE CWE", "https://cwe.mitre.org/data/definitions/639.html",
+        "MITRE CWE (referencia publica; resumo local)", "2026-12", "high", "proj")
+    assert(added == true, "nota nova")
+    assert(kb.addLearnedNote("learned-cwe-639", "vulnerability-research", "CWE-639 Authorization Bypass",
+        "Resumo", "BOLA IDOR objeto autorizacao usuario", "MITRE CWE", "https://cwe.mitre.org/data/definitions/639.html",
+        "MITRE CWE (referencia publica; resumo local)", "2026-12", "high", "proj") == false, "dedupe")
+    var hits = kb.search("BOLA IDOR autorizacao objeto", "", 3)
+    assert(hits.size() >= 1 && hits[0].chunk.docId == "learned-cwe-639", "busca encontra nota aprendida")
+    var kb2 = SecurityKnowledgeBase("knowledge")
+    kb2.loadLearned(home + "/security/kb/learned.jsonl")
+    assert(kb2.learnedNoteCount() == 1, "nota recarrega do disco")
+    var hits2 = kb2.search("BOLA IDOR autorizacao objeto", "", 3)
+    assert(hits2.size() >= 1 && hits2[0].chunk.sourceUrls.contains("cwe.mitre.org"), "metadados preservados")
+}
+
+test "policy holdout metrics history and rollback", "unit" {
+    var home = "/tmp/kofmind-policyroll-" + String.valueOf(time.now())
+    Directory(home).createDirectories()
+    var m = SecurityPolicyModel(home)
+    m.addExample("1", "SQL injection prepared statement query")
+    m.addExample("1", "BOLA IDOR object authorization user")
+    m.addExample("1", "SSRF server-side request forgery loopback")
+    m.addExample("1", "cookie session missing HttpOnly Secure SameSite")
+    m.addExample("1", "JWT alg none missing expiration")
+    m.addExample("1", "path traversal file download secrets")
+    m.addExample("0", "missing security headers health JSON noise")
+    m.addExample("0", "wordlist 404 enumeration noise false positive")
+    m.addExample("0", "documented API representation diff benign")
+    m.addExample("0", "cookie session configured HttpOnly Secure SameSite safe")
+    m.addExample("0", "static JavaScript public no secret false positive")
+    m.addExample("0", "normal health endpoint validation ok")
+    m.trainPass(0.15, 8)
+    m.persist()
+    assert(m.accuracy == 1.0, "treino separa classes")
+    assert(m.evalCount >= 2 && m.brier >= 0.0 && m.evalBrier >= 0.0, "holdout e brier medidos")
+    var hist = secReadFile(home + "/security/model/history.jsonl")
+    assert(hist.contains("\"version\":1") && hist.contains("\"eval_accuracy\""), "historico de versoes gravado")
+    var accBefore = m.accuracy
+    var rbBefore = m.rollbacks
+    var stepsBefore = m.steps
+    // Atualizacao deliberadamente degenerada: o gate deve restaurar os pesos.
+    m.trainPass(-40.0, 12)
+    assert(m.steps == stepsBefore + 1, "passo contabilizado")
+    assert(m.rollbacks == rbBefore + 1, "rollback registrado em regressao")
+    assert(m.accuracy >= accBefore, "rollback preserva acuracia")
+    m.persist()
+    var m2 = SecurityPolicyModel(home)
+    assert(m2.version == m.version && m2.brier == m.brier && m2.evalCount == m.evalCount && m2.rollbacks == m.rollbacks, "metricas persistem")
+}
+
+test "policy snapshots manual rollback and legacy weights compatibility", "unit" {
+    var home = "/tmp/kofmind-policy-snap-" + String.valueOf(time.now())
+    Directory(home).createDirectories()
+    // Modelo legado de 48 dimensões: deve carregar com padding para 80.
+    var legacyWeights = "0.0"
+    var li = 1
+    while (li < 48) {
+        legacyWeights += ",0.0"
+        li = li + 1
+    }
+    var legacy = "state|3|2|4|0.1|0.75|3|" + secNowStamp() + "|" + legacyWeights + "|0.12|0.8|0.1|2|0\n"
+    secWriteFile(home + "/security/model/policy.txt", legacy)
+    var m = SecurityPolicyModel(home)
+    assert(m.weights.size() == 80, "modelo legado carrega com padding para 80 dimensoes")
+    assert(m.version == 3 && m.accuracy == 0.75 && m.evalCount == 2, "metricas legadas preservadas")
+    // Novo treino versionado cria snapshot e permite rollback manual.
+    m.addExample("1", "SQL injection prepared statement query injection")
+    m.addExample("1", "BOLA IDOR authorization object user")
+    m.addExample("1", "SSRF loopback fetch internal url")
+    m.addExample("0", "missing security headers health JSON noise")
+    m.addExample("0", "wordlist 404 noise false positive")
+    m.addExample("0", "documented API diff benign")
+    m.trainPass(0.15, 6)
+    m.persist()
+    var snapVersion = m.version
+    assert(File(m.snapshotPath(snapVersion)).exists(), "snapshot da versao gravado")
+    var probBefore = m.probability("SQL injection query")
+    var rbBefore = m.rollbacks
+    assert(m.rollbackTo(snapVersion), "rollback manual para snapshot existente")
+    assert(m.version == snapVersion + 1 && m.rollbacks == rbBefore + 1, "rollback cria nova versao e registra contador")
+    assert(m.probability("SQL injection query") == probBefore, "pesos restaurados do snapshot")
+    assert(m.historySummary(5).contains("\"rollback\":true"), "historico registra rollback manual")
+    assert(m.rollbackTo(99999) == false, "snapshot inexistente falha com seguranca")
+}

@@ -1,12 +1,6 @@
 package kofmind.neural
 
-import kofmind.neural.Vec
-import kofmind.neural.Vocab
-import kofmind.neural.Word2Vec
-import kofmind.neural.Gru
-import kofmind.neural.BpttCache
-import kofmind.neural.GruGrads
-import kofmind.core.Text
+import kofmind.core.*
 
 // Classificador de intenções treinável: média ponderada dos embeddings de
 // subpalavra -> GRU -> camada densa -> softmax. Treino SGD com contexto

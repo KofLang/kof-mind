@@ -355,7 +355,8 @@ String secArtProfileJson(SecArtifactProfile p) {
         + "\",\"truncated\":" + secBool(p.truncated) + ",\"parsed\":" + secBool(p.parsed)
         + ",\"limitation\":\"" + secJsonEscape(p.limitation) + "\",\"sha256\":\"" + secJsonEscape(p.sha256)
         + "\",\"technologies\":\"" + secJsonEscape(p.technologies) + "\",\"declared_kind\":\""
-        + secJsonEscape(p.declaredKind) + "\"}"
+        + secJsonEscape(p.declaredKind) + "\",\"total_bytes\":" + String.valueOf(p.totalBytes)
+        + ",\"bytes_examined\":" + String.valueOf(p.bytes) + "}"
 }
 
 String secArtEndpointJson(SecArtifactEndpoint e) {
@@ -516,10 +517,10 @@ String secArtReviewMarkdown(SecArtifactReviewResult r) {
     if ((r.profiles.size() == 0)) {
         out += "- Nenhum arquivo recebido.\n\n"
     } else {
-        out += "| Arquivo | Formato/linguagem | Bytes | Linhas | Status | SHA-256 | Observação |\n|---|---|---:|---:|---|---|---|\n"
+        out += "| Arquivo | Formato/linguagem | Bytes examinados / total | Linhas | Status | SHA-256 | Observação |\n|---|---|---:|---:|---|---|---|\n"
         for (var p in r.profiles) {
             out += "| `" + secSanitizeText(p.name, 100) + "` | " + p.format + "/" + p.language + " | "
-                + String.valueOf(p.bytes) + " | " + String.valueOf(p.lines) + " | **" + p.status + "** | `"
+                + String.valueOf(p.bytes) + " / " + String.valueOf(p.totalBytes) + " | " + String.valueOf(p.lines) + " | **" + p.status + "** | `"
                 + p.sha256.substring(0, 16) + "` | " + secSanitizeText(p.limitation, 160) + " |\n"
         }
         out += "\n"
@@ -699,24 +700,43 @@ SecArtifactReviewResult secRunArtifactReview(String home, String projectId, List
             raw = ""
         }
         var fullLen = raw.length()
+        var originalTotal = fullLen
+        var partialOrigin = false
+        var declared = inp.declaredKind
+        if (declared == null) {
+            declared = ""
+        }
+        if (declared.startsWith("large-partial:")) {
+            var parsedTotal = math.parseIntOrDefault(declared.substring("large-partial:".length()), fullLen)
+            if (parsedTotal > originalTotal) {
+                originalTotal = parsedTotal
+            }
+            partialOrigin = true
+            declared = "large-file-path"
+        }
         if ((idx > maxFiles)) {
             limitedFiles = true
-            var limP = SecArtifactProfile(nm, "unknown", "unknown", fullLen, secArtCountLines(raw), "SKIPPED", fullLen > 0,
+            var limP = SecArtifactProfile(nm, "unknown", "unknown", fullLen, secArtCountLines(raw), "SKIPPED", true,
                 false, "limite de arquivos por revisão (" + String.valueOf(maxFiles) + ") atingido; arquivo não analisado",
-                crypto.sha256(raw).substring(0, 16), "", secSanitizeText(inp.declaredKind, 40))
+                crypto.sha256(raw).substring(0, 16), "", secSanitizeText(declared, 40), originalTotal)
             sink.addProfile(limP)
             sink.addLimitation(nm + ": ignorado por limite de arquivos (" + String.valueOf(maxFiles) + ")")
             continue
         }
-        var truncated = false
+        var truncated = partialOrigin
         var status = "ANALYZED"
+        if (partialOrigin) {
+            status = "PARTIAL"
+            limitedFiles = true
+            sink.addLimitation(nm + ": arquivo grande (" + String.valueOf(originalTotal) + " bytes) lido parcialmente: " + String.valueOf(fullLen) + " bytes iniciais examinados; restante não analisado")
+        }
         var work = raw
         if ((work.length() > maxBytes)) {
             work = work.substring(0, maxBytes)
             truncated = true
             status = "PARTIAL"
             limitedFiles = true
-            sink.addLimitation(nm + ": truncado em " + String.valueOf(maxBytes) + " bytes (original=" + String.valueOf(fullLen) + ")")
+            sink.addLimitation(nm + ": truncado em " + String.valueOf(maxBytes) + " bytes examinados (total=" + String.valueOf(originalTotal) + ")")
         }
         if ((remaining <= 0)) {
             status = "SKIPPED"
@@ -724,7 +744,7 @@ SecArtifactReviewResult secRunArtifactReview(String home, String projectId, List
             sink.addLimitation(nm + ": ignorado por limite total de bytes da revisão")
             sink.addProfile(SecArtifactProfile(nm, "unknown", "unknown", fullLen, secArtCountLines(raw), status, true,
                 false, "limite total de bytes atingido", crypto.sha256(raw).substring(0, 16),
-                "", secSanitizeText(inp.declaredKind, 40)))
+                "", secSanitizeText(declared, 40), originalTotal))
             continue
         }
         if ((work.length() > remaining)) {
@@ -824,8 +844,14 @@ SecArtifactReviewResult secRunArtifactReview(String home, String projectId, List
             techStr = techStr + sink.technologies[ti]
             ti = ti + 1
         }
+        if (partialOrigin && work.length() == 0) {
+            status = "PARTIAL"
+            parsed = false
+            limitedFiles = true
+            sink.addLimitation(nm + ": arquivo grande sem prefixo legível; nenhum byte examinado de " + String.valueOf(originalTotal))
+        }
         var p = SecArtifactProfile(nm, format, language, work.length(), secArtCountLines(work), status,
-            truncated, parsed, limText, crypto.sha256(raw).substring(0, 16), techStr, secSanitizeText(inp.declaredKind, 40))
+            truncated, parsed, limText, crypto.sha256(raw).substring(0, 16), techStr, secSanitizeText(declared, 40), originalTotal)
         sink.addProfile(p)
     }
     // Dependências e correlações antes do grafo
@@ -1014,7 +1040,28 @@ void secArtCollectPathInputs(String path, List<SecArtifactInput> acc, Int depth)
         if (readCap < 2000000) {
             readCap = 2000000
         }
-        if (File(path).size() > readCap) {
+        var f = File(path)
+        var size = f.size()
+        if (size > readCap) {
+            // Arquivo acima do teto: lê um prefixo limitado (análise parcial)
+            // em vez de descartar silenciosamente; metadados de tamanho total
+            // seguem para o relatório (total_bytes/bytes_examined/status).
+            var realBefore = f.realPath()
+            var mtBefore = f.modifiedTime()
+            var head = shell.runWith(listOf("head", "-c", String.valueOf(readCap), "--", path), "/", mapOf())
+            var f2 = File(path)
+            var stablePath = f2.exists() && f2.isSymlink() == false && Path(path).isSymlink() == false && Path(path).isFile() && f2.size() == size && f2.modifiedTime() == mtBefore
+            var realAfter = f2.realPath()
+            if (stablePath && realBefore != null && realAfter != null) {
+                stablePath = security.constantTimeEquals(realBefore, realAfter)
+            } else {
+                stablePath = false
+            }
+            if (head.exitCode == 0 && stablePath) {
+                acc.add(SecArtifactInput(path, head.stdout, "large-partial:" + String.valueOf(size)))
+            } else {
+                acc.add(SecArtifactInput(path, "", "large-partial:" + String.valueOf(size)))
+            }
             return
         }
         var stable = secReadFileStableBounded(path, readCap)

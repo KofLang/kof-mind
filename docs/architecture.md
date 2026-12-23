@@ -208,3 +208,13 @@ Sondas executadas de verdade com `~/Kof4j/bin/kof run` / `kof test`:
   `SecurityEvaluations`, `StructuredFinding` em `Analysis`, rotas backend
   `/api/intelligence/secrets|evaluations`, CLI `secrets|history`, GUI com
   calibração/histórico/secret scan/achados estruturados.
+
+---
+
+## Ciclo 4 — Hardening operacional (23/12/2026)
+
+- **Pipeline de modelo (`neural/ModelPipeline.kf`):** treino determinístico → persistência versionada (checksum/HMAC) → releitura de integridade → avaliação em holdout independente (20 casos autorais; accuracy, precision/recall/F1 macro, FPR/FNR, erro de calibração) → comparação com `latest.version` → promoção condicionada (`promoteModelVersionIfNotRegressed`) ou **rollback automático** mantendo a versão estável quando o holdout regride; histórico `pipeline-history.tsv` e `rollbackModelVersion` explícito. **Limite:** holdout pequeno/autoral; classificador neural continua experimental e não garante generalização.
+- **ModelStore atômico:** `modelWriteAtomic` grava modelos e `latest.version` via tmp exclusivo (`createNew`), `sync -f`, `mv -f`, `sync -f` e `chmod 600`; falha preserva o arquivo anterior. Depende dos utilitários POSIX do host.
+- **ArtifactReview com leitura parcial:** arquivos regulares acima do teto de leitura (2 MB efetivos no coletor ou `KOFMIND_ARTIFACT_MAX_BYTES` maior) são lidos como prefixo via `head -c` com checagem de estabilidade (realPath/tamanho/mtime), marcados `large-partial:<total_bytes>` e reportados com `status=PARTIAL`, `truncated=true`, `total_bytes`, `bytes_examined` e limitação explícita. Symlinks e não-regulares continuam ignorados; não há streaming contínuo além do prefixo.
+- **Aprovação no diálogo e UI:** `DialogueEngine.learn` direto sem comando explícito de ensino exige aprovação one-shot para `memory.write` (prévia sanitizada, `sim` grava, `não` descarta, decisão indevida não consome a pendência); comando explícito `aprenda que...` registra/consome aprovação auditada. `GET /security/approval` serve página HTML local estática (sem token embutido) que operador usa para chamar `POST /security/approval` autenticado.
+- **Testes/scripts:** suíte canônica **509/509 PASS** (253,8 s), `bin/kof check src/Main.kf` PASS; eval gates, benchmark, maintenance dry-run, smoke integrado e stage `kof-cli` (`scripts/test-cli.sh` 70 PASS/0 FAIL) PASS; correção de quoting no bloco `kof-maintenance` de `scripts/test-all.sh`.

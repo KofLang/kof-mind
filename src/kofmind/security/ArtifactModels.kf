@@ -31,7 +31,8 @@ record SecArtifactProfile(
     String limitation,
     String sha256,
     String technologies,
-    String declaredKind
+    String declaredKind,
+    Int totalBytes
 )
 
 record SecArtifactEndpoint(

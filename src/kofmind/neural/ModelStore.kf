@@ -402,6 +402,40 @@ IntentClassifier? loadIntentModel(String path) {
 // Grava o modelo com checksum e, quando houver chave, HMAC-SHA256 (formato
 // versionado v1 + linha hmac opcional; arquivos legados sem hmac continuam
 // válidos somente quando não há chave/exigência de assinatura).
+// Escrita atômica para modelos/versões: tmp exclusivo via createNew()
+// (O_CREAT|O_EXCL), fsync quando `sync -f` existe, rename atômico `mv -f`,
+// fsync do destino e chmod 0600. Falha preserva o arquivo anterior.
+Bool modelWriteAtomic(String path, String content) {
+    var slash = path.lastIndexOf("/")
+    var dir = "/tmp"
+    if (slash > 0) {
+        dir = path.substring(0, slash)
+        Directory(dir).createDirectories()
+    }
+    var tmp = path + ".tmp." + String.valueOf(time.now()) + "." + String.valueOf(random.int(1000000))
+    var tmpFile = File(tmp)
+    if (tmpFile.createNew() == false) {
+        return false
+    }
+    if (tmpFile.writeText(content) == false) {
+        tmpFile.delete()
+        return false
+    }
+    if (File("/usr/bin/sync").exists()) {
+        shell.runWith(listOf("/usr/bin/sync", "-f", tmp), dir, mapOf())
+    }
+    var r = shell.runWith(listOf("mv", "-f", tmp, path), dir, mapOf())
+    if (r.exitCode != 0) {
+        tmpFile.delete()
+        return false
+    }
+    if (File("/usr/bin/sync").exists()) {
+        shell.runWith(listOf("/usr/bin/sync", "-f", path), dir, mapOf())
+    }
+    shell.runWith(listOf("chmod", "600", path), dir, mapOf())
+    return true
+}
+
 Bool saveIntentModelWithKey(IntentClassifier c, String path, String signingKey, Bool requireSignature) {
     if (c == null || path == null || path.trim().length() == 0) {
         return false
@@ -418,11 +452,7 @@ Bool saveIntentModelWithKey(IntentClassifier c, String path, String signingKey, 
     if (key.length() >= 16) {
         content += "hmac\t" + crypto.hmacSha256(key, payload) + "\n"
     }
-    var slash = path.lastIndexOf("/")
-    if (slash > 0) {
-        Directory(path.substring(0, slash)).createDirectories()
-    }
-    return File(path).writeText(content)
+    return modelWriteAtomic(path, content)
 }
 
 Bool saveIntentModel(IntentClassifier c, String path) {
@@ -465,7 +495,7 @@ Bool setLatestModelVersion(String dir, Int version) {
         return false
     }
     Directory(dir).createDirectories()
-    return File(dir + "/latest.version").writeText(String.valueOf(version) + "\n")
+    return modelWriteAtomic(dir + "/latest.version", String.valueOf(version) + "\n")
 }
 
 IntentClassifier? loadLatestModel(String dir) {

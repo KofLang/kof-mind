@@ -196,7 +196,8 @@ run_step kof-maintenance "State maintenance dry-run" bash -c '
   mkdir -p "'"$TMP"'/maint-home/security/self"
   seq 1 20 > "'"$TMP"'/maint-home/security/self/usage.jsonl"
   "'"$ROOT"'/scripts/maintenance.sh" --home "'"$TMP"'/maint-home" --max-lines 5 --tmp-root "'"$TMP"'/empty-tmp" --json > "'"$TMP"'/maint.json"
-  python3 -c "import json; d=json.load(open(\"'"$TMP"'/maint.json\")); assert d[\"mode\"]==\"dry-run\" and d[\"rotated\"]==1 and d[\"freed_lines\"]==15, d; print('maintenance dry-run OK', d)"
+  export MAINT_JSON="'"$TMP"'/maint.json"
+  python3 -c "import json,os; d=json.load(open(os.environ[\"MAINT_JSON\"])); assert d[\"mode\"]==\"dry-run\" and d[\"rotated\"]==1 and d[\"freed_lines\"]==15, d; print(\"maintenance dry-run OK\", d)"
   test "$(wc -l < "'"$TMP"'/maint-home/security/self/usage.jsonl")" -eq 20
 '
 

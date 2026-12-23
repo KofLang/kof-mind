@@ -277,7 +277,7 @@ test "artifact review: api request parsing, prompt injection e garantias passiva
     assert(jsonEsc.contains("\"active_learning\""), "json serializavel")
 }
 
-test "artifact paths: symlink e arquivo acima do teto de leitura ignorados", "unit" {
+test "artifact paths: symlink ignorado e arquivo grande lido parcialmente com metadados", "unit" {
     var dir = "/tmp/kofmind-art-paths-" + String.valueOf(time.now())
     Directory(dir).createDirectories()
     var small = dir + "/small.js"
@@ -293,8 +293,40 @@ test "artifact paths: symlink e arquivo acima do teto de leitura ignorados", "un
     paths.add(big)
     paths.add(small)
     var inputs = secArtInputsFromPaths(paths)
-    assert(inputs.size() == 1, "somente arquivo pequeno e regular")
-    assert(inputs[0].name == small && inputs[0].content.contains("/api/v1/small"), "conteudo correto")
+    assert(inputs.size() == 2, "symlink excluido; pequeno e grande parcial incluidos")
+    var smallInputOk = false
+    var bigInputOk = false
+    for (var inp in inputs) {
+        if (inp.name == small && inp.content.contains("/api/v1/small")) {
+            smallInputOk = true
+        }
+        if (inp.name == big && inp.declaredKind.startsWith("large-partial:")) {
+            bigInputOk = true
+        }
+    }
+    assert(smallInputOk, "conteudo correto")
+    assert(bigInputOk, "arquivo grande marcado como parcial")
+    var home = dir + "/home"
+    var rr = secRunArtifactReview(home, "large-path", inputs, null)
+    var bigFound = false
+    var bigStatus = ""
+    var bigTruncated = false
+    var bigTotal = 0
+    var bigBytes = 0
+    for (var p in rr.profiles) {
+        if (p.name == big) {
+            bigFound = true
+            bigStatus = p.status
+            bigTruncated = p.truncated
+            bigTotal = p.totalBytes
+            bigBytes = p.bytes
+        }
+    }
+    assert(bigFound, "perfil do arquivo grande presente")
+    assert((bigStatus == "PARTIAL" || bigStatus == "UNSUPPORTED") && bigTruncated == true, "arquivo grande parcial/truncado")
+    assert(bigTotal == 3000000, "tamanho total informado")
+    assert(bigBytes > 0 && bigBytes <= 200000, "bytes examinados limitados")
+    assert(secJoin(rr.limitations, "\n").contains("lido parcialmente"), "limitacao explicita de leitura parcial")
     assert(secReadFileBounded(link, 2000000) == "", "leitura limitada recusa symlink")
     shell.runWith(listOf("rm", "-rf", dir), "/tmp", mapOf())
 }

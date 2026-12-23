@@ -91,7 +91,7 @@ Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 | 5 — neural | ✅ GRU + Word2Vec + classificador (20k params, treino ~1s), dataset com procedência |
 | 6 — otimização | ✅ benchmarks; binário nativo x86-64 roda (8,5 MB RSS, 60 ms) |
 | 7 — encadeamento | ✅ Planner multi-passo com permissões ligado ao motor |
-| 8 — evolução da inteligência | 🔄 diagnóstico, BPTT (+0.063 dev), corpus PT-BR, índice de memória: [docs/phase8-diagnostico.md](docs/phase8-diagnostico.md) |
+| 8 — evolução da inteligência | ✅ diagnóstico, BPTT (+0.063 dev), corpus PT-BR, índice de memória, resposta completa, cobertura, pesquisa adaptativa e aprendizagem: [docs/phase8-diagnostico.md](docs/phase8-diagnostico.md), [docs/cobertura-2026-12.md](docs/cobertura-2026-12.md), [docs/evolucao-conhecimento-fase0.md](docs/evolucao-conhecimento-fase0.md) |
 | 8+ — agente | ✅ decisão autônoma, sessões longas, multicontexto, revisor sênior, corpus Kof (856 blocos) |
 
 ## Issues de bloqueio abertas no Kof

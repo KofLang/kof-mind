@@ -108,3 +108,20 @@ Repros medidos em [KofLang/Kof4j](https://github.com/KofLang/Kof4j):
 - [#1231](https://github.com/KofLang/Kof4j/issues/1231) — nativo: `main(args)` recebe lista vazia.
 - [#1232](https://github.com/KofLang/Kof4j/issues/1232) — JVM: `print()` sem newline antes de `readLine()` não aparece.
 - [#1233](https://github.com/KofLang/Kof4j/issues/1233) — JVM: VerifyError com `for` sobre `List<Double>` + helper.
+
+## Documentos e missões
+
+- [STATUS.md](STATUS.md) — checklist, auditoria de falhas, resultados medidos e evolução real.
+- [docs/evolucao-conhecimento-fase0.md](docs/evolucao-conhecimento-fase0.md) — missão **Evolução de Conhecimento**: auditoria da Fase 0, linha de base e as fases 1–9 (KnowledgeEvolutionEngine/ContradictionAnalyzer, multiprovedor MDN, calibração + abstenção, três domínios, retomada de pesquisa, benchmark de 150 perguntas, perfis offline/live, custo medido, testes de contaminação) com commit e medição de cada uma.
+- [docs/perfis-de-teste.md](docs/perfis-de-teste.md) — perfis `offline` (tag `unit`), `slow` (benchmarks pesados), `live` (tag `network`) e `scripts/test-profile.sh`.
+- [docs/cobertura-2026-12.md](docs/cobertura-2026-12.md), [docs/conversacional-2026-12.md](docs/conversacional-2026-12.md), [docs/aprendizagem-2026-12.md](docs/aprendizagem-2026-12.md), [docs/auditoria-agentic-2026-12.md](docs/auditoria-agentic-2026-12.md) — missões anteriores com suas provas.
+
+## Testes por perfil
+
+```bash
+scripts/test-profile.sh offline   # tag unit: rápido, sem rede (gate de CI)
+scripts/test-profile.sh slow      # benchmarks pesados (150 perguntas, learning)
+scripts/test-profile.sh live      # tag network: Wikipédia/MDN ao vivo
+scripts/test-profile.sh all       # tudo
+```
+

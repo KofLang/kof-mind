@@ -8,6 +8,9 @@ data/runtime/
 build/
 build*/
 
+# saída de scripts/test-all.sh (logs por stage; TEST_ALL_LOG_DIR pode sobrescrever)
+test-results/
+
 # Python cache (lab training scripts)
 __pycache__/
 *.pyc

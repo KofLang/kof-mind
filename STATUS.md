@@ -308,3 +308,32 @@ Missão pesquisa/recuperação (12/18)
   28/28 tools, 1/1 securitytests; 45.7 Ms de parede, `cli/Main.kf` o mais
   lento com 428 s). Também: 17 testes de `Evolution`/`Independence` que
   estavam sem tag foram marcados `unit` (`670076d`).
+
+---
+
+## Integração do PR #1 (security/ressalvas2-hardening) e correções (24/12/2026)
+
+- `382d874` — merge de `origin/lab` (PR #1 lunalully: `af21a43`/`6581fd6`) no
+  `lab`: `ArtifactReview`/`ArtifactModels`/`ArtifactParsers`/`ArtifactCode`/
+  `ArtifactWeb`/`ArtifactDependencies`/`ArtifactSecretsV4`/`ArtifactCorrelation`/
+  `ArtifactSink`/`ArtifactEval`/`ArtifactTrainingData`/`EcosystemAnalysts`/
+  `ReasoningEvidence`, `neural/ModelStore` + `neural/ModelPipeline`,
+  `tools/Sandbox`, hardening de `HttpApi`/`Json`/`MemoryStore`/`Runtime`/`Shell`/
+  `RepoFs`/`CodeTool`, KB `artifact-intelligence`, docs e scripts.
+- `afdfcfa` — o PR trocou os imports explícitos por wildcard de pacote, que
+  **não** resolve símbolo do próprio pacote no `kof test` por arquivo: 92
+  arquivos ganharam os imports explícitos de irmãos; os módulos artifact
+  ganharam imports entre si; `ArtifactReview.secRunArtifactReview` passou a
+  aceitar `SecurityKnowledgeBase?` (testes/`ArtifactEval` passam `null`, SEM048
+  antes); `EcosystemAnalysts(+Test)`, `ModelStore`, `ModelPipeline`, `GitTests`,
+  `ShellTests`, `RepoFsTests` restaurados. **`kof check` nos 174 arquivos de
+  `src`: 0 erros.**
+- `8060c5d` — sandbox fail-closed quebrava com usuário perto de 1024 threads
+  (JVM do `kof test`): `prlimit --nproc=1024` fazia `bwrap` falhar com
+  `Creating new namespace failed: Resource temporarily unavailable` (o kernel
+  conta CLONE_NEWUSER contra RLIMIT_NPROC). `sandboxNproc()` usa
+  `ps -u <uid> -o nlwp=` (total de threads do usuário) + 1024, piso 1024, teto
+  65536, override `KOFMIND_SANDBOX_NPROC`. Medido no `kof test`: nproc=2065
+  (threads=1041) → bwrap exit=0; **ShellTests 0 failed/492** (antes 4 failed).
+- Testes parciais pós-PR#1: `ArtifactReviewTest` 7/7 (os 4 failures do arquivo
+  eram os 4 de Shell/Sandbox acima), `SecurityEngineTest` 0/450.

@@ -78,9 +78,12 @@ KOFMIND_LEARNING_MODE=assisted       -> pausa e pede "sim"/"não" antes de grava
 | pesquisa adaptativa | 9/9 (parada explícita, lacunas, sem consulta repetida, injeção rejeitada) |
 | recuperação híbrida | 6/6 + integração 5/5 |
 | suíte completa (última execução concluída) | **115 arquivos verdes, 2 falhas = 1 teste de rede**, provados verdes com rede |
+| suíte offline completa (`--tag unit`, 23/12, `670076d`) | **155 passed, 0 failed, 2 skipped** (ver §Integração do PR security) |
 | GRU | gradiente analítico × numérico: **5,1e-11**; dev **0,877** |
 
-Observação: a suíte completa re-executa todos os ~406 testes por arquivo (~7 h). A execução em curso estava em `neural/Attention` com **0 falhas**.
+Observação: a suíte completa re-executa todos os testes do módulo (~500 em
+24/12) por arquivo (~6 min/arquivo; ~175 arquivos → ~17 h). Para o dia a dia,
+`kof test <arquivo> --module-root src --tag unit` (§docs/perfis-de-teste.md).
 
 ---
 

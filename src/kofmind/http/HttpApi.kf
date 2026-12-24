@@ -1,9 +1,11 @@
 package kofmind.http
 
+import kof.shell
 import kofmind.security.*
 
 import kofmind.core.*
 import kofmind.memory.*
+import kofmind.runtime.*
 import kofmind.tools.*
 
 // API HTTP opcional (kof.web, JVM): POST /chat {"message": "..."} -> {"reply": "...", "intent": "..."}
@@ -58,54 +60,360 @@ String validateMessage(String message) {
     return ""
 }
 
-// decodifica o corpo JSON {"message": "...", "session": "..."}
+record ChatRequestParse(Bool ok, String error, ChatRequest req)
+
+// Decoder estruturado (árvore JSON) com schema estrito para /chat:
+// objeto raiz, campos conhecidos e tipos verificados. Rejeita arrays/objetos
+// aninhados inesperados e campos desconhecidos em vez de extrair só top-level.
+ChatRequestParse parseChatRequestCheckedPolicy(String body, Int maxBytes, Bool allowUnknown) {
+    var doc = jsonParseDocument(body, maxBytes, 32, 5000)
+    if (doc.ok == false) {
+        return ChatRequestParse(false, "JSON estruturado invalido: " + doc.error, ChatRequest("", ""))
+    }
+    var root = doc.root
+    if (root == null) {
+        return ChatRequestParse(false, "JSON sem raiz", ChatRequest("", ""))
+    }
+    var schema = mapOf("message", "string", "session", "string opcional")
+    var serr = jsonSchemaError(root, schema, allowUnknown)
+    if (serr.length() > 0) {
+        return ChatRequestParse(false, serr, ChatRequest("", ""))
+    }
+    var msg = jsonNodeStringField(root, "message", "")
+    var sess = jsonNodeStringField(root, "session", "")
+    return ChatRequestParse(true, "", ChatRequest(msg, sess))
+}
+
+// Política estrita da rota /chat: rejeita campos desconhecidos e tipos errados.
+ChatRequestParse parseChatRequestChecked(String body, Int maxBytes) {
+    return parseChatRequestCheckedPolicy(body, maxBytes, false)
+}
+
+// decodifica o corpo JSON {"message": "...", "session": "..."} (compatibilidade:
+// aceita campos extras conhecidos/ignorados, mas ainda valida tipos dos campos)
 ChatRequest parseChatRequest(String body) {
-    var msg = firstJsonString(body, "message")
-    var sess = firstJsonString(body, "session")
-    return ChatRequest(msg, sess)
+    var parsed = parseChatRequestCheckedPolicy(body, 1000000, true)
+    if (parsed.ok) {
+        return parsed.req
+    }
+    return ChatRequest("", "")
 }
 
 String firstJsonString(String body, String key) {
-    var marker = "\"" + key + "\":\""
-    var p = body.indexOf(marker)
-    if (p < 0) {
-        return ""
-    }
-    var start = p + marker.length()
-    var i = start
-    var n = body.length()
-    var acc = ""
-    while (i < n) {
-        var ch = body.charAt(i)
-        if (ch == '\\' && i + 1 < n) {
-            var nx = body.charAt(i + 1)
-            if (nx == 'n') {
-                acc += "\n"
-            } else if (nx == 't') {
-                acc += "\t"
-            } else {
-                acc += String.valueOf(nx)
-            }
-            i = i + 2
-        } else if (ch == '"') {
-            break
-        } else {
-            acc += String.valueOf(ch)
-            i = i + 1
-        }
-    }
-    return acc
+    return jsonStringField(body, key)
 }
 
-// autenticação opcional: quando KOFMIND_API_TOKEN está definido, todo endpoint
-// (exceto /health) exige header x-api-token igual ao token. Sem token
-// configurado, a API é aberta (alerta no banner).
-String expectedToken() {
-    var t = config.env("KOFMIND_API_TOKEN")
-    if (t == null) {
+// Autenticação local: KOFMIND_API_TOKEN quando definido; senão o servidor
+// gera/persiste um token aleatório em <KOFMIND_HOME>/api.token (chmod 600) e
+// exige x-api-token em todas as rotas, exceto /health e /security/health.
+String apiHomeDir() {
+    var h = config.env("KOFMIND_HOME")
+    if (h != null && h.trim().length() > 0) {
+        return h.trim()
+    }
+    var user = config.env("HOME")
+    if (user == null || user.length() == 0) {
+        return ".kofmind"
+    }
+    return user + "/.kofmind"
+}
+
+String apiTokenFilePath() {
+    return apiHomeDir() + "/api.token"
+}
+
+String apiGenerateToken() {
+    var seed = String.valueOf(time.now()) + "|" + String.valueOf(random.int(1000000000)) + "|" + String.valueOf(random.int(1000000000))
+    return crypto.sha256(seed).substring(0, 48)
+}
+
+String apiTokenTempPath() {
+    return apiTokenFilePath() + ".tmp." + String.valueOf(time.now()) + "." + String.valueOf(random.int(1000000))
+}
+
+String apiTokenLockPath() {
+    return apiTokenFilePath() + ".lock"
+}
+
+// Grava token de forma atômica (tmp exclusivo + rename atômico + chmod 600).
+// `mv -f` é usado somente na troca atômica; falha é fail-closed (não sobrescreve
+// diretamente o token destino).
+Bool apiWriteTokenFile(String path, String token) {
+    var tmp = path + ".tmp." + String.valueOf(time.now()) + "." + String.valueOf(random.int(1000000))
+    var tf = File(tmp)
+    if (tf.createNew() == false) {
+        return false
+    }
+    if (tf.writeText(token + "\n") == false) {
+        deleteIfExists(tmp)
+        return false
+    }
+    var r = shell.runWith(listOf("mv", "-f", tmp, path), apiHomeDir(), mapOf())
+    if (r.exitCode != 0) {
+        deleteIfExists(tmp)
+        return false
+    }
+    shell.runWith(listOf("chmod", "600", path), apiHomeDir(), mapOf())
+    return true
+}
+
+String apiCurrentPid() {
+    try {
+        var raw = File("/proc/self/stat").readText()
+        if (raw != null && raw.trim().length() > 0) {
+            var parts = raw.trim().split(" ")
+            if (parts.length > 0 && parts[0].trim().length() > 0) {
+                return parts[0].trim()
+            }
+        }
+    } catch (String e) {
+    }
+    return "0"
+}
+
+String apiLockField(String raw, String key) {
+    if (raw == null) {
         return ""
     }
-    return t
+    for (var line in raw.split("\n")) {
+        var t = line.trim()
+        if (t.startsWith(key + "=")) {
+            return t.substring(key.length() + 1).trim()
+        }
+    }
+    return ""
+}
+
+Bool apiPidAlive(String pid) {
+    var p = math.parseIntOrDefault(pid, 0)
+    if (p <= 0) {
+        return false
+    }
+    return File("/proc/" + String.valueOf(p)).exists()
+}
+
+// Lock cooperativo via File.createNew() (O_CREAT|O_EXCL) + lease PID/início.
+// Substitui mkdir/stat/rmdir externos; lock órfão só é recuperado após lease
+// expirado (>10s) ou PID ausente em /proc.
+Bool apiTokenLockAcquire() {
+    Directory(apiHomeDir()).createDirectories()
+    var lockPath = apiTokenLockPath()
+    var deadline = time.now() + 2500
+    var me = apiCurrentPid()
+    var nonce = String.valueOf(random.int(1000000))
+    while (time.now() < deadline) {
+        var lf = File(lockPath)
+        if (lf.createNew()) {
+            var content = "pid=" + me + "\nstarted=" + String.valueOf(time.now()) + "\nnonce=" + nonce + "\n"
+            if (lf.writeText(content) == false) {
+                deleteIfExists(lockPath)
+                return false
+            }
+            return true
+        }
+        if (Path(lockPath).isSymlink() || File(lockPath).isSymlink()) {
+            deleteIfExists(lockPath)
+            continue
+        }
+        var raw = secReadFileBounded(lockPath, 256)
+        var pid = apiLockField(raw, "pid")
+        var started = math.parseLongOrDefault(apiLockField(raw, "started"), 0L)
+        var stale = false
+        if (raw.length() == 0 || started <= 0L) {
+            var mt = File(lockPath).modifiedTime()
+            // Janela curta para lock recém-criado ainda sem metadados.
+            stale = mt <= 0L || time.now() - mt > 2000L
+        } else if (time.now() - started > 10000L) {
+            stale = true
+        } else if (pid.length() > 0 && pid != "0" && apiPidAlive(pid) == false) {
+            stale = true
+        }
+        if (stale) {
+            deleteIfExists(lockPath)
+            continue
+        }
+        var w = time.now()
+        while (time.now() - w < 3) {
+        }
+    }
+    return false
+}
+
+void apiTokenLockRelease() {
+    var lockPath = apiTokenLockPath()
+    if (File(lockPath).exists() == false && Path(lockPath).isSymlink() == false) {
+        return
+    }
+    var raw = secReadFileBounded(lockPath, 256)
+    var pid = apiLockField(raw, "pid")
+    if (pid.length() > 0 && pid != apiCurrentPid()) {
+        return
+    }
+    deleteIfExists(lockPath)
+}
+
+String apiRotationMarkerPath() {
+    return apiHomeDir() + "/api.token.rotation"
+}
+
+Int apiRotationGraceMs() {
+    var raw = config.env("KOFMIND_API_TOKEN_GRACE_MS")
+    var n = 300000
+    if (raw != null && raw.trim().length() > 0) {
+        n = math.parseIntOrDefault(raw.trim(), 300000)
+    }
+    if (n < 60000) {
+        n = 60000
+    }
+    if (n > 3600000) {
+        n = 3600000
+    }
+    return n
+}
+
+String apiFileTokenValue() {
+    var p = apiTokenFilePath()
+    if (File(p).exists() == false) {
+        return ""
+    }
+    return secReadFileBounded(p, 512).trim()
+}
+
+String apiRotationMarkerRaw() {
+    var p = apiRotationMarkerPath()
+    if (File(p).exists() == false) {
+        return ""
+    }
+    return secReadFileBounded(p, 512)
+}
+
+// Resolve o token ativo. Quando KOFMIND_API_TOKEN está definido, ele é a fonte
+// principal, EXCETO se existir marker de rotação com prev_hash == sha256(env):
+// nesse caso o token novo persistido em api.token passa a valer (transição) e
+// o token antigo do ambiente fica em grace period até rotated_at + grace_ms.
+String apiResolveActiveToken(String envRaw, String fileRaw, String markerRaw) {
+    var env = envRaw.trim()
+    var file = fileRaw.trim()
+    if (env.length() == 0) {
+        return file
+    }
+    if (file.length() < 16 || markerRaw.trim().length() == 0) {
+        return env
+    }
+    var prevHash = jsonStringField(markerRaw, "prev_hash")
+    if (prevHash.length() == 0 || prevHash != crypto.sha256(env)) {
+        return env
+    }
+    return file
+}
+
+Bool apiRotationGraceActive(String envRaw, String fileRaw, String markerRaw, Long nowMs) {
+    var env = envRaw.trim()
+    var file = fileRaw.trim()
+    if (env.length() == 0 || file.length() < 16 || markerRaw.trim().length() == 0) {
+        return false
+    }
+    if (jsonStringField(markerRaw, "prev_hash") != crypto.sha256(env)) {
+        return false
+    }
+    var ts = longOf(markerRaw, "rotated_at")
+    var grace = longOf(markerRaw, "grace_ms")
+    if (ts <= 0L || grace <= 0L) {
+        return false
+    }
+    return nowMs >= ts && nowMs <= ts + grace
+}
+
+Long apiRotationGraceUntil(String envRaw, String fileRaw, String markerRaw) {
+    if (apiRotationGraceActive(envRaw, fileRaw, markerRaw, time.now()) == false) {
+        return 0L
+    }
+    var ts = longOf(markerRaw, "rotated_at")
+    var grace = longOf(markerRaw, "grace_ms")
+    return ts + grace
+}
+
+String ensureApiToken() {
+    var envTok = config.env("KOFMIND_API_TOKEN")
+    if (envTok != null && envTok.trim().length() > 0) {
+        // Em rotação ativa, o servidor passa a usar o token persistido novo;
+        // senão vale o token do ambiente (não persiste cópia do segredo do env).
+        return apiResolveActiveToken(envTok, apiFileTokenValue(), apiRotationMarkerRaw())
+    }
+    var path = apiTokenFilePath()
+    if (File(path).exists()) {
+        var existing = secReadFileBounded(path, 512).trim()
+        if (existing.length() >= 16) {
+            shell.runWith(listOf("chmod", "600", path), apiHomeDir(), mapOf())
+            return existing
+        }
+    }
+    // Corrida de geração: somente um processo cria sob lock; os demais releem.
+    var locked = apiTokenLockAcquire()
+    if (locked == false) {
+        if (File(path).exists()) {
+            var raced = secReadFileBounded(path, 512).trim()
+            if (raced.length() >= 16) {
+                return raced
+            }
+        }
+        // Fail-safe: gera token sem persistir; servidor fica fechado e informa.
+        return apiGenerateToken()
+    }
+    if (File(path).exists()) {
+        var again = secReadFileBounded(path, 512).trim()
+        if (again.length() >= 16) {
+            apiTokenLockRelease()
+            return again
+        }
+    }
+    var token = apiGenerateToken()
+    apiWriteTokenFile(path, token)
+    apiTokenLockRelease()
+    return token
+}
+
+String expectedToken() {
+    var envTok = config.env("KOFMIND_API_TOKEN")
+    var envNorm = ""
+    if (envTok != null) {
+        envNorm = envTok.trim()
+    }
+    var fileTok = apiFileTokenValue()
+    if (envNorm.length() > 0) {
+        return apiResolveActiveToken(envNorm, fileTok, apiRotationMarkerRaw())
+    }
+    return fileTok
+}
+
+// Token anterior aceito apenas no grace period de rotação gerenciada por env.
+String expectedPreviousToken() {
+    var envTok = config.env("KOFMIND_API_TOKEN")
+    var envNorm = ""
+    if (envTok != null) {
+        envNorm = envTok.trim()
+    }
+    var fileTok = apiFileTokenValue()
+    if (envNorm.length() == 0 || fileTok.length() < 16) {
+        return ""
+    }
+    var marker = apiRotationMarkerRaw()
+    if (apiRotationGraceActive(envNorm, fileTok, marker, time.now()) == false) {
+        return ""
+    }
+    return envNorm
+}
+
+Long expectedPreviousValidUntil() {
+    var envTok = config.env("KOFMIND_API_TOKEN")
+    var envNorm = ""
+    if (envTok != null) {
+        envNorm = envTok.trim()
+    }
+    if (envNorm.length() == 0) {
+        return 0L
+    }
+    return apiRotationGraceUntil(envNorm, apiFileTokenValue(), apiRotationMarkerRaw())
 }
 
 Bool authorized() {
@@ -117,7 +425,304 @@ Bool authorized() {
     if (got == null) {
         return false
     }
-    return got == want
+    if (security.constantTimeEquals(got, want)) {
+        return true
+    }
+    var prev = expectedPreviousToken()
+    if (prev.length() > 0 && security.constantTimeEquals(got, prev)) {
+        return true
+    }
+    return false
+}
+
+Int apiRateLimit() {
+    var raw = config.env("KOFMIND_API_RATE_LIMIT")
+    var n = 120
+    if (raw != null && raw.trim().length() > 0) {
+        n = math.parseIntOrDefault(raw.trim(), 120)
+    }
+    if (n < 10) {
+        n = 10
+    }
+    if (n > 5000) {
+        n = 5000
+    }
+    return n
+}
+
+Int apiMaxBodyBytes() {
+    var raw = config.env("KOFMIND_API_MAX_BODY")
+    var n = 4000000
+    if (raw != null && raw.trim().length() > 0) {
+        n = math.parseIntOrDefault(raw.trim(), 4000000)
+    }
+    if (n < 1024) {
+        n = 1024
+    }
+    if (n > 16000000) {
+        n = 16000000
+    }
+    return n
+}
+
+Bool apiBodyHeaderTooLarge(Int maxBytes) {
+    var raw = header("content-length")
+    if (raw == null || raw.trim().length() == 0) {
+        return false
+    }
+    var n = math.parseIntOrDefault(raw.trim(), -1)
+    return n > maxBytes
+}
+
+record ApiBodyCheck(Int status, String error)
+
+// Política de corpo pré-leitura:
+// - Transfer-Encoding/chunked é recusado (runtime Kof lê por Content-Length).
+// - Content-Length é obrigatório para rotas com corpo e precisa ser <= max.
+ApiBodyCheck apiCheckBodyHeadersRaw(String? transferEncoding, String? contentLength, Int maxBytes) {
+    var te = transferEncoding
+    if (te != null && te.trim().length() > 0) {
+        return ApiBodyCheck(400, "Transfer-Encoding/chunked nao suportado; use Content-Length")
+    }
+    var cl = contentLength
+    if (cl == null || cl.trim().length() == 0) {
+        return ApiBodyCheck(411, "Content-Length obrigatorio")
+    }
+    var trimmed = cl.trim()
+    var n = math.parseIntOrDefault(trimmed, -1)
+    if (n < 0) {
+        return ApiBodyCheck(400, "Content-Length invalido")
+    }
+    if (n > maxBytes) {
+        return ApiBodyCheck(413, "body too large")
+    }
+    return ApiBodyCheck(0, "")
+}
+
+ApiBodyCheck apiCheckBodyHeaders(Int maxBytes) {
+    return apiCheckBodyHeadersRaw(header("transfer-encoding"), header("content-length"), maxBytes)
+}
+
+// Guarda de requisição: autenticação em tempo constante + rate limit global
+// e por rota em janela deslizante de 60s. Falhas de autenticação têm contador
+// próprio e NÃO consomem a cota de requisições autenticadas. O estado é local
+// ao processo (sem coordenação distribuída).
+class ApiGuard {
+    String token
+    Int limit
+    Long windowMs
+    List<Long> hits
+    Map<String, List<Long>> routeHits
+    List<Long> authFailures
+    Int authFailLimit
+    Int lastStatus
+    String lastError
+    String previousToken
+    Long previousValidUntil
+
+    constructor(String token, Int limitPerMinute) {
+        this.token = token
+        this.limit = limitPerMinute
+        this.windowMs = 60000L
+        this.hits = listOf()
+        this.routeHits = mapOf()
+        this.authFailures = listOf()
+        var failRaw = config.env("KOFMIND_API_AUTH_FAIL_LIMIT")
+        var failMax = 20
+        if (failRaw != null && failRaw.trim().length() > 0) {
+            failMax = math.parseIntOrDefault(failRaw.trim(), 20)
+        }
+        if (failMax < 5) {
+            failMax = 5
+        }
+        if (failMax > 500) {
+            failMax = 500
+        }
+        this.authFailLimit = failMax
+        this.lastStatus = 0
+        this.lastError = ""
+        this.previousToken = ""
+        this.previousValidUntil = 0L
+    }
+
+    void configureGraceToken(String prev, Long validUntil) {
+        this.previousToken = ""
+        this.previousValidUntil = 0L
+        if (prev != null && prev.length() > 0 && validUntil != null && validUntil > time.now()) {
+            this.previousToken = prev
+            this.previousValidUntil = validUntil
+        }
+    }
+
+    Long graceRemainingMs() {
+        if (this.previousToken.length() == 0 || this.previousValidUntil <= time.now()) {
+            return 0L
+        }
+        return this.previousValidUntil - time.now()
+    }
+
+    List<Long> pruneEvents(List<Long> events, Long now) {
+        var kept: List<Long> = listOf()
+        if (events == null) {
+            return kept
+        }
+        var i = 0
+        while (i < events.size()) {
+            var t = events.get(i)
+            if (now - t < this.windowMs && t <= now + 1000L) {
+                kept.add(t)
+            }
+            i = i + 1
+        }
+        return kept
+    }
+
+    Int routeLimit(String route) {
+        if (route == "/chat") { return 60 }
+        if (route == "/security/evaluate") { return 10 }
+        if (route == "/security/benchmark") { return 10 }
+        if (route == "/security/train") { return 10 }
+        if (route == "/security/research") { return 10 }
+        if (route == "/security/finetune") { return 10 }
+        if (route == "/security/policy/rollback") { return 10 }
+        if (route == "/security/artifacts/review") { return 30 }
+        if (route == "/security/analyze") { return 60 }
+        if (route == "/security/differential") { return 60 }
+        if (route == "/security/secrets") { return 60 }
+        if (route == "/security/sequence") { return 60 }
+        if (route == "/security/matrix") { return 60 }
+        if (route == "/security/jwt") { return 60 }
+        if (route == "/security/approval") { return 10 }
+        if (route == "/security/token/rotate") { return 5 }
+        return this.limit
+    }
+
+    Bool tokenMatches(String? got) {
+        if (this.token.length() == 0 || got == null) {
+            return false
+        }
+        if (security.constantTimeEquals(got, this.token)) {
+            return true
+        }
+        if (this.previousToken.length() > 0 && this.previousValidUntil > time.now()
+            && security.constantTimeEquals(got, this.previousToken)) {
+            return true
+        }
+        return false
+    }
+
+    Bool allowWith(String? got) {
+        this.lastStatus = 0
+        this.lastError = ""
+        var now = time.now()
+        this.authFailures = this.pruneEvents(this.authFailures, now)
+        if (this.authFailures.size() >= this.authFailLimit) {
+            this.lastStatus = 429
+            this.lastError = "too many authentication failures"
+            return false
+        }
+        // Autenticação primeiro: 401/limite de falhas não consome cota.
+        if (this.tokenMatches(got) == false) {
+            this.authFailures.add(now)
+            this.lastStatus = 401
+            this.lastError = "unauthorized"
+            return false
+        }
+        this.hits = this.pruneEvents(this.hits, now)
+        if (this.hits.size() >= this.limit) {
+            this.lastStatus = 429
+            this.lastError = "rate limit exceeded"
+            return false
+        }
+        this.hits.add(now)
+        return true
+    }
+
+    Bool allowWithRoute(String? got, String route) {
+        if (this.allowWith(got) == false) {
+            return false
+        }
+        var now = time.now()
+        var rl = this.routeLimit(route)
+        var existing = this.routeHits.get(route)
+        var events: List<Long> = listOf()
+        if (existing != null) {
+            events = existing
+        }
+        var recent = this.pruneEvents(events, now)
+        if (recent.size() >= rl) {
+            this.routeHits.put(route, recent)
+            this.lastStatus = 429
+            this.lastError = "rate limit exceeded for route " + route
+            return false
+        }
+        recent.add(now)
+        this.routeHits.put(route, recent)
+        return true
+    }
+
+    Bool allowRequest() {
+        return this.allowWith(header("x-api-token"))
+    }
+
+    Bool allowRequestRoute(String route) {
+        return this.allowWithRoute(header("x-api-token"), route)
+    }
+
+    // Rotaciona o token persistido. Quando KOFMIND_API_TOKEN está definido,
+    // grava marker de transição: o token novo em api.token passa a valer e o
+    // valor antigo do ambiente continua aceito somente no grace period.
+    Bool rotateToken() {
+        var envRaw = config.env("KOFMIND_API_TOKEN")
+        var envTok = ""
+        if (envRaw != null) {
+            envTok = envRaw.trim()
+        }
+        var locked = apiTokenLockAcquire()
+        if (locked == false) {
+            return false
+        }
+        var path = apiTokenFilePath()
+        var hadFile = File(path).exists()
+        var oldFileRaw = ""
+        if (hadFile) {
+            oldFileRaw = secReadFileBounded(path, 512)
+        }
+        var oldActive = this.token
+        var next = apiGenerateToken()
+        var ok = apiWriteTokenFile(path, next)
+        var markerPath = apiRotationMarkerPath()
+        if (ok && envTok.length() > 0) {
+            var now = time.now()
+            var marker = "{\"prev_hash\":\"" + jsonEscape(crypto.sha256(envTok))
+                + "\",\"rotated_at\":" + String.valueOf(now)
+                + ",\"grace_ms\":" + String.valueOf(apiRotationGraceMs()) + "}"
+            if (apiWriteTokenFile(markerPath, marker) == false) {
+                // Rollback do arquivo para manter estado consistente.
+                if (hadFile && oldFileRaw.length() > 0) {
+                    apiWriteTokenFile(path, oldFileRaw.trim())
+                } else {
+                    deleteIfExists(path)
+                }
+                ok = false
+            }
+        } else if (ok && envTok.length() == 0) {
+            if (File(markerPath).exists()) {
+                deleteIfExists(markerPath)
+            }
+        }
+        if (ok) {
+            this.token = next
+            if (envTok.length() > 0) {
+                var now2 = time.now()
+                this.configureGraceToken(oldActive, now2 + apiRotationGraceMs())
+            } else {
+                this.configureGraceToken("", 0L)
+            }
+        }
+        apiTokenLockRelease()
+        return ok
+    }
 }
 
 // sessão isolada: cada X-Session recebe o seu próprio engine (memória
@@ -132,13 +737,22 @@ class SessionTable {
     }
 
     DialogueEngine forSession(String session) {
-        var key = session
-        if (key == null || key.trim().length() == 0) {
+        // Chave de sessão é sanitizada (allowlist a-z0-9_-) antes de virar
+        // diretório: impede path traversal via X-Session/corpo JSON.
+        var key = secSafeId(session)
+        if (key.length() == 0) {
             key = "default"
+        }
+        if (key.length() > 64) {
+            key = key.substring(0, 64)
         }
         var existing = this.engines.get(key)
         if (existing != null) {
             return existing
+        }
+        // Limite de sessões em memória/disco para evitar exaustão trivial.
+        if (this.engines.size() >= 64) {
+            return this.base
         }
         // engine novo com memória própria em <home>/sessions/<sessao>
         var dir = this.base.memory.dirPath + "/sessions/" + key
@@ -162,19 +776,90 @@ class SessionTable {
 
 // inicia o servidor (bloqueante). Sessão isolada por X-Session; auth por token
 // opcional; o engine base é usado apenas para derivar os engines de sessão.
+Bool apiEnvTruthy(String key) {
+    var raw = config.env(key)
+    return raw != null && (raw.trim() == "1" || raw.trim().toLowerCase() == "true" || raw.trim().toLowerCase() == "yes")
+}
+
+String apiTlsConfigErrorFor(Bool requested, String certPath, String keyPath, Bool ackWildcard) {
+    if (requested == false) {
+        return ""
+    }
+    if (certPath == null || certPath.trim().length() == 0 || keyPath == null || keyPath.trim().length() == 0) {
+        return "KOFMIND_API_TLS_CERT e KOFMIND_API_TLS_KEY sao obrigatorios"
+    }
+    if (ackWildcard == false) {
+        return "listenSecure do runtime Kof 0.8.1 faz bind em 0.0.0.0 (nao aceita host loopback); defina KOFMIND_API_TLS_ACK_WILDCARD=1 para confirmar exposicao de rede"
+    }
+    var certPem = secReadFileBounded(certPath.trim(), 1048576)
+    if (certPem.length() == 0 || certPem.contains("-----BEGIN CERTIFICATE-----") == false
+        || certPem.contains("-----END CERTIFICATE-----") == false) {
+        return "certificado PEM invalido/ausente/ilegivel (max 1 MiB, sem symlink): " + certPath
+    }
+    var keyPem = secReadFileBounded(keyPath.trim(), 1048576)
+    if (keyPem.length() == 0 || keyPem.contains("-----BEGIN PRIVATE KEY-----") == false
+        || keyPem.contains("-----END PRIVATE KEY-----") == false) {
+        return "chave PEM PKCS#8 invalida/ausente/ilegivel (BEGIN PRIVATE KEY, max 1 MiB, sem symlink): " + keyPath
+    }
+    return ""
+}
+
+String apiTlsConfigError() {
+    var requested = apiEnvTruthy("KOFMIND_API_TLS")
+    if (requested == false) {
+        return ""
+    }
+    var certPath = config.env("KOFMIND_API_TLS_CERT")
+    var keyPath = config.env("KOFMIND_API_TLS_KEY")
+    var certS = ""
+    var keyS = ""
+    if (certPath != null) { certS = certPath.trim() }
+    if (keyPath != null) { keyS = keyPath.trim() }
+    return apiTlsConfigErrorFor(true, certS, keyS, apiEnvTruthy("KOFMIND_API_TLS_ACK_WILDCARD"))
+}
+
 void serveApi(String host, Int port, DialogueEngine defaultEngine) {
     var sessions = SessionTable(defaultEngine)
     var secEngine = SecurityEngineeringEngine(defaultEngine.memory.dirPath)
+    var tlsRequested = apiEnvTruthy("KOFMIND_API_TLS")
+    if (tlsRequested) {
+        var tlsErr = apiTlsConfigError()
+        if (tlsErr.length() > 0) {
+            println("kof-mind api TLS recusado (fail-closed, sem fallback plaintext): " + tlsErr)
+            return
+        }
+    }
+    var guard = ApiGuard(ensureApiToken(), apiRateLimit())
+    var prevTok = expectedPreviousToken()
+    if (prevTok.length() > 0) {
+        guard.configureGraceToken(prevTok, expectedPreviousValidUntil())
+    }
+    var maxBody = apiMaxBodyBytes()
     var app = web.app()
     app.get("/health") {
         return healthJson(defaultEngine.memory.count(), defaultEngine.tools.all().size())
     }
     app.post("/chat") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/chat") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
         }
         var rawBody = body()
-        var req = parseChatRequest(rawBody)
+        if (rawBody.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawBodyJerr = jsonValidateError(rawBody, maxBody, 64)
+        if (rawBodyJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawBodyJerr) + "\"}")
+        }
+        var parsedChat = parseChatRequestChecked(rawBody, maxBody)
+        if (parsedChat.ok == false) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape(parsedChat.error) + "\"}")
+        }
+        var req = parsedChat.req
         var err = validateMessage(req.message)
         if (err.length() > 0) {
             return status(400, "{\"error\":\"" + jsonEscape(err) + "\"}")
@@ -189,8 +874,8 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return chatJson(r.text, r.intent, r.toolUsed)
     }
     app.get("/memory") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/memory") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
         var q = ""
         var qRaw = query("q")
@@ -217,8 +902,8 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return "{\"ok\":true,\"engine\":\"kof-mind-security\"}"
     }
     app.get("/security/status") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/status") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
         var project = ""
         var pRaw = query("project")
@@ -229,8 +914,8 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return securityStatusJson(st)
     }
     app.get("/security/knowledge") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/knowledge") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
         var q = ""
         var qRaw = query("q")
@@ -253,16 +938,39 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return securityKnowledgeJson(hits, kb.docCount(), kb.chunkCount())
     }
     app.post("/security/analyze") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/analyze") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
-        return securityAnalyzeResponse(secEngine, body())
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
+        }
+        var analyzeRaw = body()
+        if (analyzeRaw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var analyzeRawJerr = jsonValidateError(analyzeRaw, maxBody, 64)
+        if (analyzeRawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + analyzeRawJerr) + "\"}")
+        }
+        return securityAnalyzeResponse(secEngine, analyzeRaw)
     }
     app.post("/security/differential") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/differential") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
         }
         var raw = body()
+        if (raw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawJerr = jsonValidateError(raw, maxBody, 64)
+        if (rawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawJerr) + "\"}")
+        }
         var la = secJsonField(raw, "label_a")
         var lb = secJsonField(raw, "label_b")
         if (la.length() == 0) {
@@ -275,16 +983,39 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return securityReasoningJson(rr)
     }
     app.post("/security/feedback") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/feedback") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
-        return securityFeedbackResponse(secEngine, body())
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
+        }
+        var feedbackRaw = body()
+        if (feedbackRaw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var feedbackRawJerr = jsonValidateError(feedbackRaw, maxBody, 64)
+        if (feedbackRawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + feedbackRawJerr) + "\"}")
+        }
+        return securityFeedbackResponse(secEngine, feedbackRaw)
     }
     app.post("/security/secrets") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/secrets") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
         }
         var raw = body()
+        if (raw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawJerr = jsonValidateError(raw, maxBody, 64)
+        if (rawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawJerr) + "\"}")
+        }
         var project = secJsonField(raw, "project_id")
         if (project.length() == 0) {
             project = secEngine.defaultProject()
@@ -300,11 +1031,60 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         var sr = secEngine.scanSecrets(project, textInput, asset)
         return secSecretFindingsJson(sr)
     }
+    app.post("/security/artifacts/review") {
+        if (guard.allowRequestRoute("/security/artifacts/review") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
+        }
+        var rawBody = body()
+        if (rawBody.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawBodyJerr = jsonValidateError(rawBody, maxBody, 64)
+        if (rawBodyJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawBodyJerr) + "\"}")
+        }
+        var rProject = secArtProjectFromRequest(rawBody)
+        if (rProject.length() == 0) {
+            rProject = secEngine.defaultProject()
+        }
+        var rInputs = secArtInputsFromRequest(rawBody)
+        if (rInputs.size() == 0) {
+            return status(400, "{\"ok\":false,\"error\":\"nenhum artefato em artifacts[]/name+content\"}")
+        }
+        var rr = secEngine.reviewArtifacts(rProject, rInputs)
+        return rr.json
+    }
+    app.get("/security/artifacts/graph") {
+        if (guard.allowRequestRoute("/security/artifacts/graph") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var gproject = ""
+        var gpRaw = query("project")
+        if (gpRaw != null) {
+            gproject = gpRaw
+        }
+        return secEngine.artifactGraphJson(gproject)
+    }
     app.post("/security/sequence") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/sequence") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
         }
         var raw = body()
+        if (raw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawJerr = jsonValidateError(raw, maxBody, 64)
+        if (rawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawJerr) + "\"}")
+        }
         var project = secJsonField(raw, "project_id")
         if (project.length() == 0) {
             project = secEngine.defaultProject()
@@ -316,10 +1096,21 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return securityReasoningJson(secEngine.analyzeSequence(project, transcript))
     }
     app.post("/security/matrix") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/matrix") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
         }
         var raw = body()
+        if (raw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawJerr = jsonValidateError(raw, maxBody, 64)
+        if (rawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawJerr) + "\"}")
+        }
         var project = secJsonField(raw, "project_id")
         if (project.length() == 0) {
             project = secEngine.defaultProject()
@@ -331,22 +1122,33 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return securityReasoningJson(secEngine.analyzeAuthorizationMatrix(project, matrix))
     }
     app.post("/security/jwt") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/jwt") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
         }
         var raw = body()
+        if (raw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawJerr = jsonValidateError(raw, maxBody, 64)
+        if (rawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawJerr) + "\"}")
+        }
         var token = secJsonField(raw, "token")
         return securityReasoningJson(secEngine.analyzeJwt(token))
     }
     app.post("/security/evaluate") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/evaluate") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
         return securityEvaluationJson(secEngine.evaluate())
     }
     app.get("/security/evaluation") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/evaluation") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
         var latest = secLatestEvaluationJson(secEngine.home)
         if (latest.length() == 0) {
@@ -355,8 +1157,8 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return latest
     }
     app.get("/security/evaluations") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/evaluations") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
         var limitRaw = query("limit")
         var lim = 10
@@ -366,8 +1168,8 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return secEvaluationHistoryJson(secEngine.home, lim)
     }
     app.post("/security/benchmark") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/benchmark") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
         var rep = secEngine.runBenchmark()
         var passed = rep.contains("RESULTADO: PASS")
@@ -375,17 +1177,28 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
             + "\",\"report\":\"" + secJsonEscape(rep) + "\"}"
     }
     app.get("/security/policy/history") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/policy/history") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
         return "{\"ok\":true,\"summary\":\"" + secJsonEscape(secEngine.policySummary())
             + "\",\"history\":\"" + secJsonEscape(secEngine.selfTrainer().policy.historySummary(20)) + "\"}"
     }
     app.post("/security/policy/rollback") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/policy/rollback") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
         }
         var raw = body()
+        if (raw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawJerr = jsonValidateError(raw, maxBody, 64)
+        if (rawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawJerr) + "\"}")
+        }
         var version = secJsonRawNum(raw, "version")
         if (version <= 0) {
             return status(400, "{\"ok\":false,\"error\":\"version invalida\"}")
@@ -398,10 +1211,21 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return "{\"ok\":true,\"rollback_to\":" + String.valueOf(version) + ",\"summary\":\"" + secJsonEscape(secEngine.policySummary()) + "\"}"
     }
     app.post("/security/train") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/train") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
         }
         var raw = body()
+        if (raw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawJerr = jsonValidateError(raw, maxBody, 64)
+        if (rawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawJerr) + "\"}")
+        }
         var project = secJsonField(raw, "project_id")
         if (project.length() == 0) {
             project = secEngine.defaultProject()
@@ -409,10 +1233,21 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return securitySelfImproveJson(secEngine.trainNow(project))
     }
     app.post("/security/research") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/research") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
         }
         var raw = body()
+        if (raw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawJerr = jsonValidateError(raw, maxBody, 64)
+        if (rawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawJerr) + "\"}")
+        }
         var project = secJsonField(raw, "project_id")
         if (project.length() == 0) {
             project = secEngine.defaultProject()
@@ -422,10 +1257,21 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return securitySelfImproveJson(secEngine.researchNow(project, topic, force))
     }
     app.post("/security/finetune") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/finetune") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
         }
         var raw = body()
+        if (raw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawJerr = jsonValidateError(raw, maxBody, 64)
+        if (rawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawJerr) + "\"}")
+        }
         var project = secJsonField(raw, "project_id")
         if (project.length() == 0) {
             project = secEngine.defaultProject()
@@ -439,8 +1285,8 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         return "{\"ok\":true,\"message\":\"" + secJsonEscape(msg) + "\"}"
     }
     app.get("/security/report") {
-        if (authorized() == false) {
-            return status(401, "{\"error\":\"unauthorized\"}")
+        if (guard.allowRequestRoute("/security/report") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
         }
         var project = ""
         var pRaw = query("project")
@@ -460,12 +1306,102 @@ void serveApi(String host, Int port, DialogueEngine defaultEngine) {
         }
         return "{\"ok\":true,\"project_id\":\"" + secJsonEscape(secSafeId(project)) + "\",\"kind\":\"" + secJsonEscape(kind) + "\",\"report\":\"" + secJsonEscape(report) + "\"}"
     }
-    var authNote = "aberta"
-    if (expectedToken().length() > 0) {
-        authNote = "token exigido"
+    app.get("/security/approval") {
+        // Página de aprovação visual mínima, estática e autocontida (sem dados
+        // do servidor). O operador informa o token apenas no campo password e
+        // o POST continua exigindo autenticação/JSON estrito/one-shot.
+        var page = "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>Kof-Mind — Aprovação de operação</title>"
+        page += "<style>body{font-family:system-ui,sans-serif;max-width:680px;margin:32px auto;padding:0 16px;color:#1b1f24}label{display:block;margin:12px 0 4px}input,select,textarea{width:100%;padding:8px;box-sizing:border-box}button{margin:10px 8px 0 0;padding:9px 16px}.warn{background:#fff6e5;border:1px solid #e0a800;padding:12px;border-radius:6px}pre{background:#f6f8fa;padding:12px;white-space:pre-wrap}</style></head><body>"
+        page += "<h1>Aprovação humana de operação</h1><p class='warn'>Esta página não aprova nada automaticamente. Mostre a operação solicitada, o impacto e a decisão necessária. A aprovação é one-shot, vinculada à operação, com TTL e registrada em auditoria.</p>"
+        page += "<label>Token da API (somente memória desta aba)</label><input id='tok' type='password' autocomplete='off' placeholder='x-api-token'>"
+        page += "<label>Categoria</label><select id='cat'><option value='memory'>memory (memória persistente)</option><option value='write'>write (arquivo/projeto)</option><option value='external'>external (rede externa)</option><option value='exec'>exec (execução de código/comando)</option><option value='destructive'>destructive (alteração destrutiva)</option><option value='policy'>policy (política de segurança)</option><option value='model'>model (promoção/rollback de modelo)</option></select>"
+        page += "<label>Chave exata da operação (operation_key)</label><input id='key' type='text' placeholder='hash/digest da operação'>"
+        page += "<label>Sessão (opcional)</label><input id='sess' type='text' placeholder='default'>"
+        page += "<label>Descrição / impacto exibido ao operador</label><textarea id='desc' rows='3' placeholder='Operação solicitada e impacto'></textarea>"
+        page += "<p><strong>Decisão necessária:</strong> aprovar concede UMA execução da operação exata acima; rejeitar não altera o estado.</p>"
+        page += "<button id='approve'>Aprovar operação</button><button id='reject' type='button'>Rejeitar (não enviar)</button><pre id='out'>Aguardando preenchimento e decisão explícita.</pre>"
+        page += "<script>const out=document.getElementById('out');document.getElementById('reject').onclick=()=>{out.textContent='Rejeitado localmente; nenhuma requisição enviada.'};document.getElementById('approve').onclick=async()=>{const tok=document.getElementById('tok').value;const body={category:document.getElementById('cat').value,operation_key:document.getElementById('key').value.trim(),description:document.getElementById('desc').value.trim()};const s=document.getElementById('sess').value.trim();if(s){body.session=s}if(!tok||!body.operation_key){out.textContent='Token e operation_key são obrigatórios.';return}try{const r=await fetch('/security/approval',{method:'POST',headers:{'content-type':'application/json','x-api-token':tok},body:JSON.stringify(body)});out.textContent='HTTP '+r.status+'\n'+await r.text()}catch(e){out.textContent='Erro: '+e}};</script></body></html>"
+        return page
+    }
+    app.post("/security/approval") {
+        if (guard.allowRequestRoute("/security/approval") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var bodyCheck = apiCheckBodyHeaders(maxBody)
+        if (bodyCheck.status > 0) {
+            return status(bodyCheck.status, "{\"ok\":false,\"error\":\"" + jsonEscape(bodyCheck.error) + "\"}")
+        }
+        var raw = body()
+        if (raw.length() > maxBody) {
+            return status(413, "{\"ok\":false,\"error\":\"body too large\"}")
+        }
+        var rawJerr = jsonValidateError(raw, maxBody, 32)
+        if (rawJerr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON invalido: " + rawJerr) + "\"}")
+        }
+        var doc = jsonParseDocument(raw, maxBody, 16, 1000)
+        var root = doc.root
+        if (doc.ok == false || root == null) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape("JSON estruturado invalido") + "\"}")
+        }
+        var schema = mapOf("category", "string", "operation_key", "string", "session", "string opcional", "description", "string opcional")
+        var serr = jsonSchemaError(root, schema, false)
+        if (serr.length() > 0) {
+            return status(400, "{\"ok\":false,\"error\":\"" + jsonEscape(serr) + "\"}")
+        }
+        var cat = jsonNodeStringField(root, "category", "").trim().toLowerCase()
+        var opKey = jsonNodeStringField(root, "operation_key", "").trim()
+        var sess = jsonNodeStringField(root, "session", "")
+        var desc = jsonNodeStringField(root, "description", "")
+        if (desc.length() == 0) {
+            desc = "aprovacao humana explicita via API"
+        }
+        if (opKey.length() == 0 || opKey.length() > 128) {
+            return status(400, "{\"ok\":false,\"error\":\"operation_key invalido\"}")
+        }
+        var allowed = listOf("write", "external", "exec", "destructive", "memory", "policy", "model")
+        if (allowed.contains(cat) == false) {
+            return status(400, "{\"ok\":false,\"error\":\"categoria de aprovacao invalida\"}")
+        }
+        var eng = sessions.forSession(sess)
+        var id = eng.guardPolicy.approveToolOperation(cat, desc, opKey)
+        return "{\"ok\":true,\"approved\":true,\"approval_id\":\"" + jsonEscape(id)
+            + "\",\"category\":\"" + jsonEscape(eng.guardPolicy.approvalCategory(cat))
+            + "\",\"operation_key\":\"" + jsonEscape(opKey) + "\",\"one_shot\":true}"
+    }
+    app.post("/security/token/rotate") {
+        if (guard.allowRequestRoute("/security/token/rotate") == false) {
+            return status(guard.lastStatus, "{\"ok\":false,\"error\":\"" + jsonEscape(guard.lastError) + "\"}")
+        }
+        var envTok = config.env("KOFMIND_API_TOKEN")
+        var envManaged = envTok != null && envTok.trim().length() > 0
+        if (guard.rotateToken() == false) {
+            return status(500, "{\"ok\":false,\"error\":\"falha ao rotacionar token\"}")
+        }
+        var graceMs = guard.graceRemainingMs()
+        return "{\"ok\":true,\"rotated\":true,\"token_file\":\"" + jsonEscape(apiTokenFilePath())
+            + "\",\"env_managed\":" + secBool(envManaged)
+            + ",\"transition_grace_ms\":" + String.valueOf(graceMs)
+            + ",\"note\":\"token novo em token_file; token anterior do ambiente aceito apenas durante transition_grace_ms\"}"
+    }
+    var authNote = "token obrigatorio; header x-api-token (arquivo " + apiTokenFilePath() + " ou KOFMIND_API_TOKEN)"
+    if (tlsRequested) {
+        var certPath = config.env("KOFMIND_API_TLS_CERT")
+        var keyPath = config.env("KOFMIND_API_TLS_KEY")
+        var certS = ""
+        var keyS = ""
+        if (certPath != null) { certS = certPath.trim() }
+        if (keyPath != null) { keyS = keyPath.trim() }
+        var certPem = secReadFileBounded(certS, 1048576)
+        var keyPem = secReadFileBounded(keyS, 1048576)
+        println("kof-mind api em https://0.0.0.0:" + String.valueOf(port) + " (" + authNote + "; TLS ativo, AVISO: listenSecure vincula 0.0.0.0 e ignora host=" + host + ")")
+        app.listenSecure(port, certPem, keyPem)
+        return
     }
     println("kof-mind api em http://" + host + ":" + String.valueOf(port) + " (" + authNote + ")")
-    app.listen(port)
+    // Overload (host, port) garante bind apenas no host informado (127.0.0.1);
+    // app.listen(port) sozinho abre em 0.0.0.0 no runtime Kof 0.8.1.
+    app.listen(host, port)
 }
 
 test "validação de mensagem", "unit" {
@@ -487,11 +1423,150 @@ test "parse do corpo json", "unit" {
     assert(req.session == "s1", "sessão")
 }
 
+test "parse do corpo json aceita espaços e quebras", "unit" {
+    var req = parseChatRequest("{\n  \"message\": \"olá mundo\",\n  \"session\" : \"s2\"\n}")
+    assert(req.message == "olá mundo", "mensagem com espaços")
+    assert(req.session == "s2", "sessão com espaços")
+}
+
 test "json de resposta é válido", "unit" {
     var j = chatJson("a \"b\"\nc", "greeting", "neural")
     assert(j.contains("\\\"b\\\""), "escape")
     assert(j.contains("\\n"), "newline")
     assert(j.startsWith("{"), "objeto")
+}
+
+
+test "api: decoder JSON estruturado estrito e tipos", "unit" {
+    var ok = parseChatRequestChecked("{\"message\":\"oi\",\"session\":\"s1\"}", 4096)
+    assert(ok.ok && ok.req.message == "oi" && ok.req.session == "s1", "objeto valido")
+    var unknown = parseChatRequestChecked("{\"message\":\"oi\",\"extra\":1}", 4096)
+    assert(unknown.ok == false && unknown.error.contains("desconhecido"), "campo desconhecido rejeitado")
+    var badType = parseChatRequestChecked("{\"message\":[\"oi\"]}", 4096)
+    assert(badType.ok == false && badType.error.contains("espera string"), "tipo errado rejeitado")
+    var missing = parseChatRequestChecked("{\"session\":\"s1\"}", 4096)
+    assert(missing.ok == false && missing.error.contains("obrigatorio"), "mensagem obrigatoria")
+    var malformed = parseChatRequestChecked("{\"message\":\"oi\"", 4096)
+    assert(malformed.ok == false, "malformado rejeitado")
+    var arr = parseChatRequestChecked("[1,2]", 4096)
+    assert(arr.ok == false, "raiz array rejeitada")
+}
+
+test "api: corpo exige Content-Length e recusa Transfer-Encoding", "unit" {
+    var chunked = apiCheckBodyHeadersRaw("chunked", "10", 100)
+    assert(chunked.status == 400 && chunked.error.contains("Transfer-Encoding"), "chunked recusado")
+    var missing = apiCheckBodyHeadersRaw("", "", 100)
+    assert(missing.status == 411 && missing.error.contains("Content-Length"), "sem length 411")
+    var negative = apiCheckBodyHeadersRaw("", "-5", 100)
+    assert(negative.status == 400, "negativo invalido")
+    var huge = apiCheckBodyHeadersRaw("", "101", 100)
+    assert(huge.status == 413, "acima do limite 413")
+    var ok = apiCheckBodyHeadersRaw("", "100", 100)
+    assert(ok.status == 0 && ok.error.length() == 0, "limite exato permitido")
+}
+
+test "api guard: 401 nao consome cota e falhas tem limite separado", "unit" {
+    var g = ApiGuard("tok", 2)
+    assert(g.allowWith("errado") == false && g.lastStatus == 401, "falha 401")
+    assert(g.allowWith("tok"), "1a valida apos 401")
+    assert(g.allowWith("tok"), "2a valida apos 401")
+    assert(g.allowWith("tok") == false && g.lastStatus == 429, "cota valida respeitada")
+    var h = ApiGuard("tok", 100)
+    h.authFailLimit = 3
+    assert(h.allowWith("x") == false && h.lastStatus == 401, "falha 1")
+    assert(h.allowWith("x") == false && h.lastStatus == 401, "falha 2")
+    assert(h.allowWith("x") == false && h.lastStatus == 401, "falha 3")
+    assert(h.allowWith("tok") == false && h.lastStatus == 429, "limite de falhas bloqueia")
+    assert(h.allowWith("x") == false && h.lastStatus == 429, "continua bloqueado")
+    // Janela deslizante: eventos fora dos 60s sao descartados.
+    var k = ApiGuard("tok", 2)
+    assert(k.allowWith("tok") && k.allowWith("tok"), "2 na janela")
+    k.hits = listOf(time.now() - 61000L, time.now() - 61000L)
+    assert(k.allowWith("tok"), "janela deslizante libera apos expirar")
+}
+
+test "api guard: token anterior em grace period de rotacao", "unit" {
+    var g = ApiGuard("novo", 100)
+    g.configureGraceToken("antigo", 0L)
+    assert(g.graceRemainingMs() == 0L, "grace zero antes de configurar")
+    g.configureGraceToken("antigo", time.now() + 5000L)
+    assert(g.graceRemainingMs() > 0L, "grace ativo")
+    assert(g.allowWith("antigo"), "token anterior aceito no grace")
+    assert(g.allowWith("novo"), "token novo aceito")
+    g.configureGraceToken("antigo", time.now() - 1L)
+    assert(g.allowWith("antigo") == false && g.lastStatus == 401, "grace expirado recusado")
+    assert(g.graceRemainingMs() == 0L, "sem grace")
+}
+
+test "api: resolucao de token com marker de rotacao e grace", "unit" {
+    var env = "env-token-1234567890"
+    var novo = "novo-token-1234567890"
+    var marker = "{\"prev_hash\":\"" + crypto.sha256(env) + "\",\"rotated_at\":1000,\"grace_ms\":5000}"
+    assert(apiResolveActiveToken(env, novo, "") == env, "sem marker vale env")
+    assert(apiResolveActiveToken(env, novo, marker) == novo, "marker ativo usa arquivo")
+    assert(apiResolveActiveToken("outro-env-token-123", novo, marker) == "outro-env-token-123", "env alterado prevalece")
+    assert(apiResolveActiveToken("", novo, marker) == novo, "sem env usa arquivo")
+    assert(apiRotationGraceActive(env, novo, marker, 3000L), "grace ativo")
+    assert(apiRotationGraceActive(env, novo, marker, 7000L) == false, "grace expirado")
+    assert(apiRotationGraceActive(env, novo, marker, 900L) == false, "antes da rotacao")
+    assert(apiRotationGraceUntil(env, novo, marker) == 6000L, "until calculado")
+}
+
+test "api: TLS opcional valida PEM e exige ack explicito do bind 0.0.0.0", "unit" {
+    assert(apiTlsConfigErrorFor(false, "", "", false) == "", "desligado por padrao")
+    var noAck = apiTlsConfigErrorFor(true, "/tmp/cert.pem", "/tmp/key.pem", false)
+    assert(noAck.contains("0.0.0.0") && noAck.contains("ACK_WILDCARD"), "ack obrigatorio")
+    var d = "/tmp/km-tls-test-" + String.valueOf(time.now())
+    Directory(d).createDirectories()
+    var cert = d + "/cert.pem"
+    var key = d + "/key.pem"
+    File(cert).writeText("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
+    File(key).writeText("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
+    assert(apiTlsConfigErrorFor(true, cert, key, true) == "", "PEM com labels validos")
+    File(key).writeText("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n")
+    assert(apiTlsConfigErrorFor(true, cert, key, true).contains("PKCS#8"), "chave nao PKCS8 recusada")
+    assert(apiTlsConfigErrorFor(true, cert, d + "/ausente.pem", true).contains("chave"), "ausente recusada")
+    shell.runWith(listOf("rm", "-rf", d), "/tmp", mapOf())
+}
+
+test "api guard exige token valido", "unit" {
+    var g = ApiGuard("secret-token", 10)
+    assert(g.allowWith("wrong") == false, "token errado recusado")
+    assert(g.lastStatus == 401, "status 401")
+    assert(g.allowWith(null) == false, "token ausente recusado")
+    assert(g.allowWith("secret-token"), "token correto aceito")
+    var empty = ApiGuard("", 10)
+    assert(empty.allowWith("qualquer") == false && empty.lastStatus == 401, "token vazio nunca aceita")
+}
+
+test "api guard limita taxa por janela", "unit" {
+    var g = ApiGuard("tok", 2)
+    assert(g.allowWith("tok"), "1a")
+    assert(g.allowWith("tok"), "2a")
+    assert(g.allowWith("tok") == false && g.lastStatus == 429, "3a bloqueada")
+}
+
+test "api guard limita taxa por rota", "unit" {
+    var g = ApiGuard("tok", 100)
+    var i = 0
+    while (i < 10) {
+        assert(g.allowWithRoute("tok", "/security/evaluate"), "avaliacao dentro do limite")
+        i = i + 1
+    }
+    assert(g.allowWithRoute("tok", "/security/evaluate") == false, "11a bloqueada")
+    assert(g.lastStatus == 429, "status 429")
+    assert(g.allowWithRoute("tok", "/chat"), "outra rota nao afetada")
+    assert(g.allowWithRoute("errado", "/chat") == false && g.lastStatus == 401, "token errado")
+}
+
+test "api limites de corpo e parser unicode", "unit" {
+    assert(apiMaxBodyBytes() >= 1024 && apiMaxBodyBytes() <= 16000000, "limite de corpo com bounds")
+    assert(apiRateLimit() >= 10 && apiRateLimit() <= 5000, "limite de taxa com bounds")
+    var req = parseChatRequest("{\"message\": \"olá \\u00e7 \\\"x\\\"\\nlinha2\", \"context\": \"{\\\"message\\\":\\\"fake\\\"}\", \"session\": \"s\\u00e9\"}")
+    assert(req.message == "olá ç \"x\"\nlinha2", "escapes e unicode decodificados")
+    assert(req.session == "sé", "sessao unicode")
+    var nested = parseChatRequest("{\"meta\":{\"message\":\"fake\"},\"message\":\"real\",\"session\":\"ok\"}")
+    assert(nested.message == "real" && nested.session == "ok", "nao usa chave aninhada")
 }
 
 

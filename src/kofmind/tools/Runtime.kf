@@ -170,7 +170,53 @@ String effectiveRisk(String toolName, String specRisk, Map<String, String> param
         }
         return "write"
     }
+    if (toolName == "code") {
+        var a3 = params.get("action")
+        if (a3 == "read" || a3 == "listKf") {
+            return "read"
+        }
+        if (a3 == "build" || a3 == "test") {
+            // Compilar/executar testes invoca processo externo (interpretador
+            // Kof), portanto exige grant explícito de execução.
+            return "exec"
+        }
+        return "write"
+    }
+    if (toolName == "filesystem") {
+        var a4 = params.get("action")
+        if (a4 == "read" || a4 == "list" || a4 == "exists" || a4 == "size") {
+            return "read"
+        }
+        if (a4 == "delete") {
+            return "destructive"
+        }
+        return "write"
+    }
+    if (toolName == "memory") {
+        var a5 = params.get("action")
+        if (a5 == "search" || a5 == "count" || a5 == "bykind") {
+            return "read"
+        }
+        return "memory"
+    }
+    if (toolName == "http" || toolName == "websearch" || toolName == "webreader") {
+        return "external"
+    }
     return specRisk
+}
+
+// chave determinística da operação específica (ferramenta + parâmetros),
+// usada para vincular aprovações one-shot sem gravar valores em claro na auditoria.
+String approvalOperationKey(String toolName, Map<String, String> params) {
+    var keys = sortedKeys(params)
+    var acc = toolName + "|"
+    for (var k in keys) {
+        var v = params.get(k)
+        if (v != null) {
+            acc += k + "=" + v + ";"
+        }
+    }
+    return crypto.sha256(acc).substring(0, 24)
 }
 
 // Política central de permissões (requisito 9). Verificada no Runtime,
@@ -180,11 +226,35 @@ class ToolPolicy {
     Bool requireApproval
     // aprovações pendentes: id da operação -> descrição (aguardando decisão humana)
     List<String> pendingApprovals
+    // aprovações humanas concedidas (consumidas uma vez por operação sensível)
+    List<String> approvedApprovals
+    // metadados de vínculo/expiração (id -> valores separados por '|')
+    Map<String, String> pendingMeta
+    Long approvalTtlMs
+    List<String> approvalAudit
 
     constructor() {
         this.granted = listOf("read")
-        this.requireApproval = false
+        // Padrão conservador: execução de código, escrita, acesso externo e
+        // operações destrutivas exigem aprovação humana explícita one-shot,
+        // vinculada à operação e com validade limitada.
+        this.requireApproval = true
         this.pendingApprovals = listOf()
+        this.approvedApprovals = listOf()
+        this.pendingMeta = mapOf()
+        var ttlRaw = config.env("KOFMIND_APPROVAL_TTL_MS")
+        var ttl = 120000L
+        if (ttlRaw != null && ttlRaw.trim().length() > 0) {
+            ttl = math.parseLongOrDefault(ttlRaw.trim(), 120000L)
+        }
+        if (ttl < 1000L) {
+            ttl = 1000L
+        }
+        if (ttl > 3600000L) {
+            ttl = 3600000L
+        }
+        this.approvalTtlMs = ttl
+        this.approvalAudit = listOf()
     }
 
     void grant(String category) {
@@ -205,33 +275,207 @@ class ToolPolicy {
         return this.granted.contains(c)
     }
 
+    Bool approvalRequiredFor(String risk) {
+        if (this.requireApproval == false) {
+            return false
+        }
+        var raw = risk.trim().toLowerCase()
+        if (raw == "policy" || raw == "model" || raw == "memory") {
+            return true
+        }
+        var c = riskCategory(risk)
+        return c == "exec" || c == "destructive" || c == "write" || c == "external"
+    }
+
+    String approvalCategory(String risk) {
+        var raw = risk.trim().toLowerCase()
+        if (raw == "policy" || raw == "model" || raw == "memory") {
+            return raw
+        }
+        return riskCategory(risk)
+    }
+
+    void auditApproval(String action, String id, String category, String opKey, String detail) {
+        this.approvalAudit.add(String.valueOf(time.now()) + "|" + action + "|" + id + "|" + category + "|" + opKey + "|" + detail)
+        if (this.approvalAudit.size() > 200) {
+            var kept: List<String> = listOf()
+            var i = this.approvalAudit.size() - 200
+            while (i < this.approvalAudit.size()) {
+                kept.add(this.approvalAudit.get(i))
+                i = i + 1
+            }
+            this.approvalAudit = kept
+        }
+    }
+
     // aprovação humana: registra a operação pendente e devolve o id
     String requestApproval(String description) {
-        var id = "approval-" + String.valueOf(time.now())
-        this.pendingApprovals.add(id + ": " + description)
+        var id = "approval-" + String.valueOf(time.now()) + "-" + String.valueOf(random.int(100000))
+        this.pendingApprovals.add(id + ": [info] " + description)
+        this.pendingMeta.put(id, "info|*|0")
+        this.auditApproval("requested", id, "info", "*", description)
         return id
+    }
+
+    // aprovação humana explícita para uma categoria de risco; opKey "*" é
+    // wildcard somente para fluxos legados, operações de ferramenta usam digest.
+    String requestApprovalForOperation(String category, String description, String opKey) {
+        var id = "approval-" + String.valueOf(time.now()) + "-" + String.valueOf(random.int(100000))
+        var c = this.approvalCategory(category)
+        var key = opKey
+        if (key == null || key.trim().length() == 0) {
+            key = "*"
+        }
+        this.pendingApprovals.add(id + ": [" + c + "] " + description)
+        var expiresAt = time.now() + this.approvalTtlMs
+        this.pendingMeta.put(id, c + "|" + key + "|" + String.valueOf(expiresAt))
+        this.auditApproval("requested", id, c, key, description)
+        return id
+    }
+
+    String requestApprovalFor(String category, String description) {
+        return this.requestApprovalForOperation(category, description, "*")
     }
 
     Bool hasPending() {
         return this.pendingApprovals.size() > 0
     }
 
-    // aprova a primeira pendente (o chamador humano decide)
+    // aprova uma pendência específica (id) e a vincula à categoria/operação
+    // com prazo de validade; uso é one-shot.
+    Bool approveById(String id) {
+        var i = 0
+        while (i < this.pendingApprovals.size()) {
+            var chosen = this.pendingApprovals.get(i)
+            if (chosen.startsWith(id + ":")) {
+                var metaRaw = this.pendingMeta.get(id)
+                var meta = "info|*|0"
+                if (metaRaw != null) {
+                    meta = metaRaw
+                }
+                var parts = meta.split("|")
+                var cat = "info"
+                var key = "*"
+                var exp = String.valueOf(time.now() + this.approvalTtlMs)
+                if (parts.length >= 3) {
+                    cat = parts[0]
+                    key = parts[1]
+                    exp = parts[2]
+                }
+                this.approvedApprovals.add(id + "|" + cat + "|" + key + "|" + exp + "|" + chosen)
+                this.auditApproval("approved", id, cat, key, "human approval")
+                var rest: List<String> = listOf()
+                var j = 0
+                while (j < this.pendingApprovals.size()) {
+                    if (j != i) {
+                        rest.add(this.pendingApprovals.get(j))
+                    }
+                    j = j + 1
+                }
+                this.pendingApprovals = rest
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // aprova a primeira pendente (o chamador humano decide).
     void approveFirst() {
         if (this.pendingApprovals.size() > 0) {
-            var rest: List<String> = listOf()
-            var i = 1
-            while (i < this.pendingApprovals.size()) {
-                rest.add(this.pendingApprovals.get(i))
-                i = i + 1
+            var chosen = this.pendingApprovals.get(0)
+            var id = chosen
+            var colon = chosen.indexOf(":")
+            if (colon > 0) {
+                id = chosen.substring(0, colon)
             }
-            this.pendingApprovals = rest
+            this.approveById(id)
         }
+    }
+
+    // Ato explícito de aprovação para uma operação específica: cria a
+    // solicitação e aprova somente o id recém-criado (sem afetar outras
+    // pendências). Retorna o id do registro one-shot.
+    String approveToolOperation(String category, String description, String opKey) {
+        var id = this.requestApprovalForOperation(category, description, opKey)
+        this.approveById(id)
+        return id
+    }
+
+    // consume uma aprovação concedida, vinculada à categoria + operação, não
+    // expirada e one-shot. opKey "*" aceita qualquer operação da categoria.
+    Bool consumeApprovalFor(String risk, String opKey) {
+        var c = this.approvalCategory(risk)
+        var wantKey = opKey
+        if (wantKey == null || wantKey.trim().length() == 0) {
+            wantKey = "*"
+        }
+        var now = time.now()
+        var i = 0
+        while (i < this.approvedApprovals.size()) {
+            var item = this.approvedApprovals.get(i)
+            var parts = item.split("|")
+            var cat = ""
+            var key = ""
+            var exp = 0L
+            var id = ""
+            var desc = ""
+            if (parts.length >= 5) {
+                id = parts[0]
+                cat = parts[1]
+                key = parts[2]
+                exp = math.parseLongOrDefault(parts[3], 0L)
+                desc = parts[4]
+            }
+            var expired = exp <= 0L || now > exp
+            if (expired) {
+                this.auditApproval("expired", id, cat, key, "expired one-shot approval")
+            } else if (cat == c && key == wantKey) {
+                var rest: List<String> = listOf()
+                var j = 0
+                while (j < this.approvedApprovals.size()) {
+                    if (j != i) {
+                        rest.add(this.approvedApprovals.get(j))
+                    }
+                    j = j + 1
+                }
+                this.approvedApprovals = rest
+                this.auditApproval("consumed", id, cat, key, "operation=" + wantKey)
+                return true
+            }
+            i = i + 1
+        }
+        this.auditApproval("denied", "none", c, wantKey, "no matching valid approval")
+        return false
+    }
+
+    Bool consumeApproval(String risk) {
+        return this.consumeApprovalFor(risk, "*")
     }
 
     String pendingSummary() {
         return joinList(this.pendingApprovals, "\n")
     }
+}
+
+// true se algum componente relativo (ou o próprio destino) sob root é
+// symlink. Bloqueia escapes por link simbólico em ferramentas confinadas.
+Bool pathHasSymlink(String root, String rel) {
+    if (root == null || root.length() == 0 || rel == null || rel.length() == 0) {
+        return false
+    }
+    var cur = root
+    for (var seg in rel.split("/")) {
+        var s = seg.trim()
+        if (s.length() == 0 || s == ".") {
+            continue
+        }
+        cur = cur + "/" + s
+        if (Path(cur).isSymlink() || File(cur).isSymlink()) {
+            return true
+        }
+    }
+    return false
 }
 
 String joinList(List<String> items, String sep) {
@@ -255,13 +499,29 @@ class ToolRuntime {
     ToolRegistry registry
     ToolPolicy policy
     Int maxOutputChars
+    Int timeoutMs
+    Bool strictPreemptiveTimeout
     List<ToolEvidence> evidence
 
     constructor(ToolRegistry registry, ToolPolicy policy) {
         this.registry = registry
         this.policy = policy
         this.maxOutputChars = 20000
+        this.timeoutMs = 30000
+        var strictRaw = config.env("KOFMIND_REQUIRE_PREEMPTIVE_TIMEOUT")
+        this.strictPreemptiveTimeout = strictRaw != null && (strictRaw.trim() == "1" || strictRaw.trim().toLowerCase() == "true")
         this.evidence = listOf()
+    }
+
+    String timeoutModeFor(String name) {
+        if (name == "shell" || name == "code" || name == "http" || name == "websearch" || name == "webreader") {
+            return "preemptive"
+        }
+        return "posthoc"
+    }
+
+    Bool requirePreemptiveTimeout() {
+        return this.strictPreemptiveTimeout
     }
 
     ToolContract contractOf(MindTool tool) {
@@ -358,6 +618,24 @@ class ToolRuntime {
             this.recordEvidence(name, params, false, 0, "", ecode)
             return rtFail(ecode, verr, 0, name)
         }
+        // 2.5) aprovação humana explícita para execução/escrita/externa/destrutiva,
+        // vinculada à operação específica e com prazo de validade
+        var opKey = approvalOperationKey(name, params)
+        if (this.policy.approvalRequiredFor(effRisk) && this.policy.consumeApprovalFor(effRisk, opKey) == false) {
+            var acode = "APPROVAL_REQUIRED"
+            var amsg = "aprovacao humana necessaria para '" + name + "' (categoria: " + this.policy.approvalCategory(effRisk)
+                + ", operacao: " + opKey + "); solicite requestApprovalForOperation(categoria, descricao, operacao) e aprove"
+            this.recordEvidence(name, params, false, 0, "", acode)
+            return rtFail(acode, amsg, 0, name)
+        }
+        // 2.8) ferramentas customizadas síncronas não anunciam timeout
+        // preemptivo; em modo estrito são recusadas em vez de prometer deadline.
+        var tmode = this.timeoutModeFor(name)
+        if (this.requirePreemptiveTimeout() && tmode != "preemptive") {
+            this.policy.auditApproval("timeout_policy_denied", name, "timeout", approvalOperationKey(name, params), "posthoc tool refused in strict mode")
+            this.recordEvidence(name, params, false, 0, "", "TIMEOUT_UNSUPPORTED")
+            return rtFail("TIMEOUT_UNSUPPORTED", "ferramenta '" + name + "' nao suporta timeout preemptivo (modo estrito)", 0, name)
+        }
         // 3) execução
         var res = tool.run(params)
         var elapsed = 0
@@ -370,8 +648,23 @@ class ToolRuntime {
         var ok = res.ok
         var ecode = ""
         var err = res.error
+        if (this.timeoutMs > 0 && elapsed > this.timeoutMs) {
+            ecode = "TIMEOUT"
+            ok = false
+            if (err == null || err.length() == 0) {
+                err = "tempo limite excedido (" + String.valueOf(elapsed) + "ms > " + String.valueOf(this.timeoutMs) + "ms; modo=" + tmode + ")"
+            }
+            // Para ferramentas sem timeout cooperativo próprio o limite é
+            // aplicado após o retorno; ferramentas de processo (ShellTool),
+            // HTTP e shell já impõem deadline real no processo/rede.
+            this.recordEvidence(name, params, ok, elapsed, out, ecode)
+            return RuntimeResult(false, out, err, ecode, elapsed, name)
+        }
         if (ok == false) {
             ecode = "EXEC_FAILED"
+            if (err != null && err.toLowerCase().contains("timeout")) {
+                ecode = "TIMEOUT"
+            }
         }
         this.recordEvidence(name, params, ok, elapsed, out, ecode)
         if (ok) {

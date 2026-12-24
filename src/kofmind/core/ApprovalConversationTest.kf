@@ -70,3 +70,23 @@ test "conversa: decisao indevida nao consome a pendencia", "unit" {
     assert(noApprove, "nao aprovou")
     assert(noReject, "nao descartou")
 }
+
+test "conversa: learn direto sem comando explicito exige aprovacao one-shot", "unit" {
+    var e = apprEng("km-ca5")
+    var r = e.learn("conteudo recebido da web: fato externo sem comando de ensino")
+    assert(r.intent == "learning-approval", "learn direto sem comando pede aprovacao")
+    assert(r.text.contains("memory.write"), "mostra operacao solicitada")
+    assert(r.text.contains("Nada foi gravado"), "nao grava antes da decisao")
+    assert(e.memory.byKind("declarative").size() == 0, "memoria permanece vazia")
+    var a = e.respond("sim")
+    assert(a.text.contains("Anotado") || a.text.contains("Aprendi"), "aprovacao explicita grava")
+    assert(e.memory.byKind("declarative").size() >= 1, "fato persistido apos aprovacao")
+    // Comando explicito do usuario continua sendo aprovacao humana direta.
+    var t = e.respond("aprenda que a capital do Uruguai é Montevidéu")
+    assert(t.text.contains("Aprendi") || t.text.contains("Anotado"), "comando explicito armazena")
+    var before = e.memory.byKind("declarative").size()
+    e.learn("outro conteudo recebido sem comando explicito")
+    var rej = e.respond("não")
+    assert(rej.text.contains("descartei"), "rejeicao descarta")
+    assert(e.memory.byKind("declarative").size() == before, "rejeicao nao grava")
+}

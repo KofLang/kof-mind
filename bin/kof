@@ -225,6 +225,56 @@ map_mode() {
   esac
 }
 
+kof_manual_topic_for_cmd() {
+  case "$1" in
+    review|artifacts|artifact|artifact-graph|artifact-eval|artifact-review|artifacts-eval) printf 'artifacts' ;;
+    shinobi) printf 'shinobi' ;;
+    analysts|analyst|ecosystem|finding-reviewer|relationship-analyst|api-analyst|javascript-analyst|vulnerability-analyst|historical-analyst|report-analyst|confidence-calibrator) printf 'analysts' ;;
+    secrets|secret|secret-intel) printf 'secrets' ;;
+    status|recon|red|blue|purple|forensic|forensics|remediation|lab|sequence|seq|matrix) printf 'security' ;;
+    ask|analyze|analyse|context|diff|differential|jwt) printf 'reasoning' ;;
+    research|pesquisar) printf 'research' ;;
+    learn|train|policy|policy-history|policy-rollback|fp|feedback) printf 'learning' ;;
+    eval|evaluate|audit) printf 'evaluation' ;;
+    benchmark|bench) printf 'benchmark' ;;
+    projects|projetos) printf 'memory' ;;
+    report|reports) printf 'reports' ;;
+    manual|man|help) printf 'overview' ;;
+    *) printf 'overview' ;;
+  esac
+}
+
+kof_suggest() {
+  local input="$1"; shift
+  [ "$#" -gt 0 ] || return 0
+  command -v awk >/dev/null 2>&1 || return 0
+  printf '%s\n' "$@" | awk -v s="$input" '
+    function lev(a,b,   la,lb,i,j,cost,prev,cur,res) {
+      la=length(a); lb=length(b)
+      for (j=0;j<=lb;j++) prev[j]=j
+      for (i=1;i<=la;i++) {
+        cur[0]=i
+        for (j=1;j<=lb;j++) {
+          cost=1
+          if (substr(a,i,1)==substr(b,j,1)) cost=0
+          cur[j]=prev[j]+1
+          if (cur[j-1]+1<cur[j]) cur[j]=cur[j-1]+1
+          if (prev[j-1]+cost<cur[j]) cur[j]=prev[j-1]+cost
+        }
+        for (j=0;j<=lb;j++) prev[j]=cur[j]
+      }
+      return prev[lb]
+    }
+    { d=lev(s,$0); if (!seen || d<best) { best=d; bestw=$0; seen=1 } }
+    END {
+      maxd=2
+      if (length(s)>=8) maxd=3
+      if (seen && best<=maxd) print bestw
+    }'
+}
+
+kof_shortcut_commands=(sec ask analyze diff jwt learn train research policy bench benchmark eval report lab test help manual man completion shinobi ecosystem analyst analysts finding-reviewer relationship-analyst api-analyst javascript-analyst vulnerability-analyst historical-analyst report-analyst confidence-calibrator status red blue purple forensic remediation secrets secret review artifacts artifact artifact-graph artifact-eval sequence matrix projects)
+
 cmd="${1:-}"
 if [ $# -gt 0 ]; then shift; fi
 
@@ -237,8 +287,30 @@ case "$cmd" in
     exec "$RT" "$@"
     ;;
   help|-h|--help)
-    sec_run help
+    if [ $# -gt 0 ]; then
+      sec_run manual "$1"
+    else
+      sec_run manual overview
+    fi
     exit $?
+    ;;
+  manual|man)
+    if [ $# -eq 0 ]; then
+      sec_run manual overview
+    else
+      sec_run manual "$@"
+    fi
+    exit $?
+    ;;
+  completion|completions|autocomplete)
+    _shell="${1:-bash}"
+    case "$_shell" in
+      bash) cat "$ROOT/scripts/kof-completion.bash" ;;
+      zsh) cat "$ROOT/scripts/kof-completion.zsh" ;;
+      fish) cat "$ROOT/scripts/kof-completion.fish" ;;
+      *) echo "kof: uso: kof completion bash|zsh|fish" >&2; exit 2 ;;
+    esac
+    exit 0
     ;;
   sec)
     if [ $# -eq 0 ]; then
@@ -246,6 +318,18 @@ case "$cmd" in
       exit $?
     fi
     sub="$1"; shift
+    if [ "$sub" = "help" ] || [ "$sub" = "-h" ] || [ "$sub" = "--help" ]; then
+      if [ $# -gt 0 ]; then
+        sec_run manual "$(kof_manual_topic_for_cmd "$1")"
+      else
+        sec_run manual overview
+      fi
+      exit $?
+    fi
+    if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
+      sec_run manual "$(kof_manual_topic_for_cmd "$sub")"
+      exit $?
+    fi
     if [ "$sub" = "policy" ]; then
       case "${1:-}" in
         rollback|voltar|history|historico)
@@ -349,6 +433,9 @@ case "$cmd" in
         sec_run "$sub" "$@"
         exit $? ;;
     esac
+    ;;
+  status|red|blue|purple|forensic|remediation|secrets|secret|secret-intel|review|artifacts|artifact|artifact-graph|artifact-eval|sequence|seq|matrix|projects|projetos|shinobi|ecosystem|analyst|analysts|finding-reviewer|relationship-analyst|api-analyst|javascript-analyst|vulnerability-analyst|historical-analyst|report-analyst|confidence-calibrator)
+    exec "$SELF" sec "$cmd" "$@"
     ;;
   ask)
     parse_text_flags "$@"
@@ -510,6 +597,18 @@ case "$cmd" in
     exec "$RT" "$cmd" "$@"
     ;;
   *)
+    _sug="$(kof_suggest "$cmd" "${kof_shortcut_commands[@]}")"
+    if [ -n "$_sug" ] && [ "$_sug" != "$cmd" ]; then
+      echo "kof: comando não encontrado: $cmd" >&2
+      echo "" >&2
+      echo "Você quis dizer:" >&2
+      echo "  kof $_sug" >&2
+      echo "" >&2
+      echo "Execute:" >&2
+      echo "  kof $_sug --help" >&2
+      echo "  kof manual overview" >&2
+      exit 2
+    fi
     # Comandos do runtime não listados acima continuam passando direto.
     exec "$RT" "$cmd" "$@"
     ;;

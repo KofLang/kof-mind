@@ -22,6 +22,9 @@ AgentLoop loopFor(String root, Bool grantWrite, Bool grantExec) {
     if (grantExec) {
         pol.grant("exec")
     }
+    // Harness de loop: grants continuam necessários; aprovação one-shot é
+    // coberta explicitamente em RuntimeTests/GuardTests.
+    pol.requireApproval = false
     var rt = ToolRuntime(reg, pol)
     return AgentLoop(rt, LoopLimits(20, 20, 2))
 }

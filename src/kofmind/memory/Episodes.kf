@@ -2,8 +2,6 @@ package kofmind.memory
 
 
 import kofmind.memory.MemoryStore
-import kofmind.memory.MemoryEntry
-import kofmind.memory.ScoredEntry
 import kofmind.memory.HybridRecall
 
 

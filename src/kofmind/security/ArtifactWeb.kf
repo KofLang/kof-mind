@@ -1,0 +1,773 @@
+package kofmind.security
+
+// Análise de HTML, source maps, configurações e arquivos de infraestrutura.
+// Tudo é tratado como dado não confiável; nenhum script/markup é executado.
+
+Int secArtCountNewlines(String raw, Int from, Int to) {
+    if ((raw == null)) {
+        return 0
+    }
+    var n = 0
+    var i = from
+    if ((i < 0)) {
+        i = 0
+    }
+    var end = to
+    if ((end > raw.length())) {
+        end = raw.length()
+    }
+    while ((i < end)) {
+        if ((raw.charAt(i) == '\n')) {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+Int secArtFindTagEnd(String raw, Int start) {
+    var quote = '\0'
+    var i = start
+    while ((i < raw.length())) {
+        var c = raw.charAt(i)
+        if ((quote != '\0')) {
+            if ((c == '\\')) {
+                i = i + 2
+                continue
+            }
+            if ((c == quote)) {
+                quote = '\0'
+            }
+        } else if (c == '"' || c == '\'') {
+            quote = c
+        } else if (c == '>') {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+String secArtAttrValue(List<SecArtifactKv> attrs, String name) {
+    var want = name.toLowerCase()
+    for (var a in attrs) {
+        if ((a.key.toLowerCase() == want)) {
+            return a.value
+        }
+    }
+    return ""
+}
+
+void secArtAddServiceRefForUrl(SecArtifactSink sink, String value, String file, Int lineNo, String sourceKind) {
+    var v = value.trim()
+    var low = v.toLowerCase()
+    if ((low.startsWith("http://") || low.startsWith("https://") || low.startsWith("ws://") || low.startsWith("wss://"))) {
+        var host = secArtUrlHost(v)
+        var safe = secArtSafeUrl(v)
+        var ev = secArtRedactEvidence(safe, 180)
+        sink.addRef(SecArtifactRef("service", host, safe, file, lineNo, ev))
+        if ((secArtInternalHost(host))) {
+            sink.addIndicator(secArtIndicator("internal_service_reference",
+                "Referência a host interno/metadata em " + sourceKind, file, file + ":linha " + String.valueOf(lineNo),
+                ev, "Artefato referencia host interno (" + host + "); revisar exposição/alcançabilidade e necessidade.",
+                "Host interno/loopback/link-local extraído de URL em " + sourceKind + ".",
+                "Pode indicar topologia interna ou destino de SSRF se a URL for controlável.",
+                "URL de documentação/config de desenvolvimento ou serviço interno legítimo; confirmar ambiente.",
+                "URL com host " + host + ".", "Não há evidência de controle de entrada nem de acesso efetivo.",
+                "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.3, 0.72))
+        }
+    }
+}
+
+void secArtScanUrlsInText(SecArtifactSink sink, String text, String file, Int lineNo, String sourceKind) {
+    if ((text == null || text.length() == 0)) {
+        return
+    }
+    var from = 0
+    while ((from < text.length())) {
+        var p = text.toLowerCase().indexOf("http://", from)
+        var p2 = text.toLowerCase().indexOf("https://", from)
+        var p3 = text.toLowerCase().indexOf("ws://", from)
+        var p4 = text.toLowerCase().indexOf("wss://", from)
+        var pos = p
+        if ((pos < 0 || (p2 >= 0 && p2 < pos))) {
+            pos = p2
+        }
+        if ((pos < 0 || (p3 >= 0 && p3 < pos))) {
+            pos = p3
+        }
+        if ((pos < 0 || (p4 >= 0 && p4 < pos))) {
+            pos = p4
+        }
+        if ((pos < 0)) {
+            break
+        }
+        var end = pos
+        while ((end < text.length())) {
+            var c = text.charAt(end)
+            var code = c as Int
+            if ((code <= 32 || c == '"' || c == '\'' || c == '<' || c == '>' || c == ')' || c == ']' || c == ',' || c == ';')) {
+                break
+            }
+            end = end + 1
+        }
+        var url = text.substring(pos, end)
+        if ((url.length() > 8 && url.length() < 400)) {
+            sink.addRef(SecArtifactRef("service", secArtUrlHost(url), secArtSafeUrl(url), file, lineNo, secArtRedactEvidence(url, 180)))
+            var path = secArtEndpointFromValue(url)
+            if ((path.length() > 0)) {
+                sink.addEndpoint(SecArtifactEndpoint("ANY", path, file, lineNo, secArtRedactEvidence(url, 200), sourceKind, "", 0.55))
+            }
+            secArtAddServiceRefForUrl(sink, url, file, lineNo, sourceKind)
+        }
+        from = end + 1
+    }
+}
+
+void secArtScanHtmlFile(SecArtifactSink sink, String raw, String format, String file) {
+    sink.addTechnology("HTML")
+    var lower = raw.toLowerCase()
+    var n = raw.length()
+    var i = 0
+    var line = 1
+    var lastPos = 0
+    var formCount = 0
+    while ((i < n)) {
+        var lt = raw.indexOf("<", i)
+        if ((lt < 0)) {
+            break
+        }
+        line = line + secArtCountNewlines(raw, lastPos, lt)
+        lastPos = lt
+        if ((lt + 3 < n && raw.substring(lt, lt + 4) == "<!--")) {
+            var endC = raw.indexOf("-->", lt + 4)
+            var stopC = n
+            if ((endC >= 0)) {
+                stopC = endC
+            }
+            var comment = raw.substring(lt + 4, stopC)
+            secArtScanUntrustedText(sink, comment, file, line, "comentário HTML")
+            secArtScanUrlsInText(sink, comment, file, line, "html_comment_url")
+            // endpoints em comentário
+            var lx = SecArtLexer(comment, "js")
+            lx.scan()
+            for (var lit in lx.strings) {
+                var pth = secArtEndpointFromValue(lit.value)
+                if ((pth.length() > 0)) {
+                    sink.addEndpoint(SecArtifactEndpoint("ANY", pth, file, line, secArtRedactEvidence(lit.value, 160), "html_comment", "", 0.45))
+                }
+            }
+            if ((endC >= 0)) {
+                lastPos = lt
+                i = endC + 3
+            } else {
+                i = n
+            }
+            continue
+        }
+        var tagEnd = secArtFindTagEnd(raw, lt + 1)
+        if ((tagEnd < 0)) {
+            break
+        }
+        var inside = raw.substring(lt + 1, tagEnd).trim()
+        if ((inside.length() == 0 || inside.startsWith("!") || inside.startsWith("?"))) {
+            i = tagEnd + 1
+            continue
+        }
+        if ((inside.startsWith("/"))) {
+            i = tagEnd + 1
+            continue
+        }
+        var selfClose = inside.endsWith("/")
+        var body = inside
+        if ((selfClose)) {
+            body = inside.substring(0, inside.length() - 1).trim()
+        }
+        var space = body.indexOf(" ")
+        var tab = body.indexOf("\t")
+        var nl = body.indexOf("\n")
+        var sep = space
+        if ((sep < 0 || (tab >= 0 && tab < sep))) {
+            sep = tab
+        }
+        if ((sep < 0 || (nl >= 0 && nl < sep))) {
+            sep = nl
+        }
+        var tagName = body
+        var attrText = ""
+        if ((sep >= 0)) {
+            tagName = body.substring(0, sep).trim()
+            attrText = body.substring(sep + 1).trim()
+        }
+        var tagLow = tagName.toLowerCase()
+        var attrs = secArtParseXmlAttrs(attrText, tagLow, line)
+        if ((tagLow == "script")) {
+            var src = secArtAttrValue(attrs, "src")
+            var typ = secArtAttrValue(attrs, "type")
+            if (src.length() > 0) {
+                sink.addRef(SecArtifactRef("script_ref", src, src, file, line, secArtRedactEvidence(src, 160)))
+                secArtAddServiceRefForUrl(sink, src, file, line, "html_script_src")
+            }
+            if (typ.toLowerCase().contains("javascript") || typ.toLowerCase().contains("module") || typ.length() == 0) {
+                sink.addTechnology("JavaScript")
+            }
+            // Conteúdo inline do script
+            var closeIdx = lower.indexOf("</script", tagEnd + 1)
+            if ((selfClose == false && closeIdx > tagEnd)) {
+                var scriptBody = raw.substring(tagEnd + 1, closeIdx)
+                if (scriptBody.trim().length() > 0) {
+                    var inlineFile = file + "!script@linha" + String.valueOf(line)
+                    secArtScanCodeFile(sink, scriptBody, "js", inlineFile)
+                    sink.addRef(SecArtifactRef("inline_script", "inline@" + String.valueOf(line), "", file, line, "script inline"))
+                    i = closeIdx + 9
+                    lastPos = lt
+                    continue
+                }
+            }
+        } else if (tagLow == "form") {
+            formCount = formCount + 1
+            var action = secArtAttrValue(attrs, "action")
+            var method = secArtAttrValue(attrs, "method")
+            if (method.length() == 0) {
+                method = "GET"
+            }
+            method = method.toUpperCase()
+            var fields: List<String> = listOf()
+            var authField = false
+            if ((selfClose == false)) {
+                var closeForm = lower.indexOf("</form", tagEnd + 1)
+                var segEnd = n
+                if ((closeForm >= 0)) {
+                    segEnd = closeForm
+                }
+                var segment = raw.substring(tagEnd + 1, segEnd)
+                var ffrom = 0
+                while ((true)) {
+                    var inp = segment.toLowerCase().indexOf("<input", ffrom)
+                    if ((inp < 0)) {
+                        break
+                    }
+                    var inpEnd = secArtFindTagEnd(segment, inp + 1)
+                    if ((inpEnd < 0)) {
+                        break
+                    }
+                    var ins = segment.substring(inp + 1, inpEnd).trim()
+                    var iattrs = secArtParseXmlAttrs(ins, "input", line)
+                    var iname = secArtAttrValue(iattrs, "name")
+                    var itype = secArtAttrValue(iattrs, "type")
+                    if (itype.length() == 0) {
+                        itype = "text"
+                    }
+                    if (iname.length() > 0) {
+                        fields.add(iname + ":" + itype.toLowerCase())
+                        var nlw = (iname + " " + itype).toLowerCase()
+                        if ((nlw.contains("password") || nlw.contains("user") || nlw.contains("email") || nlw.contains("otp") || nlw.contains("token") || nlw.contains("auth"))) {
+                            authField = true
+                        }
+                    }
+                    ffrom = inpEnd + 1
+                }
+            }
+            if (action.length() > 0) {
+                var apath = secArtEndpointFromValue(action)
+                if ((apath.length() > 0)) {
+                    sink.addEndpoint(SecArtifactEndpoint(method, apath, file, line, secArtRedactEvidence("form action=" + action, 180), "html_form", secJoin(fields, ","), 0.72))
+                } else if (action.toLowerCase().startsWith("http://") || action.toLowerCase().startsWith("https://")) {
+                    sink.addEndpoint(SecArtifactEndpoint(method, secArtUrlPath(action), file, line, secArtRedactEvidence("form action=" + secArtSafeUrl(action), 180), "html_form", secJoin(fields, ","), 0.6))
+                }
+                sink.addRef(SecArtifactRef("form_action", action, secArtSafeUrl(action), file, line, secArtRedactEvidence("method=" + method, 160)))
+            }
+            var fev = "form method=" + method + " action=" + secArtRedactEvidence(secArtSafeUrl(action), 100) + " campos=" + secJoin(fields, ", ")
+            var fcat = "html_form"
+            var ftitle = "Formulário HTML detectado"
+            if ((authField)) {
+                fcat = "auth_form_surface"
+                ftitle = "Formulário de autenticação/sensível detectado"
+            }
+            sink.addIndicator(secArtIndicator(fcat, ftitle, file, file + ":linha " + String.valueOf(line),
+                secArtRedactEvidence(fev, 300),
+                "Formulário HTML define endpoint/campos; revisar CSRF, método, validação de entrada, autenticação e exposição de dados no lado servidor.",
+                "Tag form parseada com action/method e campos (valores não coletados).",
+                "Superfície de entrada pode contribuir para CSRF, auth bypass ou injeção se não houver validação/CSRF token.",
+                "Formulário legítimo com CSRF token, validação server-side e HTTPS; confirmar no backend.",
+                "Form action=" + secArtRedactEvidence(secArtSafeUrl(action), 80) + "; method=" + method + "; campos=" + secJoin(fields, ","),
+                "Escopo: apenas markup HTML; backend/contrato real não observados.", "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.22, 0.72))
+        } else if (tagLow == "input" || tagLow == "button" || tagLow == "select" || tagLow == "textarea") {
+            var n2 = secArtAttrValue(attrs, "name")
+            var t2 = secArtAttrValue(attrs, "type")
+            if (n2.length() > 0) {
+                sink.addRef(SecArtifactRef("form_field", n2, t2, file, line, secArtRedactEvidence(tagLow + " name=" + n2 + " type=" + t2, 140)))
+                if ((n2.toLowerCase().contains("csrf") || n2.toLowerCase().contains("token") || t2.toLowerCase() == "hidden")) {
+                    if ((n2.toLowerCase().contains("csrf") || n2.toLowerCase().contains("authenticity"))) {
+                        sink.addIndicator(secArtIndicator("csrf_token_field", "Campo de token CSRF em formulário", file,
+                            file + ":linha " + String.valueOf(line), "input name=" + secArtRedactEvidence(n2, 80) + " type=" + secArtRedactEvidence(t2, 30),
+                            "Formulário inclui campo de token CSRF; confirmar validação no servidor.",
+                            "Campo oculto/nomeado como csrf/authenticity.", "Indício positivo de proteção CSRF; não confirmar sem servidor.",
+                            "Token apenas decorativo/ignorado no backend.", "Campo encontrado no HTML.", "Validação server-side não observada.",
+                            "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.2, 0.6))
+                }
+            }
+        }
+        } else if (tagLow == "link" || tagLow == "a" || tagLow == "iframe" || tagLow == "meta" || tagLow == "object" || tagLow == "embed" || tagLow == "img" || tagLow == "source") {
+            var attrNames = listOf("href", "src", "data", "action", "content", "data-url", "data-api", "data-endpoint", "data-src", "poster")
+            for (var an in attrNames) {
+                var av = secArtAttrValue(attrs, an)
+                if ((av.length() == 0)) {
+                    continue
+                }
+                var safeAv = secArtRedactEvidence(av, 200)
+                secArtAddServiceRefForUrl(sink, av, file, line, "html_" + tagLow + "." + an)
+                var p2 = secArtEndpointFromValue(av)
+                if ((p2.length() > 0)) {
+                    sink.addEndpoint(SecArtifactEndpoint("GET", p2, file, line, safeAv, "html_attr", "", 0.55))
+                }
+                if ((an == "href" && tagLow == "link")) {
+                    var rel = secArtAttrValue(attrs, "rel").toLowerCase()
+                    if ((rel.contains("stylesheet") || av.toLowerCase().endsWith(".css"))) {
+                        sink.addTechnology("CSS")
+                    }
+                }
+            }
+        } else if (tagLow != "html" && tagLow != "head" && tagLow != "body" && tagLow != "div" && tagLow != "span" && tagLow != "p" && tagLow != "li" && tagLow != "ul" && tagLow != "ol") {
+            // atributos genéricos data-url/data-api
+            var gv = secArtAttrValue(attrs, "data-url")
+            if ((gv.length() == 0)) {
+                gv = secArtAttrValue(attrs, "data-api")
+            }
+            if ((gv.length() > 0)) {
+                var gp = secArtEndpointFromValue(gv)
+                if ((gp.length() > 0)) {
+                    sink.addEndpoint(SecArtifactEndpoint("ANY", gp, file, line, secArtRedactEvidence(gv, 160), "html_data_attr", "", 0.5))
+                }
+            }
+        }
+        // Atributos inline event handlers
+        for (var at in attrs) {
+            if ((at.key.toLowerCase().startsWith("on") && at.value.length() > 0)) {
+                sink.addIndicator(secArtIndicator("inline_event_handler", "Atributo de evento inline em HTML", file,
+                    file + ":linha " + String.valueOf(line), at.key + "=" + secArtRedactEvidence(at.value, 160),
+                    "Handler inline pode refletir entrada/executar lógica fora de CSP estrita; revisar se recebe dados controláveis.",
+                    "Atributo on* encontrado em tag HTML.",
+                    "Se concatenar dados não escapados, pode contribuir para XSS; sem fluxo confirmado.",
+                    "Handler estático ligado a função segura/constante; confirmar CSP e código chamado.",
+                    "Atributo " + at.key + " em " + tagLow + ".", "Código JavaScript chamado não analisado neste ponto.",
+                    "P3", "INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE", 0.25, 0.55))
+            }
+        }
+        lastPos = lt
+        i = tagEnd + 1
+    }
+    // URLs em texto solto/CSS inline
+    var textOnly = raw
+    secArtScanUrlsInText(sink, raw, file, 1, "html_text_url")
+}
+
+Int secArtFindJsonLeafIndex(List<SecArtifactKv> leaves, String prefix, Int idx) {
+    var start = 0
+    for (var kv in leaves) {
+        if ((kv.path.startsWith(prefix))) {
+            if ((start == idx)) {
+                return idx
+            }
+            start = start + 1
+        }
+    }
+    return -1
+}
+
+String secArtSourceMapEntry(List<SecArtifactKv> leaves, String arrName, Int idx) {
+    var want = arrName + "[" + String.valueOf(idx) + "]"
+    for (var kv in leaves) {
+        if ((kv.path == want)) {
+            return kv.value
+        }
+    }
+    return ""
+}
+
+Int secArtSourceMapCount(List<SecArtifactKv> leaves, String arrName) {
+    var count = 0
+    var wantPrefix = arrName + "["
+    for (var kv in leaves) {
+        if ((kv.path.startsWith(wantPrefix))) {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+void secArtScanSourceMapFile(SecArtifactSink sink, String raw, String file) {
+    var jp = SecArtJsonParser(raw)
+    var leaves = jp.parse()
+    sink.addTechnology("Source Map")
+    if (jp.ok() == false) {
+        sink.addLimitation(file + ": source map JSON inválido/parcial (" + jp.error + ")")
+    }
+    if (jp.truncated) {
+        sink.addLimitation(file + ": source map truncado no limite de nós do parser")
+    }
+    var sourceCount = secArtSourceMapCount(leaves, "sources")
+    var contentCount = secArtSourceMapCount(leaves, "sourcesContent")
+    var mappings = secArtSourceMapEntry(leaves, "mappings", 0)
+    if ((mappings.length() == 0)) {
+        for (var kv in leaves) {
+            if ((kv.path == "mappings")) {
+                mappings = kv.value
+            }
+        }
+    }
+    var hasMapping = mappings.length() > 0
+    var sourceRoot = ""
+    for (var kv in leaves) {
+        if ((kv.path == "sourceRoot")) {
+            sourceRoot = kv.value
+        }
+    }
+    var firstSource = ""
+    if ((sourceCount > 0)) {
+        firstSource = secArtSourceMapEntry(leaves, "sources", 0)
+    }
+    var ev = "sources=" + String.valueOf(sourceCount) + ", sourcesContent=" + String.valueOf(contentCount) + ", mappings=" + secBool(hasMapping)
+    if ((firstSource.length() > 0)) {
+        ev = ev + ", exemplo=" + secArtRedactEvidence(firstSource, 120)
+    }
+    if ((sourceCount > 0 || contentCount > 0)) {
+        var likelihood = 0.35
+        var status = "OBSERVATION"
+        var state = "LEGITIMATE_OBSERVATION"
+        var title = "Source map com referências de código-fonte"
+        if ((contentCount > 0)) {
+            likelihood = 0.58
+            status = "HYPOTHESIS"
+            state = "HYPOTHESIS"
+            title = "Source map contém código-fonte original (sourcesContent)"
+        }
+        sink.addIndicator(secArtIndicator("source_map_exposed", title, file, file + ":json",
+            ev,
+            "Source map pode expor código-fonte original, caminhos internos, comentários, endpoints e segredos para quem acessa o .map.",
+            "Arquivo .map contém metadados de fontes e/ou sourcesContent.",
+            "Divulgação de lógica proprietária, segredos hardcoded e superfície interna que facilita revisão ofensiva.",
+            "Source map publicado intencionalmente (open-source/docs) ou restrito ao ambiente de build.",
+            ev, "Exposição pública do arquivo .map e sensibilidade do conteúdo não confirmadas.",
+            "P2", status, state, likelihood, 0.86))
+    }
+    for (var bk in leaves) {
+        if ((bk.path == "file")) {
+            sink.addRef(SecArtifactRef("bundle_ref", bk.value, "", file, 0, "source map file"))
+        }
+    }
+    // Analisa sourcesContent como código (pode conter endpoints/segredos/sinks).
+    var idx = 0
+    while ((idx < contentCount)) {
+        var srcPath = secArtSourceMapEntry(leaves, "sources", idx)
+        var content = secArtSourceMapEntry(leaves, "sourcesContent", idx)
+        if ((srcPath.length() > 0)) {
+            sink.addRef(SecArtifactRef("source_file", srcPath, "", file, 0, "source map sources"))
+            var lowSrc = srcPath.toLowerCase()
+            if ((lowSrc.contains("..") || lowSrc.contains("webpack://") || lowSrc.contains("/src/") || lowSrc.contains("internal") || lowSrc.contains(".env") || lowSrc.contains("secret"))) {
+                sink.addIndicator(secArtIndicator("source_map_internal_path", "Source map expõe caminho interno de fonte", file,
+                    file + ":sources[" + String.valueOf(idx) + "]", secArtRedactEvidence(srcPath, 180),
+                    "Caminho de fonte no source map sugere estrutura interna do projeto/build.",
+                    "Campo sources[] contém caminho interno/webpack/relativo sensível.",
+                    "Facilita mapear arquivos internos e possivelmente localizar segredos/lógica.",
+                    "Caminho de build público em projeto open-source.",
+                    "sources[" + String.valueOf(idx) + "]=" + secArtRedactEvidence(srcPath, 120), "Conteúdo público e acesso ao .map não confirmados.",
+                    "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.32, 0.75))
+            }
+        }
+        if ((content.length() > 0)) {
+            var ext = secArtExt(srcPath)
+            var subFormat = "js"
+            if ((ext == "ts" || ext == "tsx")) {
+                subFormat = "ts"
+            } else if (ext == "jsx") {
+                subFormat = "jsx"
+            } else if (ext == "json") {
+                subFormat = "json"
+            } else if (ext == "yaml" || ext == "yml") {
+                subFormat = "yaml"
+            }
+            var label = file + "!sourcesContent[" + String.valueOf(idx) + "]"
+            if ((srcPath.length() > 0)) {
+                label = label + "(" + secArtRedactEvidence(secArtBaseName(srcPath), 60) + ")"
+            }
+            if ((subFormat == "json" || subFormat == "yaml")) {
+                secArtScanConfigFile(sink, content, subFormat, label)
+            } else {
+                secArtScanCodeFile(sink, content, subFormat, label)
+            }
+            secArtScanSecretsV4Text(sink, content, label, subFormat)
+        }
+        idx = idx + 1
+    }
+    // Varre URL/strings no mapa cru (sem mappings enormes)
+    var urls = SecArtLexer(raw, "js")
+    urls.scan()
+    for (var lit in urls.strings) {
+        var pth = secArtEndpointFromValue(lit.value)
+        if ((pth.length() > 0)) {
+            sink.addEndpoint(SecArtifactEndpoint("ANY", pth, file, lit.line, secArtRedactEvidence(lit.value, 180), "sourcemap_string", "", 0.55))
+        }
+        secArtAddServiceRefForUrl(sink, lit.value, file, lit.line, "sourcemap_string")
+    }
+}
+
+String secArtGetLeaf(List<SecArtifactKv> leaves, String path) {
+    for (var kv in leaves) {
+        if ((kv.path == path)) {
+            return kv.value
+        }
+    }
+    return ""
+}
+
+void secArtScanDockerfile(SecArtifactSink sink, String raw, String file) {
+    sink.addTechnology("Docker")
+    var lines = secArtLines(raw)
+    var lineNo = 0
+    for (var lineText in lines) {
+        lineNo = lineNo + 1
+        var t = lineText.trim()
+        if ((t.length() == 0 || t.startsWith("#"))) {
+            continue
+        }
+        var low = t.toLowerCase()
+        if ((low.startsWith("from ") && (low.endsWith(":latest") || low.contains(":latest ")))) {
+            sink.addIndicator(secArtIndicator("container_config", "Imagem base Docker usa tag :latest", file,
+                file + ":linha " + String.valueOf(lineNo), secArtRedactEvidence(t, 180),
+                "Tag mutável :latest reduz reprodutibilidade e pode introduzir mudanças inesperadas.",
+                "Instrução FROM com :latest detectado.", "Build não determinístico/supply chain; validar política de imagens.",
+                "Ambiente de desenvolvimento/lab; confirmar política de produção.", "FROM :latest.", "Imagem/digest efetivamente usados.",
+                "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.3, 0.85))
+        }
+        if ((low.startsWith("user ") && (low.trim() == "user root" || low.trim() == "user 0" || low.trim() == "user 0:0"))) {
+            sink.addIndicator(secArtIndicator("container_config", "Dockerfile executa como root", file,
+                file + ":linha " + String.valueOf(lineNo), secArtRedactEvidence(t, 180),
+                "Container roda como root; revisar necessidade e controles de isolamento.",
+                "Instrução USER root/0 detectada.", "Maior impacto em caso de comprometimento do container.",
+                "Container efêmero/lab ou usa user namespace/rootless; confirmar runtime.",
+                "USER root no Dockerfile.", "Configuração de runtime/usuário efetivo não verificada.",
+                "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.28, 0.8))
+        }
+        if ((low.startsWith("add http://") || low.startsWith("add https://"))) {
+            sink.addIndicator(secArtIndicator("container_config", "Dockerfile ADD de URL remota", file,
+                file + ":linha " + String.valueOf(lineNo), secArtRedactEvidence(t, 180),
+                "ADD de URL remota dificulta integridade/reprodutibilidade; verificar hash/HTTPS.",
+                "Instrução ADD http(s) detectada.", "Conteúdo remoto pode mudar sem revisão.",
+                "URL fixa com verificação de integridade em build controlado.", "ADD remoto.", "Hash/assinatura e origem.",
+                "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.3, 0.8))
+        }
+        if ((low.contains("chmod 777"))) {
+            sink.addIndicator(secArtIndicator("container_config", "Dockerfile com permissão 777", file,
+                file + ":linha " + String.valueOf(lineNo), secArtRedactEvidence(t, 180),
+                "Permissões amplas em imagem; revisar necessidade e privilégios.",
+                "chmod 777 em instrução Dockerfile.", "Arquivos/diretórios graváveis por qualquer usuário no container.",
+                "Diretório temporário isolado/lab.", "chmod 777.", "Uso efetivo e escopo do container.",
+                "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.3, 0.8))
+        }
+    }
+}
+
+void secArtScanConfigFile(SecArtifactSink sink, String raw, String format, String file) {
+    if ((format == "dockerfile")) {
+        secArtScanDockerfile(sink, raw, file)
+        return
+    }
+    if ((format == "svg")) {
+        sink.addTechnology("SVG")
+        sink.addTechnology("XML")
+    }
+    if ((format == "xml")) {
+        sink.addTechnology("XML")
+    }
+    // XML: validação estrutural e XXE
+    if ((format == "xml" || format == "svg")) {
+        var xr = secArtParseXml(raw)
+        if (xr.error.length() > 0) {
+            sink.addLimitation(file + ": XML parcial (" + xr.error + ")")
+        }
+        if (xr.hasDoctype && xr.hasExternalEntity) {
+            sink.addIndicator(secArtIndicator("xxe_config", "XML com DOCTYPE/entidade externa", file, file + ":linha 1",
+                "DOCTYPE com SYSTEM/PUBLIC detectado",
+                "Parser XML pode resolver entidades externas (XXE) se não desabilitar DTD/entidades externas.",
+                "Declaração DOCTYPE externa encontrada no artefato.",
+                "Leitura de arquivos locais, SSRF ou exaustão no parser XML.",
+                "XML de configuração/documentação com DTD legítimo; confirmar parser e flags seguras.",
+                "hasDoctype=true, entidade externa referenciada.", "Parser efetivamente usado e se aceita entrada não confiável.",
+                "P2", "HYPOTHESIS", "HYPOTHESIS", 0.5, 0.8))
+        }
+        for (var c in xr.comments) {
+            secArtScanUntrustedText(sink, c, file, 1, "comentário XML")
+            secArtScanUrlsInText(sink, c, file, 1, "xml_comment_url")
+        }
+    }
+    var leaves: List<SecArtifactKv> = listOf()
+    if (format == "json" || format == "jsonc" || format == "package-json" || format == "package-lock") {
+        var jp = SecArtJsonParser(raw)
+        leaves = jp.parse()
+        if (jp.ok() == false) {
+            sink.addLimitation(file + ": JSON inválido/parcial (" + jp.error + ")")
+        }
+        if (jp.truncated) {
+            sink.addLimitation(file + ": JSON truncado no limite de nós do parser")
+        }
+    } else {
+        leaves = secArtParseConfig(format, raw)
+    }
+    if (leaves.size() == 0 && raw.trim().length() > 0 && format != "xml" && format != "svg") {
+        // ainda pode ser um manifesto simples sem pares chave/valor
+    }
+    for (var kv in leaves) {
+        var path = kv.path
+        var lowPath = path.toLowerCase()
+        var keyLow = kv.key.toLowerCase()
+        var valText = kv.value.trim()
+        var lowVal = valText.toLowerCase()
+        if ((valText.length() == 0)) {
+            continue
+        }
+        var rawKey = kv.key
+        if ((format == "env" || (rawKey.length() >= 2 && rawKey.toUpperCase() == rawKey && rawKey.toLowerCase() != rawKey))) {
+            sink.addRef(SecArtifactRef("env_def", rawKey, "", file, kv.line, "definido em config"))
+        }
+        // URLs e endpoints em valores
+        if ((lowVal.contains("http://") || lowVal.contains("https://") || lowVal.contains("ws://") || lowVal.contains("wss://"))) {
+            secArtScanUrlsInText(sink, valText, file, kv.line, "config_url")
+        }
+        if ((lowPath.contains("base_url") || lowPath.contains("api_url") || lowPath.contains("endpoint") || lowPath.contains("uri") || lowPath.contains("action") || lowPath.contains("href") || lowPath.contains("src"))) {
+            var pth = secArtEndpointFromValue(valText)
+            if ((pth.length() > 0)) {
+                sink.addEndpoint(SecArtifactEndpoint("ANY", pth, file, kv.line, secArtRedactEvidence(path + "=" + valText, 200), "config_value", "", 0.55))
+            }
+        }
+        // Flags inseguras comuns
+        if (((keyLow.contains("debug") || lowPath.contains("debug")) && (lowVal == "true" || lowVal == "1" || lowVal == "on" || lowVal == "yes"))) {
+            sink.addIndicator(secArtIndicator("debug_enabled", "Debug habilitado em configuração", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "Modo debug pode expor stack traces, dados internos e rotas de diagnóstico se acessível externamente.",
+                "Chave/função debug com valor verdadeiro.", "Vazamento de informação ou superfície de diagnóstico.",
+                "Ambiente de desenvolvimento/lab; confirmar exposição em produção.", path + "=" + valText,
+                "Ambiente efetivo e exposição de rede não observados.", "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.28, 0.8))
+        }
+        if (((keyLow.contains("verify") || lowPath.contains("rejectunauthorized") || keyLow.contains("ssl_verify")) && (lowVal == "false" || lowVal == "0" || lowVal == "off"))) {
+            sink.addIndicator(secArtIndicator("tls_verification_disabled", "Verificação TLS desabilitada em configuração", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "Configuração desabilita verificação de certificado TLS; validar ambiente e impacto.",
+                "Chave de verificação TLS com valor falso.", "Interceptação MITM/aceitação de certificados inválidos.",
+                "Ambiente de teste local com proxy de laboratório.", path + "=" + valText, "Ambiente e se a opção é usada em produção.",
+                "P2", "HYPOTHESIS", "HYPOTHESIS", 0.5, 0.72))
+        }
+        if (((lowPath.contains("cors") || keyLow.contains("origin") || lowPath.contains("allow_origin")) && (valText == "*" || lowVal == "wildcard"))) {
+            sink.addIndicator(secArtIndicator("cors_permissive_config", "Configuração CORS permite qualquer origem", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "CORS amplo pode permitir leitura de respostas por origem arbitrária; verificar credentials e autenticação.",
+                "Valor curinga (*) em configuração CORS/origin.", "Exposição de dados autenticados se cookies/credenciais forem aceitos.",
+                "API pública sem credenciais ou configuração de desenvolvimento.", path + "=*.", "Se Allow-Credentials=true e rotas afetadas.",
+                "P2", "HYPOTHESIS", "HYPOTHESIS", 0.42, 0.72))
+        }
+        if (((lowPath.contains("bind") || lowPath.contains("listen") || keyLow == "host") && (valText == "0.0.0.0" || valText == "::"))) {
+            sink.addIndicator(secArtIndicator("public_bind", "Serviço configurado para escutar em todas as interfaces", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "Bind em 0.0.0.0/:: pode expor o serviço além do loopback; confirmar firewall/segmentação.",
+                "Chave bind/host com endereço wildcard.", "Exposição de serviço interno/admin na rede.",
+                "Container/rede isolada ou atrás de proxy/firewall.", path + "=" + valText, "Contexto de rede e firewall.",
+                "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.3, 0.8))
+        }
+        // Container/Kubernetes flags
+        if (((lowPath.contains("privileged") || keyLow.contains("privileged")) && (lowVal == "true" || lowVal == "1"))) {
+            sink.addIndicator(secArtIndicator("container_privileged", "Container com privileged=true", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "Container privilegiado amplia acesso a dispositivos/capabilities do host; revisar necessidade e isolamento.",
+                "Flag privileged verdadeira em configuração de container.", "Escape/comprometimento do host em caso de RCE no container.",
+                "Lab/emulador descartável com host descartável; confirmar produção.", path + "=true", "Runtime/isolamento e exposição.",
+                "P2", "HYPOTHESIS", "HYPOTHESIS", 0.55, 0.8))
+        }
+        if (((lowPath.contains("hostnetwork") || lowPath.contains("hostpid") || lowPath.contains("hostipc")) && (lowVal == "true" || lowVal == "1"))) {
+            sink.addIndicator(secArtIndicator("container_host_namespace", "Container compartilha namespace do host", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "hostNetwork/hostPID/hostIPC expõem rede/processos do host ao container.",
+                "Flag de namespace do host habilitada.", "Movimento lateral/observação de serviços do host.",
+                "Ambiente de laboratório/controlado; confirmar política.", path + "=true", "Contexto de cluster e necessidades.",
+                "P2", "HYPOTHESIS", "HYPOTHESIS", 0.48, 0.78))
+        }
+        if (((lowPath.contains("allowprivilegeescalation") || keyLow.contains("allowprivilegeescalation")) && (lowVal == "true" || lowVal == "1"))) {
+            sink.addIndicator(secArtIndicator("container_privilege_escalation", "Container permite escalação de privilégios", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "allowPrivilegeEscalation=true permite setuid/capabilities dentro do container.",
+                "Flag allowPrivilegeEscalation verdadeira.", "Escalada local no container após comprometimento.",
+                "Lab/container descartável sem segredos; confirmar política.", path + "=true", "Capabilities/usuário efetivo.",
+                "P3", "HYPOTHESIS", "HYPOTHESIS", 0.42, 0.78))
+        }
+        if (((lowPath.contains("hostpath") || keyLow.contains("hostpath")))) {
+            sink.addIndicator(secArtIndicator("container_hostpath", "Manifesto usa hostPath", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "hostPath monta diretório do host no container; revisar caminho e readOnly.",
+                "Campo hostPath em volume Kubernetes.", "Acesso/alteração de arquivos do host, escape de isolamento.",
+                "Volume de sistema intencional/read-only em lab; confirmar.", path + "=" + secArtRedactEvidence(valText, 80),
+                "Caminho/modo readOnly e permissões.", "P2", "HYPOTHESIS", "HYPOTHESIS", 0.45, 0.75))
+        }
+        if (((lowPath.contains("runasuser") || keyLow.contains("runasuser")) && (valText == "0"))) {
+            sink.addIndicator(secArtIndicator("container_root_user", "Container configurado para rodar como root (uid 0)", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "runAsUser=0 executa processo como root no container.",
+                "Campo runAsUser com valor 0.", "Maior impacto em caso de comprometimento do container.",
+                "Lab/container efêmero ou rootless; confirmar runtime.", path + "=0", "Runtime e controles de isolamento.",
+                "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.28, 0.8))
+        }
+        if ((lowPath.contains("dockersock") || valText.contains("/var/run/docker.sock"))) {
+            sink.addIndicator(secArtIndicator("docker_socket_mount", "Referência/montagem do Docker socket", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "Acesso ao docker.sock permite controlar o daemon Docker (equivalente a root no host).",
+                "Caminho /var/run/docker.sock em configuração.", "Escape de container/controle do host.",
+                "Lab/emulador isolado; confirmar se é montagem real.", path + "=" + valText, "Modo de montagem e isolamento.",
+                "P2", "HYPOTHESIS", "HYPOTHESIS", 0.5, 0.78))
+        }
+        if (((lowPath.contains("capabilities") || keyLow.contains("cap_add")) && (lowVal.contains("sys_admin") || lowVal.contains("net_admin") || lowVal.contains("all")))) {
+            sink.addIndicator(secArtIndicator("container_capabilities", "Capability perigosa em container", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "Capabilities elevadas (SYS_ADMIN/NET_ADMIN/ALL) aumentam risco de escape/abuso.",
+                "Capability perigosa em configuração de container.", "Escape/movimento lateral após comprometimento.",
+                "Necessidade específica em lab/controlado; confirmar.", path + "=" + secArtRedactEvidence(valText, 80),
+                "Capabilities efetivas e usuário.", "P2", "HYPOTHESIS", "HYPOTHESIS", 0.45, 0.76))
+        }
+        if (((lowPath.contains("cidr") || lowPath.contains("ingress") || lowPath.contains("source_ranges") || lowPath.contains("allowed")) && (valText.contains("0.0.0.0/0") || valText.contains("::/0")))) {
+            sink.addIndicator(secArtIndicator("network_public_exposure", "Regra de rede aberta para 0.0.0.0/0", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "Ingresso/egresso aberto para toda a internet; revisar portas e serviços expostos.",
+                "CIDR 0.0.0.0/0/ ::/0 em configuração de rede.", "Exposição/egress irrestrito; possível SSRF/acesso público.",
+                "Regra temporária/lab ou balanceador com controles externos; confirmar.", path + "=" + valText,
+                "Portas/protocolos/serviços efetivamente associados.", "P3", "HYPOTHESIS", "HYPOTHESIS", 0.38, 0.75))
+        }
+        if (((lowPath.contains("principal") || lowPath.contains("action") || lowPath.contains("resource") || lowPath.contains("policy")) && valText == "*")) {
+            sink.addIndicator(secArtIndicator("iam_wildcard", "Política com wildcard (*) em permissão/recurso", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=*", 160),
+                "Wildcard em identidade/ação/recurso pode conceder privilégios excessivos; revisar escopo da policy.",
+                "Valor '*' em campo de policy/principal/action/resource.", "Escalada/acesso amplo se a identidade for comprometida.",
+                "Policy administrativa intencional/restrita; confirmar.", path + "=*", "Documento/IAM efetivo e identidade associada.",
+                "P3", "HYPOTHESIS", "HYPOTHESIS", 0.35, 0.7))
+        }
+        if (((keyLow == "acl" || lowPath.endsWith(".acl")) && (lowVal == "public-read" || lowVal == "public-read-write" || lowVal == "public"))) {
+            sink.addIndicator(secArtIndicator("storage_public_acl", "ACL pública em recurso de armazenamento", file,
+                file + ":" + path + " (linha " + String.valueOf(kv.line) + ")", secArtRedactEvidence(path + "=" + valText, 160),
+                "ACL pública pode expor dados ou permitir escrita por qualquer pessoa.",
+                "ACL public-read/public-read-write em configuração.", "Vazamento/alteração de dados armazenados.",
+                "Bucket/conteúdo intencionalmente público; confirmar.", path + "=" + valText, "Recurso real e conteúdo.",
+                "P2", "HYPOTHESIS", "HYPOTHESIS", 0.5, 0.8))
+        }
+        // Segredos estruturados (v4): anexa achados com caminho completo.
+        secArtScanStructuredSecret(sink, kv, file)
+    }
+    secArtScanFragmentedSecrets(sink, leaves, file)
+}
+
+void secArtScanHtmlOrXmlConfig(SecArtifactSink sink, String raw, String format, String file) {
+    if ((format == "html")) {
+        secArtScanHtmlFile(sink, raw, format, file)
+        return
+    }
+    if ((format == "sourcemap")) {
+        secArtScanSourceMapFile(sink, raw, file)
+        return
+    }
+    secArtScanConfigFile(sink, raw, format, file)
+}

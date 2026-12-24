@@ -26,6 +26,9 @@ test "tarefa encadeada sem permissão recusa com honestidade", "unit" {
 test "tarefa encadeada com permissão concedida executa os dois passos", "unit" {
     var eng = wireEngine("km-wire2")
     eng.grant("write")
+    // Harness de encadeamento: testa plano/ferramenta; aprovação one-shot de
+    // write é coberta em RuntimeTests/GuardTests.
+    eng.guardPolicy.requireApproval = false
     var r = eng.respond("calcule 2 + 2 e depois salve no arquivo resultado.txt")
     println("WIRE2=" + r.text)
     assert(r.text.contains("4"), "resultado do cálculo na resposta")

@@ -1,5 +1,7 @@
 package kofmind.bench
 
+import kofmind.research.*
+import kofmind.tools.*
 import kofmind.bench.MultidisciplinaryBench
 import kofmind.core.DialogueEngine
 import kofmind.learning.AdaptiveResearch
@@ -7,11 +9,6 @@ import kofmind.learning.Calibration
 import kofmind.learning.Engine
 import kofmind.learning.Profile
 import kofmind.memory.MemoryStore
-import kofmind.research.ProviderHit
-import kofmind.research.SearchProvider
-import kofmind.tools.ToolRegistry
-import kofmind.tools.AuditLog
-import kofmind.tools.CalculatorTool
 import kofmind.tools.MemoryTool
 import kofmind.runtime.Fs
 

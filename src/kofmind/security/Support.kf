@@ -1,5 +1,7 @@
 package kofmind.security
 
+import kofmind.runtime.*
+
 // Helpers determinísticos e serialização em texto (linhas com campos limpos).
 // O Kof Mind já usa JSON Lines na memória; aqui o formato é TSV com prefixo de
 // tipo (mais simples de ler e resistente a quebra de linha em evidência).
@@ -206,58 +208,10 @@ String secJsonEscape(String s) {
     return out
 }
 
-// Extrai um campo string de um JSON plano {"chave":"valor"} (aceita escapes
-// básicos). Usado pela API HTTP de segurança sem depender de parser externo.
+// Extrai um campo string de um objeto JSON usando o parser do runtime
+// (decodifica escapes completos e ignora chaves aninhadas).
 String secJsonField(String body, String key) {
-    if (body == null) {
-        return ""
-    }
-    var keyToken = "\"" + key + "\""
-    var kp = body.indexOf(keyToken)
-    if (kp < 0) {
-        return ""
-    }
-    var i = kp + keyToken.length()
-    var n = body.length()
-    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\n' || body.charAt(i) == '\r' || body.charAt(i) == '\t')) {
-        i = i + 1
-    }
-    if (i >= n || body.charAt(i) != ':') {
-        return ""
-    }
-    i = i + 1
-    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\n' || body.charAt(i) == '\r' || body.charAt(i) == '\t')) {
-        i = i + 1
-    }
-    if (i >= n || body.charAt(i) != '"') {
-        return ""
-    }
-    i = i + 1
-    var acc = ""
-    while (i < n) {
-        var ch = body.charAt(i)
-        if (ch == '\\' && i + 1 < n) {
-            var nx = body.charAt(i + 1)
-            if (nx == 'n') {
-                acc += "\n"
-            } else if (nx == 't') {
-                acc += "\t"
-            } else if (nx == 'r') {
-                acc += ""
-            } else if (nx == 'u') {
-                acc += "?"
-            } else {
-                acc += String.valueOf(nx)
-            }
-            i = i + 2
-        } else if (ch == '"') {
-            break
-        } else {
-            acc += String.valueOf(ch)
-            i = i + 1
-        }
-    }
-    return acc
+    return jsonStringField(body, key)
 }
 
 String secJsonList(List<String> items) {
@@ -286,6 +240,74 @@ String secReadFile(String path) {
         return ""
     }
     return raw
+}
+
+// Leitura limitada para arquivos fornecidos por caminho: recusa symlink e
+// verifica o tamanho ANTES de ler (evita carregar arquivos gigantes).
+String secReadFileBounded(String path, Int maxBytes) {
+    if (path == null || path.length() == 0) {
+        return ""
+    }
+    var f = File(path)
+    if (f.exists() == false) {
+        return ""
+    }
+    if (f.isSymlink() || Path(path).isSymlink()) {
+        return ""
+    }
+    if (Path(path).isDirectory() || Path(path).isFile() == false) {
+        return ""
+    }
+    if (maxBytes > 0) {
+        var sz = f.size()
+        if (sz > maxBytes) {
+            return ""
+        }
+    }
+    var raw = f.readText()
+    if (raw == null) {
+        return ""
+    }
+    return raw
+}
+
+record SecStableRead(Bool ok, String content, String reason)
+
+// Leitura com checagem de estabilidade e contenção fraca contra TOCTOU:
+// valida symlink/regularidade, captura realPath/tamanho/mtime, lê no máximo
+// maxBytes e reconfere os mesmos atributos. Sem openat2/O_NOFOLLOW nativo, a
+// janela residual entre a última checagem e o fechamento permanece mitigada,
+// não eliminada; nunca lê acima do teto.
+SecStableRead secReadFileStableBounded(String path, Int maxBytes) {
+    if (path == null || path.trim().length() == 0) {
+        return SecStableRead(false, "", "caminho vazio")
+    }
+    var f = File(path)
+    if (f.exists() == false || f.isSymlink() || Path(path).isSymlink() || Path(path).isDirectory() || Path(path).isFile() == false) {
+        return SecStableRead(false, "", "ausente/nao-regular/symlink")
+    }
+    var sizeBefore = f.size()
+    if (maxBytes > 0 && sizeBefore > maxBytes) {
+        return SecStableRead(false, "", "acima do limite de leitura")
+    }
+    var realBefore = f.realPath()
+    var mtBefore = f.modifiedTime()
+    var content = secReadFileBounded(path, maxBytes)
+    if (content.length() == 0 && sizeBefore > 0) {
+        return SecStableRead(false, "", "ilegivel/vazio inesperado")
+    }
+    var f2 = File(path)
+    if (f2.exists() == false || f2.isSymlink() || Path(path).isSymlink() || Path(path).isDirectory() || Path(path).isFile() == false) {
+        return SecStableRead(false, "", "caminho mudou durante leitura")
+    }
+    var realAfter = f2.realPath()
+    if (realAfter == null || realBefore == null || security.constantTimeEquals(realAfter, realBefore) == false) {
+        return SecStableRead(false, "", "realPath mudou durante leitura")
+    }
+    if (f2.size() != sizeBefore || f2.modifiedTime() != mtBefore) {
+        return SecStableRead(false, "", "arquivo alterado durante leitura")
+    }
+    return SecStableRead(true, content, "")
 }
 
 Bool secWriteFile(String path, String content) {

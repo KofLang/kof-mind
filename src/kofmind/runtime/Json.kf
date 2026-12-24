@@ -1,113 +1,15 @@
 package kofmind.runtime
 
-// JSON mínimo por campo (Kof4j#1228): o alvo native não linka quando
-// `json.decode<Record>()` referencia um record declarado em OUTRO pacote
-// (undefined reference ao <pkg>_<Rec>_init_0). O JVM funciona; o native não.
-// Este leitor extrai campos primitivos de um objeto JSON plano sem emitir o
-// decoder tipado — usado pela memória e pelo dataset.
-
-Bool isStringColon(String s, Int i) {
-    if (i + 1 >= s.length()) {
-        return false
-    }
-    return s.charAt(i) == '"' && s.charAt(i + 1) == ':'
-}
-
-record RawField(String key, String value, Bool isString)
-
-// lê o valor do campo `key` (string ou número/bool) do objeto JSON `body`
-String fieldOf(String body, String key) {
-    var marker = "\"" + key + "\":"
-    var p = body.indexOf(marker)
-    if (p < 0) {
-        return ""
-    }
-    var i = p + marker.length()
-    var n = body.length()
-    if (i < n && body.charAt(i) == '"') {
-        i = i + 1
-        var acc = ""
-        while (i < n) {
-            var ch = body.charAt(i)
-            if (ch == '\\' && i + 1 < n) {
-                var nx = body.charAt(i + 1)
-                if (nx == 'n') {
-                    acc += "\n"
-                } else if (nx == 't') {
-                    acc += "\t"
-                } else if (nx == 'u' && i + 5 < n) {
-                    acc += String.valueOf(hexCode(body.substring(i + 2, i + 6)) as Char)
-                    i = i + 6
-                    continue
-                } else {
-                    acc += String.valueOf(nx)
-                }
-                i = i + 2
-            } else if (ch == '"') {
-                return acc
-            } else {
-                acc += String.valueOf(ch)
-                i = i + 1
-            }
-        }
-        return acc
-    }
-    // número/bool/literal: pula espaços e lê até o separador
-    while (i < n && (body.charAt(i) == ' ' || body.charAt(i) == '\t')) {
-        i = i + 1
-    }
-    if (i < n && body.charAt(i) == '"') {
-        return fieldStringTail(body, i + 1)
-    }
-    var num = ""
-    while (i < n) {
-        var ch = body.charAt(i)
-        // literal null deixa o campo ausente (tratado como vazio)
-        if (ch == ',' || ch == '}' || ch == ' ' || ch == ']') {
-            if (num == "null") {
-                return ""
-            }
-            return num
-        }
-        num += String.valueOf(ch)
-        i = i + 1
-    }
-    return num
-}
-
-// lê a string JSON a partir do primeiro char após a aspa de abertura
-String fieldStringTail(String body, Int start) {
-    var i = start
-    var n = body.length()
-    var acc = ""
-    while (i < n) {
-        var ch = body.charAt(i)
-        if (ch == '\\' && i + 1 < n) {
-            var nx = body.charAt(i + 1)
-            if (nx == 'n') {
-                acc += "\n"
-            } else if (nx == 't') {
-                acc += "\t"
-            } else if (nx == 'u' && i + 5 < n) {
-                acc += String.valueOf(hexCode(body.substring(i + 2, i + 6)) as Char)
-                i = i + 6
-                continue
-            } else {
-                acc += String.valueOf(nx)
-            }
-            i = i + 2
-        } else if (ch == '"') {
-            return acc
-        } else {
-            acc += String.valueOf(ch)
-            i = i + 1
-        }
-    }
-    return acc
-}
+// Leitor JSON mínimo e correto para objetos planos/linhas JSONL (Kof4j#1228:
+// o decoder tipado de record de lib não linka no native). Faz varredura
+// top-level respeitando strings/objetos aninhados, aceita espaços ao redor de
+// ':' e decodifica escapes completos (incluindo \uXXXX e pares surrogate).
 
 Int hexCode(String h) {
     var v = 0
+    if (h.length() != 4) {
+        return 0
+    }
     for (var c in h.toCharArray()) {
         var code = c as Int
         var d = -1
@@ -123,6 +25,235 @@ Int hexCode(String h) {
         v = v * 16 + d
     }
     return v
+}
+
+Bool isJsonWs(Char ch) {
+    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+}
+
+Int skipJsonWs(String s, Int i) {
+    var n = s.length()
+    while (i < n && isJsonWs(s.charAt(i))) {
+        i = i + 1
+    }
+    return i
+}
+
+// retorna o índice imediatamente após a aspa de fechamento (i aponta para a
+// aspa de abertura). Em string não terminada, retorna o tamanho.
+Int skipJsonString(String s, Int i) {
+    var n = s.length()
+    if (i >= n || s.charAt(i) != '"') {
+        return n
+    }
+    i = i + 1
+    while (i < n) {
+        var ch = s.charAt(i)
+        if (ch == '\\' && i + 1 < n) {
+            i = i + 2
+        } else if (ch == '"') {
+            return i + 1
+        } else {
+            i = i + 1
+        }
+    }
+    return n
+}
+
+// decodifica uma string JSON começando logo após a aspa de abertura
+String decodeJsonString(String body, Int start) {
+    var i = start
+    var n = body.length()
+    var acc = ""
+    while (i < n) {
+        var ch = body.charAt(i)
+        if (ch == '"') {
+            break
+        }
+        if (ch == '\\' && i + 1 < n) {
+            var nx = body.charAt(i + 1)
+            if (nx == 'n') {
+                acc += "\n"
+                i = i + 2
+            } else if (nx == 't') {
+                acc += "\t"
+                i = i + 2
+            } else if (nx == 'r') {
+                acc += "\r"
+                i = i + 2
+            } else if (nx == 'b') {
+                acc += String.valueOf(8 as Char)
+                i = i + 2
+            } else if (nx == 'f') {
+                acc += String.valueOf(12 as Char)
+                i = i + 2
+            } else if (nx == 'u') {
+                if (i + 6 <= n) {
+                    var code = hexCode(body.substring(i + 2, i + 6))
+                    // par surrogate UTF-16: consome \uXXXX seguinte se for low
+                    if (code >= 55296 && code <= 56319 && i + 12 <= n
+                        && body.charAt(i + 6) == '\\' && body.charAt(i + 7) == 'u') {
+                        var low = hexCode(body.substring(i + 8, i + 12))
+                        if (low >= 56320 && low <= 57343) {
+                            acc += String.valueOf(code as Char) + String.valueOf(low as Char)
+                            i = i + 12
+                        } else {
+                            acc += String.valueOf(code as Char)
+                            i = i + 6
+                        }
+                    } else {
+                        acc += String.valueOf(code as Char)
+                        i = i + 6
+                    }
+                } else {
+                    acc += "?"
+                    i = i + 2
+                }
+            } else {
+                // \" \\ \/ e escapes desconhecidos viram o caractere literal
+                acc += String.valueOf(nx)
+                i = i + 2
+            }
+        } else {
+            acc += String.valueOf(ch)
+            i = i + 1
+        }
+    }
+    return acc
+}
+
+Int skipJsonValue(String s, Int start) {
+    var i = skipJsonWs(s, start)
+    var n = s.length()
+    if (i >= n) {
+        return i
+    }
+    var c = s.charAt(i)
+    if (c == '"') {
+        return skipJsonString(s, i)
+    }
+    if (c == '{' || c == '[') {
+        var depth = 0
+        while (i < n) {
+            var ch = s.charAt(i)
+            if (ch == '"') {
+                i = skipJsonString(s, i)
+                continue
+            }
+            if (ch == '{' || ch == '[') {
+                depth = depth + 1
+            } else if (ch == '}' || ch == ']') {
+                depth = depth - 1
+                if (depth <= 0) {
+                    return i + 1
+                }
+            }
+            i = i + 1
+        }
+        return i
+    }
+    while (i < n) {
+        var ch2 = s.charAt(i)
+        if (ch2 == ',' || ch2 == '}' || ch2 == ']' || isJsonWs(ch2)) {
+            break
+        }
+        i = i + 1
+    }
+    return i
+}
+
+// localiza o valor top-level da chave (respeita objetos/strings aninhados);
+// retorna o índice do primeiro caractere do valor ou -1.
+Int jsonTopLevelValueStart(String body, String key) {
+    if (body == null || key == null || key.length() == 0) {
+        return -1
+    }
+    var n = body.length()
+    var i = skipJsonWs(body, 0)
+    if (i >= n || body.charAt(i) != '{') {
+        return -1
+    }
+    i = i + 1
+    while (i < n) {
+        i = skipJsonWs(body, i)
+        if (i >= n) {
+            return -1
+        }
+        if (body.charAt(i) == '}') {
+            return -1
+        }
+        if (body.charAt(i) != '"') {
+            return -1
+        }
+        var keyEnd = skipJsonString(body, i)
+        if (keyEnd <= i || keyEnd > n) {
+            return -1
+        }
+        var k = decodeJsonString(body, i + 1)
+        i = skipJsonWs(body, keyEnd)
+        if (i >= n || body.charAt(i) != ':') {
+            return -1
+        }
+        i = skipJsonWs(body, i + 1)
+        if (i >= n) {
+            return -1
+        }
+        if (k == key) {
+            return i
+        }
+        i = skipJsonValue(body, i)
+        i = skipJsonWs(body, i)
+        if (i < n && body.charAt(i) == ',') {
+            i = i + 1
+            continue
+        }
+        return -1
+    }
+    return -1
+}
+
+// fieldOf lê um campo string já decodificado ou um literal (número/bool) do
+// objeto JSON. "null" e campos ausentes retornam "".
+String fieldOf(String body, String key) {
+    var start = jsonTopLevelValueStart(body, key)
+    if (start < 0) {
+        return ""
+    }
+    var n = body.length()
+    var c = body.charAt(start)
+    if (c == '"') {
+        return decodeJsonString(body, start + 1)
+    }
+    var i = start
+    while (i < n) {
+        var ch = body.charAt(i)
+        if (ch == ',' || ch == '}' || ch == ']' || isJsonWs(ch)) {
+            break
+        }
+        i = i + 1
+    }
+    var literal = body.substring(start, i)
+    if (literal == "null") {
+        return ""
+    }
+    return literal
+}
+
+// jsonStringField retorna apenas valores string ("" para número/bool/objeto).
+String jsonStringField(String body, String key) {
+    var start = jsonTopLevelValueStart(body, key)
+    if (start < 0) {
+        return ""
+    }
+    if (body.charAt(start) != '"') {
+        return ""
+    }
+    return decodeJsonString(body, start + 1)
+}
+
+// mantido para compatibilidade com chamadas existentes
+String fieldStringTail(String body, Int start) {
+    return decodeJsonString(body, start)
 }
 
 Bool boolOf(String body, String key) {
@@ -147,16 +278,770 @@ test "campo string com escape", "unit" {
     assert(intOf(body, "n") == 3, "int")
 }
 
-test "campo unicode e booleano", "unit" {
-    var body = "{\"t\":\"Fran\\u00e7a\",\"ok\":true,\"c\":0.75,\"ts\":1797}"
+test "campo unicode, espaços e booleano", "unit" {
+    var body = "{ \"t\" : \"Fran\\u00e7a\", \"ok\" : true, \"c\": 0.75, \"ts\": 1797, \"q\": \"a\\/b\\\\c\\r\\n\" }"
     assert(fieldOf(body, "t") == "França", "unicode")
+    assert(fieldOf(body, "q") == "a/b\\c\r\n", "escapes")
     assert(boolOf(body, "ok"), "bool")
     assert(doubleOf(body, "c") == 0.75, "double")
     assert(longOf(body, "ts") == 1797L, "long")
+    var emoji = "{\"e\":\"\\uD83D\\uDE00\"}"
+    assert(fieldOf(emoji, "e").length() == 2, "par surrogate")
+}
+
+test "campo aninhado não sequestra chave top-level", "unit" {
+    var body = "{\"context\":\"texto com {\\\"mode\\\":\\\"FAKE\\\"} e {\\\"project_id\\\":\\\"evil\\\"}\",\"mode\":\"BLUE_TEAM\",\"project_id\":\"lab\"}"
+    assert(fieldOf(body, "mode") == "BLUE_TEAM", "ignora aninhado")
+    assert(fieldOf(body, "project_id") == "lab", "id real")
+    assert(jsonStringField(body, "mode") == "BLUE_TEAM", "string field")
+    assert(jsonStringField("{ \"n\" : 1 }", "n") == "", "não-string vazio")
 }
 
 test "campo ausente", "unit" {
     assert(fieldOf("{\"a\":\"1\"}", "b") == "", "ausente")
     assert(boolOf("{\"a\":\"1\"}", "b") == false, "bool ausente")
+    assert(fieldOf("", "a") == "", "vazio")
 }
 
+// ---- Validação JSON completa (recursiva, com limites de tamanho/profundidade)
+// Usada pela API HTTP para rejeitar corpos malformados antes da extração de
+// campos. Cobre objetos, arrays, strings com escapes/Unicode, números JSON,
+// booleanos, null, aninhamento, trailing comma e dados após o valor raiz.
+class JsonValidator {
+    String s
+    Int i
+    Int n
+    Int maxDepth
+    Int line
+    Int col
+    String error
+
+    constructor(String body, Int depthLimit) {
+        this.s = body
+        this.i = 0
+        this.n = body.length()
+        this.maxDepth = depthLimit
+        this.line = 1
+        this.col = 1
+        this.error = ""
+    }
+
+    Bool fail(String msg) {
+        if (this.error.length() == 0) {
+            this.error = "linha " + String.valueOf(this.line) + ", coluna " + String.valueOf(this.col) + ": " + msg
+        }
+        return false
+    }
+
+    void advance() {
+        if (this.i >= this.n) {
+            return
+        }
+        var ch = this.s.charAt(this.i)
+        this.i = this.i + 1
+        if (ch == '\n') {
+            this.line = this.line + 1
+            this.col = 1
+        } else {
+            this.col = this.col + 1
+        }
+    }
+
+    void skipWhitespace() {
+        while (this.i < this.n) {
+            var c = this.s.charAt(this.i)
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                this.advance()
+            } else {
+                break
+            }
+        }
+    }
+
+    Bool expectLiteral(String lit) {
+        if (this.i + lit.length() > this.n || this.s.substring(this.i, this.i + lit.length()) != lit) {
+            return this.fail("literal invalido; esperado " + lit)
+        }
+        var k = 0
+        while (k < lit.length()) {
+            this.advance()
+            k = k + 1
+        }
+        return true
+    }
+
+    Bool isHexDigit(Char c) {
+        var code = c as Int
+        return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102)
+    }
+
+    Bool parseString() {
+        if (this.i >= this.n || this.s.charAt(this.i) != '"') {
+            return this.fail("string esperada")
+        }
+        this.advance()
+        while (this.i < this.n) {
+            var c = this.s.charAt(this.i)
+            var code = c as Int
+            if (c == '"') {
+                this.advance()
+                return true
+            }
+            if (code < 32) {
+                return this.fail("caractere de controle nao escapado em string")
+            }
+            if (c == '\\') {
+                this.advance()
+                if (this.i >= this.n) {
+                    return this.fail("escape incompleto")
+                }
+                var esc = this.s.charAt(this.i)
+                if (esc == '"' || esc == '\\' || esc == '/' || esc == 'b' || esc == 'f' || esc == 'n' || esc == 'r' || esc == 't') {
+                    this.advance()
+                } else if (esc == 'u') {
+                    this.advance()
+                    if (this.i + 4 > this.n) {
+                        return this.fail("escape unicode incompleto")
+                    }
+                    var k = 0
+                    while (k < 4) {
+                        if (this.isHexDigit(this.s.charAt(this.i)) == false) {
+                            return this.fail("escape unicode invalido")
+                        }
+                        this.advance()
+                        k = k + 1
+                    }
+                } else {
+                    return this.fail("escape invalido")
+                }
+            } else {
+                this.advance()
+            }
+        }
+        return this.fail("string nao terminada")
+    }
+
+    Bool parseNumber() {
+        if (this.i < this.n && this.s.charAt(this.i) == '-') {
+            this.advance()
+        }
+        if (this.i >= this.n) {
+            return this.fail("numero incompleto")
+        }
+        var c = this.s.charAt(this.i)
+        if (c == '0') {
+            this.advance()
+        } else if (c >= '1' && c <= '9') {
+            while (this.i < this.n) {
+                var d = this.s.charAt(this.i)
+                if (d >= '0' && d <= '9') {
+                    this.advance()
+                } else {
+                    break
+                }
+            }
+        } else {
+            return this.fail("numero invalido")
+        }
+        if (this.i < this.n && this.s.charAt(this.i) == '.') {
+            this.advance()
+            if (this.i >= this.n || this.s.charAt(this.i) < '0' || this.s.charAt(this.i) > '9') {
+                return this.fail("fracao de numero invalida")
+            }
+            while (this.i < this.n) {
+                var d2 = this.s.charAt(this.i)
+                if (d2 >= '0' && d2 <= '9') {
+                    this.advance()
+                } else {
+                    break
+                }
+            }
+        }
+        if (this.i < this.n && (this.s.charAt(this.i) == 'e' || this.s.charAt(this.i) == 'E')) {
+            this.advance()
+            if (this.i < this.n && (this.s.charAt(this.i) == '+' || this.s.charAt(this.i) == '-')) {
+                this.advance()
+            }
+            if (this.i >= this.n || this.s.charAt(this.i) < '0' || this.s.charAt(this.i) > '9') {
+                return this.fail("expoente de numero invalido")
+            }
+            while (this.i < this.n) {
+                var d3 = this.s.charAt(this.i)
+                if (d3 >= '0' && d3 <= '9') {
+                    this.advance()
+                } else {
+                    break
+                }
+            }
+        }
+        return true
+    }
+
+    Bool parseArray(Int depth) {
+        if (depth > this.maxDepth) {
+            return this.fail("profundidade maxima excedida (" + String.valueOf(this.maxDepth) + ")")
+        }
+        this.advance() // [
+        this.skipWhitespace()
+        if (this.i < this.n && this.s.charAt(this.i) == ']') {
+            this.advance()
+            return true
+        }
+        while (true) {
+            if (this.i >= this.n) {
+                return this.fail("array nao terminado")
+            }
+            if (this.parseValue(depth + 1) == false) {
+                return false
+            }
+            this.skipWhitespace()
+            if (this.i >= this.n) {
+                return this.fail("array nao terminado")
+            }
+            var c = this.s.charAt(this.i)
+            if (c == ',') {
+                this.advance()
+                this.skipWhitespace()
+                if (this.i < this.n && this.s.charAt(this.i) == ']') {
+                    return this.fail("trailing comma em array")
+                }
+            } else if (c == ']') {
+                this.advance()
+                return true
+            } else {
+                return this.fail("esperado ',' ou ']' em array")
+            }
+        }
+    }
+
+    Bool parseObject(Int depth) {
+        if (depth > this.maxDepth) {
+            return this.fail("profundidade maxima excedida (" + String.valueOf(this.maxDepth) + ")")
+        }
+        this.advance() // {
+        this.skipWhitespace()
+        if (this.i < this.n && this.s.charAt(this.i) == '}') {
+            this.advance()
+            return true
+        }
+        while (true) {
+            if (this.i >= this.n) {
+                return this.fail("objeto nao terminado")
+            }
+            if (this.parseString() == false) {
+                return this.fail("chave string esperada em objeto")
+            }
+            this.skipWhitespace()
+            if (this.i >= this.n || this.s.charAt(this.i) != ':') {
+                return this.fail("esperado ':' em objeto")
+            }
+            this.advance()
+            this.skipWhitespace()
+            if (this.parseValue(depth + 1) == false) {
+                return false
+            }
+            this.skipWhitespace()
+            if (this.i >= this.n) {
+                return this.fail("objeto nao terminado")
+            }
+            var c = this.s.charAt(this.i)
+            if (c == ',') {
+                this.advance()
+                this.skipWhitespace()
+                if (this.i < this.n && this.s.charAt(this.i) == '}') {
+                    return this.fail("trailing comma em objeto")
+                }
+            } else if (c == '}') {
+                this.advance()
+                return true
+            } else {
+                return this.fail("esperado ',' ou '}' em objeto")
+            }
+        }
+    }
+
+    Bool parseValue(Int depth) {
+        this.skipWhitespace()
+        if (this.i >= this.n) {
+            return this.fail("valor ausente")
+        }
+        if (depth > this.maxDepth) {
+            return this.fail("profundidade maxima excedida (" + String.valueOf(this.maxDepth) + ")")
+        }
+        var c = this.s.charAt(this.i)
+        if (c == '{') {
+            return this.parseObject(depth)
+        }
+        if (c == '[') {
+            return this.parseArray(depth)
+        }
+        if (c == '"') {
+            return this.parseString()
+        }
+        if (c == '-' || (c >= '0' && c <= '9')) {
+            return this.parseNumber()
+        }
+        if (c == 't') {
+            return this.expectLiteral("true")
+        }
+        if (c == 'f') {
+            return this.expectLiteral("false")
+        }
+        if (c == 'n') {
+            return this.expectLiteral("null")
+        }
+        return this.fail("valor invalido")
+    }
+
+    Bool validate() {
+        this.skipWhitespace()
+        if (this.i >= this.n) {
+            return this.fail("corpo JSON vazio")
+        }
+        if (this.parseValue(1) == false) {
+            return false
+        }
+        this.skipWhitespace()
+        if (this.i < this.n) {
+            return this.fail("dados apos o valor raiz")
+        }
+        return true
+    }
+}
+
+String jsonValidateError(String body, Int maxBytes, Int maxDepth) {
+    if (body == null) {
+        return "corpo JSON nulo"
+    }
+    if (maxBytes > 0 && body.length() > maxBytes) {
+        return "corpo JSON excede limite (" + String.valueOf(body.length()) + " > " + String.valueOf(maxBytes) + ")"
+    }
+    if (maxDepth <= 0) {
+        maxDepth = 64
+    }
+    var v = JsonValidator(body, maxDepth)
+    if (v.validate() == false) {
+        return v.error
+    }
+    return ""
+}
+
+test "json validator: validos complexos e escapes", "unit" {
+    var ok = "{\"a\": [1, -2.5e+3, true, false, null], \"s\": \"olá \\\"mundo\\\" \\u00e7 \\uD83D\\uDE00\", \"o\": {\"x\": []}}"
+    assert(jsonValidateError(ok, 10000, 64) == "", "json valido aceito")
+    assert(jsonValidateError("[]", 10000, 64) == "", "array raiz")
+    assert(jsonValidateError("\"texto\"", 10000, 64) == "", "string raiz")
+}
+
+test "json validator: malformados e limites", "unit" {
+    assert(jsonValidateError("", 10000, 64).contains("vazio"), "vazio")
+    assert(jsonValidateError("{\"a\":1,}", 10000, 64).contains("trailing comma"), "trailing object")
+    assert(jsonValidateError("[1,]", 10000, 64).contains("trailing comma"), "trailing array")
+    assert(jsonValidateError("{\"a\":\"x}", 10000, 64).contains("nao terminada"), "string aberta")
+    assert(jsonValidateError("{\"a\":\"\\q\"}", 10000, 64).contains("escape invalido"), "escape invalido")
+    assert(jsonValidateError("{\"a\":\"\\u12G4\"}", 10000, 64).contains("unicode invalido"), "unicode invalido")
+    assert(jsonValidateError("{\"a\":01}", 10000, 64).contains("dados apos") || jsonValidateError("{\"a\":01}", 10000, 64).contains("esperado"), "numero com zero inicial")
+    assert(jsonValidateError("[true,false,null]", 10000, 64) == "", "literais")
+    assert(jsonValidateError("[] extra", 10000, 64).contains("dados apos"), "trailing data")
+    assert(jsonValidateError("{\"a\":1}", 4, 64).contains("excede limite"), "limite bytes")
+    var deep = "[[[[[1]]]]]"
+    assert(jsonValidateError(deep, 10000, 3).contains("profundidade"), "limite profundidade")
+}
+
+// ---- JSON estruturado (árvore tipada + schema + limites) ------------------
+// O validador acima garante sintaxe; este parser constrói uma árvore
+// consultável (objetos/arrays/aninhamento/tipos) com limites de bytes,
+// profundidade e quantidade de nós. Não executa nem interpreta o conteúdo.
+
+class JsonNode {
+    String kind
+    String sVal
+    Double nVal
+    Bool bVal
+    Map<String, JsonNode> obj
+    List<JsonNode> arr
+    List<String> keys
+
+    constructor(String kind, String raw) {
+        this.kind = kind
+        this.sVal = raw
+        this.nVal = 0.0
+        this.bVal = false
+        this.obj = mapOf()
+        this.arr = listOf()
+        this.keys = listOf()
+    }
+}
+
+record JsonDocument(Bool ok, String error, JsonNode? root)
+
+class JsonTreeParser {
+    String s
+    Int i
+    Int n
+    Int maxDepth
+    Int maxNodes
+    Int nodes
+    String error
+
+    constructor(String body, Int maxDepth, Int maxNodes) {
+        this.s = body
+        this.i = 0
+        this.n = body.length()
+        this.maxDepth = maxDepth
+        this.maxNodes = maxNodes
+        this.nodes = 0
+        this.error = ""
+    }
+
+    Bool fail(String msg) {
+        if (this.error.length() == 0) {
+            this.error = msg
+        }
+        return false
+    }
+
+    Char cur() {
+        return this.s.charAt(this.i)
+    }
+
+    JsonNode? parseValueNode(Int depth) {
+        if (depth > this.maxDepth) {
+            this.fail("profundidade excedida (max " + String.valueOf(this.maxDepth) + ")")
+            return null
+        }
+        this.nodes = this.nodes + 1
+        if (this.nodes > this.maxNodes) {
+            this.fail("quantidade de nos excedida (max " + String.valueOf(this.maxNodes) + ")")
+            return null
+        }
+        this.i = skipJsonWs(this.s, this.i)
+        if (this.i >= this.n) {
+            this.fail("valor ausente")
+            return null
+        }
+        var c = this.cur()
+        if (c == '{') {
+            return this.parseObjectNode(depth)
+        }
+        if (c == '[') {
+            return this.parseArrayNode(depth)
+        }
+        if (c == '"') {
+            var end = skipJsonString(this.s, this.i)
+            if (end <= this.i || end > this.n) {
+                this.fail("string nao terminada")
+                return null
+            }
+            var strText = decodeJsonString(this.s, this.i + 1)
+            this.i = end
+            var node = JsonNode("string", strText)
+            return node
+        }
+        if (c == 't' || c == 'f') {
+            var raw = "false"
+            var b = false
+            if (c == 't') {
+                raw = "true"
+                b = true
+            }
+            if (this.i + raw.length() > this.n || this.s.substring(this.i, this.i + raw.length()) != raw) {
+                this.fail("literal booleano invalido")
+                return null
+            }
+            this.i = this.i + raw.length()
+            var bn = JsonNode("bool", raw)
+            bn.bVal = b
+            return bn
+        }
+        if (c == 'n') {
+            if (this.i + 4 > this.n || this.s.substring(this.i, this.i + 4) != "null") {
+                this.fail("literal null invalido")
+                return null
+            }
+            this.i = this.i + 4
+            return JsonNode("null", "null")
+        }
+        // número (já validado sintaticamente por jsonValidateError)
+        var start = this.i
+        while (this.i < this.n) {
+            var ch = this.cur()
+            if ((ch >= '0' && ch <= '9') || ch == '-' || ch == '+' || ch == '.' || ch == 'e' || ch == 'E') {
+                this.i = this.i + 1
+            } else {
+                break
+            }
+        }
+        if (this.i <= start) {
+            this.fail("valor invalido")
+            return null
+        }
+        var tok = this.s.substring(start, this.i)
+        var num = JsonNode("number", tok)
+        num.nVal = math.parseDoubleOrDefault(tok, 0.0)
+        return num
+    }
+
+    JsonNode? parseObjectNode(Int depth) {
+        var node = JsonNode("object", "")
+        this.i = this.i + 1
+        this.i = skipJsonWs(this.s, this.i)
+        if (this.i < this.n && this.cur() == '}') {
+            this.i = this.i + 1
+            return node
+        }
+        while (this.i < this.n) {
+            this.i = skipJsonWs(this.s, this.i)
+            if (this.i >= this.n || this.cur() != '"') {
+                this.fail("chave de objeto esperada")
+                return null
+            }
+            var keyEnd = skipJsonString(this.s, this.i)
+            if (keyEnd <= this.i || keyEnd > this.n) {
+                this.fail("chave de objeto nao terminada")
+                return null
+            }
+            var key = decodeJsonString(this.s, this.i + 1)
+            this.i = skipJsonWs(this.s, keyEnd)
+            if (this.i >= this.n || this.cur() != ':') {
+                this.fail("':' esperado apos chave")
+                return null
+            }
+            this.i = this.i + 1
+            var value = this.parseValueNode(depth + 1)
+            if (value == null) {
+                return null
+            }
+            node.keys.add(key)
+            node.obj.put(key, value)
+            this.i = skipJsonWs(this.s, this.i)
+            if (this.i >= this.n) {
+                this.fail("objeto nao fechado")
+                return null
+            }
+            if (this.cur() == ',') {
+                this.i = this.i + 1
+                continue
+            }
+            if (this.cur() == '}') {
+                this.i = this.i + 1
+                return node
+            }
+            this.fail("',' ou '}' esperado no objeto")
+            return null
+        }
+        this.fail("objeto nao fechado")
+        return null
+    }
+
+    JsonNode? parseArrayNode(Int depth) {
+        var node = JsonNode("array", "")
+        this.i = this.i + 1
+        this.i = skipJsonWs(this.s, this.i)
+        if (this.i < this.n && this.cur() == ']') {
+            this.i = this.i + 1
+            return node
+        }
+        while (this.i < this.n) {
+            var item = this.parseValueNode(depth + 1)
+            if (item == null) {
+                return null
+            }
+            node.arr.add(item)
+            this.i = skipJsonWs(this.s, this.i)
+            if (this.i >= this.n) {
+                this.fail("array nao fechado")
+                return null
+            }
+            if (this.cur() == ',') {
+                this.i = this.i + 1
+                continue
+            }
+            if (this.cur() == ']') {
+                this.i = this.i + 1
+                return node
+            }
+            this.fail("',' ou ']' esperado no array")
+            return null
+        }
+        this.fail("array nao fechado")
+        return null
+    }
+
+    JsonDocument parseDocument() {
+        this.i = skipJsonWs(this.s, 0)
+        if (this.i >= this.n) {
+            return JsonDocument(false, "JSON vazio", null)
+        }
+        var root = this.parseValueNode(1)
+        if (root == null) {
+            return JsonDocument(false, this.error, null)
+        }
+        this.i = skipJsonWs(this.s, this.i)
+        if (this.i < this.n) {
+            return JsonDocument(false, "dados apos o valor raiz", null)
+        }
+        return JsonDocument(true, "", root)
+    }
+}
+
+JsonDocument jsonParseDocument(String body, Int maxBytes, Int maxDepth, Int maxNodes) {
+    if (body == null) {
+        return JsonDocument(false, "corpo JSON nulo", null)
+    }
+    if (maxDepth <= 0) {
+        maxDepth = 64
+    }
+    if (maxNodes <= 0) {
+        maxNodes = 20000
+    }
+    var verr = jsonValidateError(body, maxBytes, maxDepth)
+    if (verr.length() > 0) {
+        return JsonDocument(false, verr, null)
+    }
+    var parser = JsonTreeParser(body, maxDepth, maxNodes)
+    return parser.parseDocument()
+}
+
+JsonNode? jsonNodeField(JsonNode? obj, String key) {
+    if (obj == null || obj.kind != "object") {
+        return null
+    }
+    return obj.obj.get(key)
+}
+
+String jsonNodeStringField(JsonNode? obj, String key, String def) {
+    var n = jsonNodeField(obj, key)
+    if (n == null) {
+        return def
+    }
+    if (n.kind == "string" || n.kind == "number" || n.kind == "bool") {
+        return n.sVal
+    }
+    return def
+}
+
+Bool jsonNodeBoolField(JsonNode? obj, String key, Bool def) {
+    var n = jsonNodeField(obj, key)
+    if (n == null || n.kind != "bool") {
+        return def
+    }
+    return n.bVal
+}
+
+Int jsonNodeIntField(JsonNode? obj, String key, Int def) {
+    var n = jsonNodeField(obj, key)
+    if (n == null || n.kind != "number") {
+        return def
+    }
+    return math.parseIntOrDefault(n.sVal, def)
+}
+
+List<JsonNode> jsonNodeArray(JsonNode? node) {
+    if (node == null || node.kind != "array") {
+        return listOf()
+    }
+    return node.arr
+}
+
+List<String> jsonNodeKeys(JsonNode? obj) {
+    if (obj == null || obj.kind != "object") {
+        return listOf()
+    }
+    return obj.keys
+}
+
+// Valida objeto contra schema {campo: "string|number|int|bool|array|object|... opcional"}.
+// Retorna "" quando válido ou uma mensagem de erro segura (sem ecoar conteúdo).
+String jsonSchemaError(JsonNode? obj, Map<String, String> schema, Bool allowUnknown) {
+    if (obj == null || obj.kind != "object") {
+        return "objeto JSON esperado"
+    }
+    var schemaDoc = jsonParseDocument(json.encode(schema), 4096, 8, 512)
+    if (schemaDoc.ok == false || schemaDoc.root == null) {
+        return "schema invalido"
+    }
+    var schemaKeys = schemaDoc.root.keys
+    for (var k in obj.keys) {
+        var declared = false
+        for (var sk in schemaKeys) {
+            if (sk == k) {
+                declared = true
+            }
+        }
+        if (declared == false && allowUnknown == false) {
+            return "campo desconhecido: " + k
+        }
+    }
+    for (var sk in schemaKeys) {
+        var specRaw = schema.get(sk)
+        var spec = ""
+        if (specRaw != null) {
+            spec = specRaw.trim()
+        }
+        var optional = spec.contains("opcional")
+        var expected = spec.replace(" opcional", "").trim()
+        var node = obj.obj.get(sk)
+        if (node == null) {
+            if (optional == false) {
+                return "campo obrigatorio ausente: " + sk
+            }
+            continue
+        }
+        if (expected == "string") {
+            if (node.kind != "string") {
+                return "campo " + sk + " espera string"
+            }
+        } else if (expected == "int") {
+            if (node.kind != "number" || node.sVal.contains(".") || node.sVal.contains("e") || node.sVal.contains("E")) {
+                return "campo " + sk + " espera int"
+            }
+        } else if (expected == "number") {
+            if (node.kind != "number") {
+                return "campo " + sk + " espera number"
+            }
+        } else if (expected == "bool") {
+            if (node.kind != "bool") {
+                return "campo " + sk + " espera bool"
+            }
+        } else if (expected == "array") {
+            if (node.kind != "array") {
+                return "campo " + sk + " espera array"
+            }
+        } else if (expected == "object") {
+            if (node.kind != "object") {
+                return "campo " + sk + " espera object"
+            }
+        }
+    }
+    return ""
+}
+
+test "json estruturado: aninhados, arrays, tipos e schema", "unit" {
+    var raw = "{\"message\":\"olá\",\"count\":3,\"ok\":true,\"meta\":{\"tags\":[\"a\",\"b\"],\"nested\":{\"x\":null}},\"items\":[{\"id\":1},{\"id\":2}]}"
+    var doc = jsonParseDocument(raw, 10000, 16, 1000)
+    assert(doc.ok && doc.root != null, "parse ok")
+    var root = doc.root
+    assert(jsonNodeStringField(root, "message", "") == "olá", "string")
+    assert(jsonNodeIntField(root, "count", 0) == 3, "int")
+    assert(jsonNodeBoolField(root, "ok", false), "bool")
+    var meta = jsonNodeField(root, "meta")
+    assert(jsonNodeArray(jsonNodeField(meta, "tags")).size == 2, "array aninhado")
+    var nested = jsonNodeField(meta, "nested")
+    var xNode = jsonNodeField(nested, "x")
+    assert(xNode != null && xNode.kind == "null", "null aninhado")
+    var items = jsonNodeArray(jsonNodeField(root, "items"))
+    assert(items.size == 2 && jsonNodeIntField(items[1], "id", 0) == 2, "array de objetos")
+    var schema = mapOf("message", "string", "count", "int", "ok", "bool", "items", "array", "meta", "object", "extra", "string opcional")
+    assert(jsonSchemaError(root, schema, false) == "", "schema valido com opcional")
+    assert(jsonSchemaError(root, mapOf("message", "string"), false).contains("desconhecido"), "campo desconhecido bloqueado")
+    assert(jsonSchemaError(root, schema, true) == "", "allowUnknown aceita extra")
+    assert(jsonSchemaError(root, mapOf("message", "int"), true).contains("espera int"), "mensagem segura de tipo")
+    assert(jsonSchemaError(root, mapOf("message", "int"), true).contains("message"), "erro aponta campo")
+    var bad = jsonParseDocument("{\"a\":[1,}", 10000, 16, 1000)
+    assert(bad.ok == false && bad.error.length() > 0, "malformado rejeitado")
+    var tooDeep = jsonParseDocument("{\"a\":{\"b\":{\"c\":1}}}", 10000, 2, 1000)
+    assert(tooDeep.ok == false && tooDeep.error.contains("profundidade"), "limite profundidade")
+    var tooMany = jsonParseDocument("[1,2,3,4,5,6]", 10000, 16, 3)
+    assert(tooMany.ok == false && tooMany.error.contains("nos"), "limite nos")
+}

@@ -11,3 +11,5 @@ build*/
 # Python cache (lab training scripts)
 __pycache__/
 *.pyc
+# Generated synthetic dataset (contains synthetic test tokens; regenerate locally)
+data/security/artifact_review_cases.jsonl

@@ -1,10 +1,7 @@
 package kofmind.tools
 
 
-import kofmind.tools.ToolRegistry
 import kofmind.tools.ToolSpec
-import kofmind.tools.ToolPolicy
-import kofmind.tools.AuditLog
 import kofmind.tools.RepoFs
 
 
@@ -31,17 +28,31 @@ test "guard: execute direto é bloqueado sem permissão", "unit" {
     assert(r2.ok, "list_files é read")
 }
 
-test "guard: grant por categoria libera a operação", "unit" {
+test "guard: grant + aprovacao por operacao libera escrita; delete exige destructive", "unit" {
     var reg = ToolRegistry()
     reg.register(RepoFsTool("/tmp/km-guard2"))
     var pol = ToolPolicy()
     pol.grant("write")
     reg.setGuard(pol, AuditLog("/tmp/km-guard2"), "s2")
-    var r = reg.execute("repofs", mapOf("action", "create_file", "path", "ok.txt", "content", "x"))
-    assert(r.ok, "liberado com grant write")
-    // delete continua exigindo destructive
-    var d = reg.execute("repofs", mapOf("action", "delete_file", "path", "ok.txt", "confirm", "true"))
+    var createParams = mapOf("action", "create_file", "path", "ok.txt", "content", "x")
+    var rNo = reg.execute("repofs", createParams)
+    assert(rNo.ok == false && rNo.error.contains("aprovacao"), "write exige aprovacao")
+    var opCreate = approvalOperationKey("repofs", createParams)
+    pol.requestApprovalForOperation("write", "criar ok.txt", opCreate)
+    pol.approveFirst()
+    var r = reg.execute("repofs", createParams)
+    assert(r.ok, "liberado com grant write + aprovacao da operacao")
+    // delete continua exigindo grant destructive e aprovacao propria
+    var delParams = mapOf("action", "delete_file", "path", "ok.txt", "confirm", "true")
+    var d = reg.execute("repofs", delParams)
     assert(d.ok == false, "delete bloqueado sem destructive")
+    pol.grant("destructive")
+    var d2 = reg.execute("repofs", delParams)
+    assert(d2.ok == false && d2.error.contains("aprovacao"), "delete exige aprovacao")
+    pol.requestApprovalForOperation("destructive", "apagar ok.txt", approvalOperationKey("repofs", delParams))
+    pol.approveFirst()
+    var d3 = reg.execute("repofs", delParams)
+    assert(d3.ok, "delete liberado apos grant+aprovacao")
 }
 
 test "guard: auditoria registra decisão de autorização", "unit" {

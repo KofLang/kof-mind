@@ -1,0 +1,1083 @@
+package kofmind.security
+
+import kof.shell
+
+// Orquestrador da revisão universal de artefatos (passivo).
+// Recebe arquivos/textos já coletados, aplica parsers por formato, Secret
+// Intelligence v4, correlação por projeto, fila de active learning e produz
+// relatório estruturado com rastreabilidade e limitações explícitas.
+
+record SecArtOpenApiScan(
+    List<SecArtifactEndpoint> endpoints,
+    String title,
+    Int pathCount
+)
+
+void secArtScanOpenApi(SecArtifactSink sink, String raw, String format, String file) {
+    sink.addTechnology("OpenAPI/Swagger")
+    var leaves = secArtParseConfig(format, raw)
+    var serverCount = 0
+    for (var kv in leaves) {
+        var p = kv.path.toLowerCase()
+        if ((p.startsWith("servers[") && p.endsWith(".url"))) {
+            serverCount = serverCount + 1
+            secArtAddServiceRefForUrl(sink, kv.value, file, kv.line, "openapi_server")
+        } else if (p == "host" || p == "basePath") {
+            if ((kv.value.length() > 0)) {
+                sink.addRef(SecArtifactRef("service", kv.value, kv.value, file, kv.line, "OpenAPI host/basePath"))
+            }
+        } else if (p.endsWith(".url") && kv.value.toLowerCase().startsWith("http")) {
+            secArtAddServiceRefForUrl(sink, kv.value, file, kv.line, "openapi_url")
+        }
+    }
+    var lines = secArtLines(raw)
+    var lineNo = 0
+    var inPaths = false
+    var pathsIndent = 0
+    var pathsFound = 0
+    var isJsonDoc = format == "json" || format == "jsonc" || (format == "openapi" && raw.trim().startsWith("{"))
+    for (var lineText in lines) {
+        lineNo = lineNo + 1
+        var trimmed = lineText.trim()
+        var indent = secArtLeadingSpaces(lineText)
+        var low = trimmed.toLowerCase()
+        if (isJsonDoc) {
+            // JSON/OpenAPI: procura chaves de path dentro do objeto "paths".
+            if ((inPaths == false && low.startsWith("\"paths\"") && low.contains("\":"))) {
+                inPaths = true
+                pathsIndent = indent
+                continue
+            }
+            if ((inPaths && indent <= pathsIndent && (trimmed == "}" || trimmed == "},"))) {
+                inPaths = false
+                continue
+            }
+            if ((inPaths && trimmed.startsWith("\"/") && trimmed.contains("\":"))) {
+                var q1 = trimmed.indexOf("\"")
+                var q2 = trimmed.indexOf("\"", q1 + 1)
+                if ((q2 > q1)) {
+                    var pth = trimmed.substring(q1 + 1, q2)
+                    if ((secArtEndpointFromValue(pth).length() > 0)) {
+                        sink.addEndpoint(SecArtifactEndpoint("ANY", pth, file, lineNo, "OpenAPI path", "openapi", "", 0.7))
+                        pathsFound = pathsFound + 1
+                    }
+                }
+            }
+        } else {
+            if ((indent == 0 && low == "paths:")) {
+                inPaths = true
+                continue
+            }
+            if ((inPaths && indent == 0 && low.length() > 0 && low.endsWith(":") == false)) {
+                inPaths = false
+            }
+            if ((inPaths && trimmed.startsWith("/") && trimmed.endsWith(":"))) {
+                var pth2 = trimmed.substring(0, trimmed.length() - 1).trim()
+                if ((secArtEndpointFromValue(pth2).length() > 0)) {
+                    sink.addEndpoint(SecArtifactEndpoint("ANY", pth2, file, lineNo, "OpenAPI path", "openapi", "", 0.7))
+                    pathsFound = pathsFound + 1
+                }
+            } else if (inPaths && indent >= 4 && (trimmed == "get:" || trimmed == "post:" || trimmed == "put:" || trimmed == "patch:" || trimmed == "delete:" || trimmed == "options:" || trimmed == "head:")) {
+                // método registrado apenas como referência; endpoint fica ANY
+                sink.addRef(SecArtifactRef("openapi_method", trimmed.substring(0, trimmed.length() - 1).toUpperCase(), "", file, lineNo, "OpenAPI operation"))
+            }
+        }
+    }
+    for (var ep in sink.endpoints) {
+        if ((ep.file == file && ep.sourceKind == "openapi" && ep.path.length() > 0)) {
+            sink.addRef(SecArtifactRef("openapi_endpoint", ep.method + " " + ep.path, "", file, ep.line, ep.evidence))
+        }
+    }
+    if ((pathsFound > 0)) {
+        sink.addIndicator(secArtIndicator("api_spec_exposed", "Especificação OpenAPI/Swagger define endpoints", file,
+            file + ":paths", "paths=" + String.valueOf(pathsFound) + "; servers=" + String.valueOf(serverCount),
+            "Especificação de API descreve superfície de endpoints; revisar autenticação/autorização por operação e exposição pública da spec.",
+            "Documento OpenAPI/Swagger parseado com " + String.valueOf(pathsFound) + " path(s).",
+            "Pode revelar endpoints internos/administrativos e contratos; auxilia revisão de acesso e validação.",
+            "Documentação pública intencional de API; confirmar se endpoints administrativos exigem autorização.",
+            "OpenAPI com " + String.valueOf(pathsFound) + " path(s) e " + String.valueOf(serverCount) + " server(s).",
+            "Controles reais de autenticação/autorização por endpoint não observados.",
+            "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.25, 0.8))
+    }
+}
+
+void secArtScanGraphqlSchema(SecArtifactSink sink, String raw, String file) {
+    sink.addTechnology("GraphQL")
+    var lines = secArtLines(raw)
+    var lineNo = 0
+    var typeCount = 0
+    var queryCount = 0
+    var mutationCount = 0
+    var fields = 0
+    var inType = false
+    for (var lineText in lines) {
+        lineNo = lineNo + 1
+        var t = secArtStripHashComment(lineText).trim()
+        if ((t.length() == 0)) {
+            continue
+        }
+        var low = t.toLowerCase()
+        if ((low.startsWith("type ") || low.startsWith("input ") || low.startsWith("interface ") || low.startsWith("enum ") || low.startsWith("scalar ") || low.startsWith("union "))) {
+            typeCount = typeCount + 1
+            if ((low.contains("query"))) {
+                queryCount = queryCount + 1
+            }
+            if ((low.contains("mutation"))) {
+                mutationCount = mutationCount + 1
+            }
+            inType = t.endsWith("{")
+            continue
+        }
+        if ((inType && t == "}")) {
+            inType = false
+            continue
+        }
+        if ((inType && t.contains("("))) {
+            fields = fields + 1
+        } else if (inType && t.length() > 0 && t.startsWith("#") == false) {
+            fields = fields + 1
+        }
+    }
+    sink.addIndicator(secArtIndicator("graphql_schema_surface", "Schema GraphQL expõe tipos/operações", file,
+        file + ":linha 1", "types=" + String.valueOf(typeCount) + ", queryTypes=" + String.valueOf(queryCount)
+            + ", mutationTypes=" + String.valueOf(mutationCount) + ", campos~" + String.valueOf(fields),
+        "Schema GraphQL descreve queries/mutations/tipos; revisar campos sensíveis, introspecção, limites de profundidade/custo e autorização por campo.",
+        "Schema GraphQL parseado por tipos/campos.", "Reconhecimento de superfície e abuso de operações se sem limites/autorização.",
+        "Schema público de API GraphQL intencional; confirmar controles de execução e autorização.",
+        "Schema com " + String.valueOf(typeCount) + " tipo(s).", "Endpoint real, autenticação e limites de execução não observados.",
+        "P3", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.28, 0.8))
+}
+
+void secArtScanHar(SecArtifactSink sink, String raw, String file) {
+    var jp = SecArtJsonParser(raw)
+    var leaves = jp.parse()
+    if ((jp.ok() == false)) {
+        sink.addLimitation(file + ": HAR JSON parcial/inválido (" + jp.error + ")")
+    }
+    for (var kv in leaves) {
+        var p = kv.path
+        if ((p.endsWith(".request.url"))) {
+            var prefix = p.substring(0, p.length() - 12)
+            var method = "ANY"
+            for (var m in leaves) {
+                if ((m.path == prefix + ".request.method")) {
+                    method = m.value.toUpperCase()
+                }
+            }
+            var path = secArtEndpointFromValue(kv.value)
+            if ((path.length() > 0)) {
+                sink.addEndpoint(SecArtifactEndpoint(method, path, file, kv.line, secArtRedactEvidence(secArtSafeUrl(kv.value), 200), "har", "", 0.65))
+            }
+            secArtAddServiceRefForUrl(sink, kv.value, file, kv.line, "HAR request.url")
+        } else if (p.endsWith(".response.status")) {
+            // status pode ser observação de resposta; não cria finding
+        } else if (p.endsWith(".name")) {
+            var nm = kv.value.toLowerCase()
+            if ((nm == "authorization" || nm == "proxy-authorization" || nm == "cookie" || nm == "set-cookie" || nm == "x-api-key" || nm == "api-key")) {
+                var valPath = p.substring(0, p.length() - 5) + ".value"
+                var valText = secArtGetLeaf(leaves, valPath)
+                if ((valText.length() > 0)) {
+                    var redacted = ""
+                    if ((nm == "authorization")) {
+                        redacted = "[header de autorização redigido]"
+                    } else if (nm == "cookie" || nm == "set-cookie") {
+                        redacted = "[cookie redigido]"
+                    } else {
+                        redacted = "[valor redigido]"
+                    }
+                    sink.addIndicator(secArtIndicator("sensitive_har_header", "HAR contém cabeçalho sensível: " + kv.value,
+                        file, file + ":" + valPath, secSanitizeText(kv.value, 60) + ": " + redacted,
+                        "Cabeçalho sensível capturado em HAR; revisar se tokens/cookies reais foram expostos em arquivo/log de coleta.",
+                        "Header de autenticação/sessão presente no HAR.", "Vazamento de sessão/credencial se o HAR for compartilhado ou versionado.",
+                        "HAR de laboratório com tokens sintéticos/expostos intencionalmente; confirmar.",
+                        "Header sensível em " + valPath + ".", "Valor redigido; validade/origem não verificadas.",
+                        "P2", "HYPOTHESIS", "HYPOTHESIS", 0.5, 0.85))
+                    if ((nm == "authorization")) {
+                        var tok = secSecretV4StripBearer(valText)
+                        var k = secSecretV4KindForToken(tok)
+                        if ((k.length() > 0)) {
+                            secArtAddStructuredSecret(sink, k, tok, file, file + ":" + valPath + " (HAR header)", kv.line, kv.value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    sink.addTechnology("HAR")
+}
+
+void secArtScanHttpMessage(SecArtifactSink sink, String raw, String file) {
+    sink.addTechnology("HTTP")
+    var lines = secArtLines(raw)
+    var lineNo = 0
+    var first = true
+    for (var lineText in lines) {
+        lineNo = lineNo + 1
+        var t = lineText.trim()
+        if ((t.length() == 0)) {
+            continue
+        }
+        if ((lineText.startsWith(" ") || lineText.startsWith("\t"))) {
+            continue
+        }
+        if ((lineText.startsWith("HTTP/"))) {
+            continue
+        }
+        if ((first)) {
+            first = false
+            var parts = t.split(" ")
+            if ((parts.length >= 2)) {
+                var method = parts[0].toUpperCase()
+                var target = parts[1]
+                var path = secArtEndpointFromValue(target)
+                if ((path.length() > 0)) {
+                    sink.addEndpoint(SecArtifactEndpoint(method, path, file, lineNo, secArtRedactEvidence(t, 200), "http_request_line", "", 0.7))
+                }
+                if ((target.toLowerCase().startsWith("http://") || target.toLowerCase().startsWith("https://"))) {
+                    secArtAddServiceRefForUrl(sink, target, file, lineNo, "HTTP request target")
+                }
+            }
+        } else {
+            var colon = lineText.indexOf(":")
+            if ((colon > 0)) {
+                var hname = lineText.substring(0, colon).trim().toLowerCase()
+                var hval = lineText.substring(colon + 1).trim()
+                if ((hname == "host")) {
+                    sink.addRef(SecArtifactRef("service", hval, "http://" + hval, file, lineNo, "Host header"))
+                    if ((secArtInternalHost(hval))) {
+                        secArtAddServiceRefForUrl(sink, "http://" + hval, file, lineNo, "HTTP Host header")
+                    }
+                } else if (hname == "authorization" || hname == "x-api-key" || hname == "api-key" || hname == "cookie" || hname == "set-cookie") {
+                    if ((hval.length() > 0)) {
+                        sink.addIndicator(secArtIndicator("sensitive_http_header", "Cabeçalho HTTP sensível em mensagem",
+                            file, file + ":linha " + String.valueOf(lineNo), hname + ": [valor redigido]",
+                            "Mensagem HTTP contém credencial/sessão; revisar se tokens reais foram capturados.",
+                            "Header sensível presente na mensagem HTTP.",
+                            "Vazamento de credencial/sessão se o arquivo for compartilhado.",
+                            "Mensagem de laboratório com token sintético.", "Header " + hname + " em HTTP.",
+                            "Valor redigido; validade/origem não verificadas.", "P2", "OBSERVATION", "LEGITIMATE_OBSERVATION", 0.4, 0.8))
+                        if ((hname == "authorization" || hname == "x-api-key" || hname == "api-key")) {
+                            var tok = hval
+                            if ((hname == "authorization")) {
+                                tok = secSecretV4StripBearer(hval)
+                            }
+                            var k = secSecretV4KindForToken(tok)
+                            if ((k.length() == 0 && hname != "authorization" && tok.length() >= 6)) {
+                                k = "generic_secret"
+                            }
+                            if ((k.length() > 0)) {
+                                secArtAddStructuredSecret(sink, k, tok, file, file + ":linha " + String.valueOf(lineNo) + " (" + hname + ")", lineNo, hname)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    secArtScanUrlsInText(sink, raw, file, 1, "http_text_url")
+}
+
+void secArtScanGenericText(SecArtifactSink sink, String raw, String file, String format) {
+    sink.addTechnology(format.toUpperCase())
+    var lines = secArtLines(raw)
+    var lineNo = 0
+    for (var lineText in lines) {
+        lineNo = lineNo + 1
+        // Instruções suspeitas em documentação/comentários/logs
+        secArtScanUntrustedText(sink, lineText, file, lineNo, format)
+        if ((lineNo > 500)) {
+            sink.addLimitation(file + ": varredura textual limitada às primeiras 500 linhas")
+            break
+        }
+    }
+    secArtScanUrlsInText(sink, raw, file, 1, format + "_url")
+}
+
+SecurityStructuredFinding secArtIndicatorToStructured(SecArtifactIndicator ind) {
+    var confLabel = "low"
+    if ((ind.analysisConfidence >= 0.8)) {
+        confLabel = "high"
+    } else if (ind.analysisConfidence >= 0.6) {
+        confLabel = "medium"
+    }
+    var status = "HYPOTHESIS"
+    if ((ind.status == "OBSERVATION")) {
+        status = "OBSERVATION"
+    } else if (ind.status == "INSUFFICIENT_EVIDENCE") {
+        status = "INSUFFICIENT_EVIDENCE"
+    }
+    var desc = ind.rationale + " Evidência redigida: " + ind.evidence
+    if ((ind.favorableEvidence.length() > 0)) {
+        desc = desc + " Evidência favorável: " + ind.favorableEvidence
+    }
+    if ((ind.contraryEvidence.length() > 0)) {
+        desc = desc + " Evidência contrária/limitação: " + ind.contraryEvidence
+    }
+    return SecurityStructuredFinding(ind.id, ind.category, ind.title, ind.file,
+        "artifact-review:" + ind.location, desc, ind.hypothesis, ind.potentialImpact,
+        confLabel, ind.missingInfo, ind.manualValidation, ind.recommendedTools,
+        ind.suggestedSyntax, ind.priority, status)
+}
+
+List<SecArtifactActiveCase> secArtSelectActiveLearning(SecArtifactSink sink) {
+    var out: List<SecArtifactActiveCase> = listOf()
+    for (var ind in sink.indicators) {
+        var reason = ""
+        if ((ind.status == "INSUFFICIENT_EVIDENCE" || ind.evidenceState == "INSUFFICIENT_EVIDENCE")) {
+            reason = "evidência insuficiente/baixa confiança"
+        } else if (ind.likelihood < 0.45 || ind.analysisConfidence < 0.65) {
+            reason = "confiança/likelihood baixa para decisão"
+        } else if (ind.benignAlternative.length() > 0 && ind.contraryEvidence.length() > 0 && ind.likelihood < 0.7) {
+            reason = "explicação benigna alternativa relevante"
+        } else if (ind.status == "HYPOTHESIS" && ind.evidenceState == "HYPOTHESIS") {
+            reason = "hipótese requer validação/contexto"
+        }
+        if ((reason.length() > 0)) {
+            out.add(SecArtifactActiveCase(ind.id, ind.file, ind.category, reason, ind.status,
+                ind.likelihood, ind.analysisConfidence, ind.priority))
+        }
+    }
+    for (var p in sink.profiles) {
+        if ((p.status == "PARTIAL" || p.status == "SKIPPED" || p.status == "UNSUPPORTED")) {
+            out.add(SecArtifactActiveCase("file-" + crypto.sha256(p.name).substring(0, 8), p.name, "coverage",
+                "arquivo " + p.status + ": " + p.limitation, "INSUFFICIENT_EVIDENCE", 0.0, 0.5, "P3"))
+        }
+    }
+    return out
+}
+
+// ---- Serialização ----
+
+String secArtProfileJson(SecArtifactProfile p) {
+    return "{\"name\":\"" + secJsonEscape(p.name) + "\",\"format\":\"" + secJsonEscape(p.format)
+        + "\",\"language\":\"" + secJsonEscape(p.language) + "\",\"bytes\":" + String.valueOf(p.bytes)
+        + ",\"lines\":" + String.valueOf(p.lines) + ",\"status\":\"" + secJsonEscape(p.status)
+        + "\",\"truncated\":" + secBool(p.truncated) + ",\"parsed\":" + secBool(p.parsed)
+        + ",\"limitation\":\"" + secJsonEscape(p.limitation) + "\",\"sha256\":\"" + secJsonEscape(p.sha256)
+        + "\",\"technologies\":\"" + secJsonEscape(p.technologies) + "\",\"declared_kind\":\""
+        + secJsonEscape(p.declaredKind) + "\",\"total_bytes\":" + String.valueOf(p.totalBytes)
+        + ",\"bytes_examined\":" + String.valueOf(p.bytes) + "}"
+}
+
+String secArtEndpointJson(SecArtifactEndpoint e) {
+    return "{\"method\":\"" + secJsonEscape(e.method) + "\",\"path\":\"" + secJsonEscape(e.path)
+        + "\",\"file\":\"" + secJsonEscape(e.file) + "\",\"line\":" + String.valueOf(e.line)
+        + ",\"evidence\":\"" + secJsonEscape(e.evidence) + "\",\"source_kind\":\"" + secJsonEscape(e.sourceKind)
+        + "\",\"parameters\":\"" + secJsonEscape(e.parameters) + "\",\"confidence\":" + String.valueOf(math.roundTo(e.confidence, 3)) + "}"
+}
+
+String secArtIndicatorJson(SecArtifactIndicator i) {
+    return "{\"id\":\"" + secJsonEscape(i.id) + "\",\"category\":\"" + secJsonEscape(i.category)
+        + "\",\"title\":\"" + secJsonEscape(i.title) + "\",\"file\":\"" + secJsonEscape(i.file)
+        + "\",\"location\":\"" + secJsonEscape(i.location) + "\",\"evidence\":\"" + secJsonEscape(i.evidence)
+        + "\",\"favorable_evidence\":\"" + secJsonEscape(i.favorableEvidence) + "\",\"contrary_evidence\":\""
+        + secJsonEscape(i.contraryEvidence) + "\",\"hypothesis\":\"" + secJsonEscape(i.hypothesis)
+        + "\",\"rationale\":\"" + secJsonEscape(i.rationale) + "\",\"potential_impact\":\"" + secJsonEscape(i.potentialImpact)
+        + "\",\"benign_alternative\":\"" + secJsonEscape(i.benignAlternative) + "\",\"missing_info\":\"" + secJsonEscape(i.missingInfo)
+        + "\",\"manual_validation\":\"" + secJsonEscape(i.manualValidation) + "\",\"recommended_tools\":\""
+        + secJsonEscape(i.recommendedTools) + "\",\"suggested_syntax\":\"" + secJsonEscape(i.suggestedSyntax)
+        + "\",\"priority\":\"" + secJsonEscape(i.priority) + "\",\"status\":\"" + secJsonEscape(i.status)
+        + "\",\"evidence_state\":\"" + secJsonEscape(i.evidenceState) + "\",\"likelihood\":" + String.valueOf(math.roundTo(i.likelihood, 3))
+        + ",\"analysis_confidence\":" + String.valueOf(math.roundTo(i.analysisConfidence, 3)) + "}"
+}
+
+String secArtCorrelationJson(SecArtifactCorrelation c) {
+    return "{\"id\":\"" + secJsonEscape(c.id) + "\",\"relation\":\"" + secJsonEscape(c.relation)
+        + "\",\"source_type\":\"" + secJsonEscape(c.sourceType) + "\",\"source_name\":\"" + secJsonEscape(c.sourceName)
+        + "\",\"source_file\":\"" + secJsonEscape(c.sourceFile) + "\",\"target_type\":\"" + secJsonEscape(c.targetType)
+        + "\",\"target_name\":\"" + secJsonEscape(c.targetName) + "\",\"target_file\":\"" + secJsonEscape(c.targetFile)
+        + "\",\"evidence\":\"" + secJsonEscape(c.evidence) + "\",\"rationale\":\"" + secJsonEscape(c.rationale)
+        + "\",\"confidence\":" + String.valueOf(math.roundTo(c.confidence, 3)) + ",\"status\":\"" + secJsonEscape(c.status) + "\"}"
+}
+
+String secArtDependencyJson(SecArtifactDependency d) {
+    return "{\"name\":\"" + secJsonEscape(d.name) + "\",\"version\":\"" + secJsonEscape(d.version)
+        + "\",\"constraint\":\"" + secJsonEscape(d.constraint) + "\",\"manifest\":\"" + secJsonEscape(d.manifestFile)
+        + "\",\"kind\":\"" + secJsonEscape(d.kind) + "\",\"source_kind\":\"" + secJsonEscape(d.sourceKind) + "\"}"
+}
+
+String secArtRefJson(SecArtifactRef r) {
+    return "{\"kind\":\"" + secJsonEscape(r.kind) + "\",\"name\":\"" + secJsonEscape(r.name)
+        + "\",\"value\":\"" + secJsonEscape(r.value) + "\",\"file\":\"" + secJsonEscape(r.file)
+        + "\",\"line\":" + String.valueOf(r.line) + ",\"evidence\":\"" + secJsonEscape(r.evidence) + "\"}"
+}
+
+String secArtActiveJson(SecArtifactActiveCase a) {
+    return "{\"id\":\"" + secJsonEscape(a.id) + "\",\"file\":\"" + secJsonEscape(a.file)
+        + "\",\"category\":\"" + secJsonEscape(a.category) + "\",\"reason\":\"" + secJsonEscape(a.reason)
+        + "\",\"status\":\"" + secJsonEscape(a.status) + "\",\"likelihood\":" + String.valueOf(math.roundTo(a.likelihood, 3))
+        + ",\"analysis_confidence\":" + String.valueOf(math.roundTo(a.analysisConfidence, 3))
+        + ",\"priority\":\"" + secJsonEscape(a.priority) + "\"}"
+}
+
+String secArtReviewJson(SecArtifactReviewResult r) {
+    var out = "{\"ok\":true,\"project_id\":\"" + secJsonEscape(r.projectId) + "\",\"review_id\":\""
+        + secJsonEscape(r.reviewId) + "\",\"timestamp\":\"" + secJsonEscape(r.timestamp) + "\",\"summary\":\""
+        + secJsonEscape(r.summary) + "\",\"profiles\":["
+    var i = 0
+    while ((i < r.profiles.size())) {
+        if (i > 0) { out += "," }
+        out += secArtProfileJson(r.profiles[i])
+        i = i + 1
+    }
+    out += "],\"endpoints\":["
+    i = 0
+    while ((i < r.endpoints.size())) {
+        if (i > 0) { out += "," }
+        out += secArtEndpointJson(r.endpoints[i])
+        i = i + 1
+    }
+    out += "],\"secrets\":["
+    i = 0
+    while ((i < r.secrets.size())) {
+        if (i > 0) { out += "," }
+        out += secSecretFindingJson(r.secrets[i])
+        i = i + 1
+    }
+    out += "],\"indicators\":["
+    i = 0
+    while ((i < r.indicators.size())) {
+        if (i > 0) { out += "," }
+        out += secArtIndicatorJson(r.indicators[i])
+        i = i + 1
+    }
+    out += "],\"structured_findings\":" + secStructuredFindingsJson(r.structured)
+        + ",\"correlations\":["
+    i = 0
+    while ((i < r.correlations.size())) {
+        if (i > 0) { out += "," }
+        out += secArtCorrelationJson(r.correlations[i])
+        i = i + 1
+    }
+    out += "],\"dependencies\":["
+    i = 0
+    while ((i < r.dependencies.size())) {
+        if (i > 0) { out += "," }
+        out += secArtDependencyJson(r.dependencies[i])
+        i = i + 1
+    }
+    out += "],\"references\":["
+    i = 0
+    while ((i < r.references.size())) {
+        if (i > 0) { out += "," }
+        out += secArtRefJson(r.references[i])
+        i = i + 1
+    }
+    out += "],\"technologies\":" + secJsonList(r.technologies)
+        + ",\"citations\":" + secJsonList(r.citations)
+        + ",\"coverage\":{\"input_count\":" + String.valueOf(r.coverage.inputCount)
+        + ",\"analyzed_count\":" + String.valueOf(r.coverage.analyzedCount)
+        + ",\"partial_count\":" + String.valueOf(r.coverage.partialCount)
+        + ",\"skipped_count\":" + String.valueOf(r.coverage.skippedCount)
+        + ",\"limited\":" + secBool(r.coverage.limited)
+        + ",\"coverage_ratio\":" + String.valueOf(math.roundTo(r.coverage.coverageRatio, 4))
+        + ",\"limitations\":" + secJsonList(r.coverage.limitations) + "}"
+        + ",\"limitations\":" + secJsonList(r.limitations)
+        + ",\"active_learning\":["
+    i = 0
+    while ((i < r.activeQueue.size())) {
+        if (i > 0) { out += "," }
+        out += secArtActiveJson(r.activeQueue[i])
+        i = i + 1
+    }
+    out += "],\"graph\":{\"nodes\":["
+    i = 0
+    while ((i < r.graphNodes.size())) {
+        if (i > 0) { out += "," }
+        var n = r.graphNodes[i]
+        out += "{\"id\":\"" + secJsonEscape(n.id) + "\",\"type\":\"" + secJsonEscape(n.nodeType) + "\",\"name\":\""
+            + secJsonEscape(n.name) + "\",\"file\":\"" + secJsonEscape(n.file) + "\",\"evidence\":\""
+            + secJsonEscape(n.evidence) + "\",\"confidence\":" + String.valueOf(math.roundTo(n.confidence, 3)) + "}"
+        i = i + 1
+    }
+    out += "],\"edges\":["
+    i = 0
+    while ((i < r.graphEdges.size())) {
+        if (i > 0) { out += "," }
+        var e = r.graphEdges[i]
+        out += "{\"id\":\"" + secJsonEscape(e.id) + "\",\"relation\":\"" + secJsonEscape(e.relation) + "\",\"source\":\""
+            + secJsonEscape(e.sourceId) + "\",\"target\":\"" + secJsonEscape(e.targetId) + "\",\"source_file\":\""
+            + secJsonEscape(e.sourceFile) + "\",\"target_file\":\"" + secJsonEscape(e.targetFile) + "\",\"evidence\":\""
+            + secJsonEscape(e.evidence) + "\",\"rationale\":\"" + secJsonEscape(e.rationale) + "\",\"confidence\":"
+            + String.valueOf(math.roundTo(e.confidence, 3)) + "}"
+        i = i + 1
+    }
+    out += "]},\"report\":\"" + secJsonEscape(r.markdown) + "\"}"
+    return out
+}
+
+String secArtReviewMarkdown(SecArtifactReviewResult r) {
+    var out = "# Revisão de Artefatos — Kof-Mind\n\n"
+    out += "## 1. Resumo da análise\n\n"
+    out += "- Projeto: `" + r.projectId + "`\n"
+    out += "- Review ID: `" + r.reviewId + "` em `" + r.timestamp + "`\n"
+    out += "- Resumo: " + r.summary + "\n"
+    out += "- Natureza: revisão passiva de dados já coletados; nenhum artefato foi executado e nenhum achado foi confirmado automaticamente.\n\n"
+    out += "## 2. Arquivos efetivamente analisados\n\n"
+    if ((r.profiles.size() == 0)) {
+        out += "- Nenhum arquivo recebido.\n\n"
+    } else {
+        out += "| Arquivo | Formato/linguagem | Bytes examinados / total | Linhas | Status | SHA-256 | Observação |\n|---|---|---:|---:|---|---|---|\n"
+        for (var p in r.profiles) {
+            out += "| `" + secSanitizeText(p.name, 100) + "` | " + p.format + "/" + p.language + " | "
+                + String.valueOf(p.bytes) + " / " + String.valueOf(p.totalBytes) + " | " + String.valueOf(p.lines) + " | **" + p.status + "** | `"
+                + p.sha256.substring(0, 16) + "` | " + secSanitizeText(p.limitation, 160) + " |\n"
+        }
+        out += "\n"
+    }
+    out += "## 3. Cobertura e limitações\n\n"
+    out += "- Entrada: " + String.valueOf(r.coverage.inputCount) + "; analisados: " + String.valueOf(r.coverage.analyzedCount)
+        + "; parciais: " + String.valueOf(r.coverage.partialCount) + "; ignorados/não suportados: " + String.valueOf(r.coverage.skippedCount)
+        + "; cobertura: " + String.valueOf(math.roundTo(r.coverage.coverageRatio * 100.0, 1)) + "%"
+        + "; limitado=" + secBool(r.coverage.limited) + ".\n"
+    if ((r.limitations.size() == 0)) {
+        out += "- Nenhuma limitação de cobertura registrada para os arquivos recebidos.\n"
+    } else {
+        for (var lim in r.limitations) {
+            out += "- " + lim + "\n"
+        }
+    }
+    out += "\n## 4. Tecnologias identificadas\n\n"
+    if ((r.technologies.size() == 0)) {
+        out += "- Nenhuma tecnologia específica identificada.\n"
+    } else {
+        out += "- " + secJoin(r.technologies, ", ") + "\n"
+    }
+    out += "\n## 5. Endpoints encontrados\n\n"
+    if ((r.endpoints.size() == 0)) {
+        out += "- Nenhum endpoint/path extraído dos artefatos.\n"
+    } else {
+        out += "| Método | Path | Origem | Fonte | Evidência redigida | Confiança |\n|---|---|---|---|---|---:|\n"
+        for (var ep in r.endpoints) {
+            out += "| " + ep.method + " | `" + secSanitizeText(ep.path, 140) + "` | " + secSanitizeText(ep.sourceKind, 40)
+                + " | `" + secSanitizeText(ep.file, 100) + ":" + String.valueOf(ep.line) + "` | "
+                + secSanitizeText(ep.evidence, 140) + " | " + String.valueOf(math.roundTo(ep.confidence, 2)) + " |\n"
+        }
+        out += "\n"
+    }
+    out += "## 6. Segredos candidatos\n\n"
+    if ((r.secrets.size() == 0)) {
+        out += "- Nenhum candidato a segredo (material público/placeholders/referências de ambiente ignorados quando aplicável).\n"
+    } else {
+        for (var s in r.secrets) {
+            out += "- **[" + s.priority + "] " + s.title + "** (`" + s.kind + "`, " + s.status + ", validated=false)\n"
+            out += "  - Local: `" + secSanitizeText(s.location, 180) + "`\n"
+            out += "  - Evidência redigida: " + secSanitizeText(s.evidenceRedacted, 180) + "\n"
+            out += "  - Descrição: " + secSanitizeText(s.description, 300) + "\n"
+            out += "  - Validação manual: " + secSanitizeText(s.manualValidation, 260) + "\n"
+        }
+    }
+    out += "\n## 7. Indicadores de vulnerabilidade/exposição\n\n"
+    if ((r.indicators.size() == 0)) {
+        out += "- Nenhum indicador levantado.\n"
+    } else {
+        for (var ind in r.indicators) {
+            out += "- **[" + ind.priority + "/" + ind.status + "] " + ind.title + "** (`" + ind.category + "`)\n"
+            out += "  - Local: `" + secSanitizeText(ind.file, 100) + "` — " + secSanitizeText(ind.location, 160) + "\n"
+            out += "  - Evidência redigida: " + ind.evidence + "\n"
+            out += "  - Raciocínio: " + ind.rationale + "\n"
+        }
+    }
+    out += "\n## 8. Hipóteses estruturadas\n\n"
+    if ((r.structured.size() == 0)) {
+        out += "- Nenhuma hipótese estruturada gerada.\n"
+    } else {
+        for (var sf in r.structured) {
+            out += "- **[" + sf.priority + "] " + sf.id + " — " + sf.title + "** (`" + sf.category + "`, status=" + sf.status + ")\n"
+            out += "  - Ativo/origem: `" + secSanitizeText(sf.asset, 100) + "` / " + secSanitizeText(sf.evidenceOrigin, 160) + "\n"
+            out += "  - Hipótese: " + sf.hypothesis + "\n"
+            out += "  - Impacto potencial: " + sf.potentialImpact + "\n"
+            out += "  - Confiança: " + sf.confidence + " | Informação faltante: " + sf.missingInfo + "\n"
+            out += "  - Validação manual: " + sf.manualValidation + " | Ferramentas: " + sf.recommendedTools + " | Sintaxe sugerida: " + sf.suggestedSyntax + "\n"
+        }
+    }
+    out += "\n## 9. Correlações entre arquivos\n\n"
+    if ((r.correlations.size() == 0)) {
+        out += "- Nenhuma correlação entre artefatos com evidência suficiente (endpoint/env/serviço/script/source map compartilhados).\n"
+    } else {
+        for (var c in r.correlations) {
+            out += "- **" + c.relation + "** (" + c.status + ", confiança=" + String.valueOf(math.roundTo(c.confidence, 2)) + ")\n"
+            out += "  - " + c.sourceType + " `" + secSanitizeText(c.sourceName, 120) + "` (`" + secSanitizeText(c.sourceFile, 90)
+                + "`) → " + c.targetType + " `" + secSanitizeText(c.targetName, 140) + "` (`" + secSanitizeText(c.targetFile, 90) + "`)\n"
+            out += "  - Evidência: " + c.evidence + "\n"
+            out += "  - Racional: " + c.rationale + "\n"
+        }
+    }
+    out += "\n## 10. Evidências favoráveis e contrárias\n\n"
+    if ((r.indicators.size() == 0)) {
+        out += "- Sem indicadores para contrastar.\n"
+    } else {
+        for (var ind2 in r.indicators) {
+            out += "- **" + ind2.title + "** (`" + ind2.id + "`)\n"
+            out += "  - Favorável: " + ind2.favorableEvidence + "\n"
+            out += "  - Contrária/limitação: " + (if (ind2.contraryEvidence.length() > 0) { ind2.contraryEvidence } else { "não registrada" }) + "\n"
+        }
+    }
+    out += "\n## 11. Probabilidades e confiança\n\n"
+    out += "As estimativas abaixo são heurísticas determinísticas e **não calibradas por classe** para artefatos; confiança da análise (qualidade/força da evidência) e likelihood da hipótese são dimensões separadas.\n\n"
+    if ((r.indicators.size() == 0)) {
+        out += "- Sem indicadores.\n"
+    } else {
+        out += "| ID | Categoria | Likelihood | Confiança da análise | Prioridade | Status |\n|---|---|---:|---:|---|---|\n"
+        for (var ind3 in r.indicators) {
+            out += "| `" + ind3.id + "` | " + ind3.category + " | " + String.valueOf(math.roundTo(ind3.likelihood, 2))
+                + " | " + String.valueOf(math.roundTo(ind3.analysisConfidence, 2)) + " | " + ind3.priority + " | " + ind3.status + " |\n"
+        }
+        out += "\n"
+    }
+    out += "## 12. Impacto potencial\n\n"
+    if ((r.indicators.size() == 0)) {
+        out += "- Sem impacto específico derivado.\n"
+    } else {
+        for (var ind4 in r.indicators) {
+            out += "- **" + ind4.title + "**: " + ind4.potentialImpact + "\n"
+        }
+    }
+    out += "\n## 13. Falsos positivos possíveis\n\n"
+    if ((r.indicators.size() == 0)) {
+        out += "- Nenhum indicador para avaliar explicações benignas.\n"
+    } else {
+        for (var ind5 in r.indicators) {
+            out += "- **" + ind5.title + "**: " + ind5.benignAlternative + "\n"
+        }
+    }
+    out += "\n## 14. Validações manuais recomendadas\n\n"
+    if ((r.indicators.size() == 0 && r.secrets.size() == 0)) {
+        out += "- Revisar manualmente os artefatos e confirmar se o inventário está completo.\n"
+    }
+    for (var ind6 in r.indicators) {
+        out += "- **" + ind6.title + "** (`" + ind6.file + "`): " + ind6.manualValidation
+            + " | ferramentas: " + ind6.recommendedTools + " | sintaxe sugerida: " + ind6.suggestedSyntax + "\n"
+    }
+    for (var s2 in r.secrets) {
+        out += "- **Segredo candidato** (`" + s2.kind + "` em `" + secSanitizeText(s2.location, 120) + "`): "
+            + s2.manualValidation + "\n"
+    }
+    if ((r.activeQueue.size() > 0)) {
+        out += "\n### Fila de active learning / revisão humana prioritária\n\n"
+        for (var a in r.activeQueue) {
+            out += "- [" + a.priority + "] `" + a.id + "` (" + a.category + ", " + a.status + ", likelihood="
+                + String.valueOf(math.roundTo(a.likelihood, 2)) + "): " + a.reason + " — `" + secSanitizeText(a.file, 100) + "`\n"
+        }
+    }
+    out += "\n## 15. Referências da Knowledge Base\n\n"
+    if ((r.citations.size() == 0)) {
+        out += "- Nenhuma referência local recuperada para este conjunto.\n"
+    } else {
+        for (var cit in r.citations) {
+            out += "- " + cit + "\n"
+        }
+    }
+    return out
+}
+
+SecArtifactReviewResult secRunArtifactReview(String home, String projectId, List<SecArtifactInput> inputs, SecurityKnowledgeBase kb) {
+    var pid = secSafeId(projectId)
+    if ((pid.length() == 0)) {
+        pid = "projeto"
+    }
+    var stamp = secNowStamp()
+    var reviewId = "rev-" + crypto.sha256(pid + "|" + stamp + "|" + String.valueOf(random.int(100000))).substring(0, 10)
+    var sink = SecArtifactSink()
+    var maxFiles = secArtMaxFiles()
+    var maxBytes = secArtMaxBytes()
+    var maxTotal = secArtMaxTotalBytes()
+    var remaining = maxTotal
+    var limitedFiles = false
+    var idx = 0
+    if ((inputs == null)) {
+        inputs = listOf()
+    }
+    while ((idx < inputs.size())) {
+        var inp = inputs[idx]
+        idx = idx + 1
+        var nm = secSanitizeText(inp.name, 200)
+        if ((nm.length() == 0)) {
+            nm = "artefato-" + String.valueOf(idx)
+        }
+        var raw = inp.content
+        if ((raw == null)) {
+            raw = ""
+        }
+        var fullLen = raw.length()
+        var originalTotal = fullLen
+        var partialOrigin = false
+        var declared = inp.declaredKind
+        if (declared == null) {
+            declared = ""
+        }
+        if (declared.startsWith("large-partial:")) {
+            var parsedTotal = math.parseIntOrDefault(declared.substring("large-partial:".length()), fullLen)
+            if (parsedTotal > originalTotal) {
+                originalTotal = parsedTotal
+            }
+            partialOrigin = true
+            declared = "large-file-path"
+        }
+        if ((idx > maxFiles)) {
+            limitedFiles = true
+            var limP = SecArtifactProfile(nm, "unknown", "unknown", fullLen, secArtCountLines(raw), "SKIPPED", true,
+                false, "limite de arquivos por revisão (" + String.valueOf(maxFiles) + ") atingido; arquivo não analisado",
+                crypto.sha256(raw).substring(0, 16), "", secSanitizeText(declared, 40), originalTotal)
+            sink.addProfile(limP)
+            sink.addLimitation(nm + ": ignorado por limite de arquivos (" + String.valueOf(maxFiles) + ")")
+            continue
+        }
+        var truncated = partialOrigin
+        var status = "ANALYZED"
+        if (partialOrigin) {
+            status = "PARTIAL"
+            limitedFiles = true
+            sink.addLimitation(nm + ": arquivo grande (" + String.valueOf(originalTotal) + " bytes) lido parcialmente: " + String.valueOf(fullLen) + " bytes iniciais examinados; restante não analisado")
+        }
+        var work = raw
+        if ((work.length() > maxBytes)) {
+            work = work.substring(0, maxBytes)
+            truncated = true
+            status = "PARTIAL"
+            limitedFiles = true
+            sink.addLimitation(nm + ": truncado em " + String.valueOf(maxBytes) + " bytes examinados (total=" + String.valueOf(originalTotal) + ")")
+        }
+        if ((remaining <= 0)) {
+            status = "SKIPPED"
+            limitedFiles = true
+            sink.addLimitation(nm + ": ignorado por limite total de bytes da revisão")
+            sink.addProfile(SecArtifactProfile(nm, "unknown", "unknown", fullLen, secArtCountLines(raw), status, true,
+                false, "limite total de bytes atingido", crypto.sha256(raw).substring(0, 16),
+                "", secSanitizeText(declared, 40), originalTotal))
+            continue
+        }
+        if ((work.length() > remaining)) {
+            work = work.substring(0, remaining)
+            truncated = true
+            status = "PARTIAL"
+            limitedFiles = true
+            sink.addLimitation(nm + ": truncado pelo orçamento total de bytes da revisão")
+        }
+        remaining = remaining - work.length()
+        var format = secArtDetectFormat(nm, work, inp.declaredKind)
+        var language = secArtLanguageFor(format)
+        var techBefore = sink.technologies.size()
+        var limBefore = sink.limitations.size()
+        var parsed = true
+        if ((secArtLooksBinary(work))) {
+            status = "UNSUPPORTED"
+            parsed = false
+            limitedFiles = true
+            sink.addLimitation(nm + ": conteúdo binário detectado; análise textual/estrutural não realizada")
+        } else if (format == "unknown") {
+            parsed = false
+            status = "PARTIAL"
+            limitedFiles = true
+            sink.addLimitation(nm + ": formato não reconhecido; somente varredura textual genérica (sem parser específico)")
+            secArtScanGenericText(sink, work, nm, "text")
+            secArtScanSecretsV4Text(sink, work, nm, "text")
+        } else if (format == "js" || format == "jsx" || format == "ts" || format == "tsx" || format == "php" || format == "python" || format == "go" || format == "java" || format == "c" || format == "cpp" || format == "csharp" || format == "ruby" || format == "shell" || format == "sql") {
+            secArtScanCodeFile(sink, work, format, nm)
+            secArtScanSecretsV4Text(sink, work, nm, format)
+        } else if (format == "html") {
+            secArtScanHtmlFile(sink, work, format, nm)
+            secArtScanSecretsV4Text(sink, work, nm, format)
+            sink.addTechnology("HTML")
+        } else if (format == "svg") {
+            sink.addTechnology("SVG")
+            sink.addTechnology("XML")
+            secArtScanHtmlFile(sink, work, format, nm)
+            secArtScanConfigFile(sink, work, "xml", nm)
+            secArtScanSecretsV4Text(sink, work, nm, "xml")
+        } else if (format == "sourcemap") {
+            secArtScanSourceMapFile(sink, work, nm)
+            sink.addTechnology("Source Map")
+        } else if (format == "package-json" || format == "package-lock" || format == "requirements" || format == "pyproject" || format == "go-mod" || format == "go-sum") {
+            secArtScanDependencies(sink, format, work, nm)
+            if ((format == "package-json" || format == "package-lock" || format == "pyproject")) {
+                secArtScanConfigFile(sink, work, format, nm)
+            }
+            secArtScanSecretsV4Text(sink, work, nm, "text")
+        } else if (format == "har") {
+            secArtScanHar(sink, work, nm)
+            secArtScanConfigFile(sink, work, "json", nm)
+            secArtScanSecretsV4Text(sink, work, nm, "har")
+        } else if (format == "openapi") {
+            secArtScanOpenApi(sink, work, format, nm)
+            secArtScanConfigFile(sink, work, format, nm)
+            secArtScanSecretsV4Text(sink, work, nm, format)
+        } else if (format == "graphql") {
+            secArtScanGraphqlSchema(sink, work, nm)
+            secArtScanSecretsV4Text(sink, work, nm, "graphql")
+        } else if (format == "http") {
+            secArtScanHttpMessage(sink, work, nm)
+            secArtScanSecretsV4Text(sink, work, nm, "text")
+        } else if (format == "dockerfile" || format == "compose" || format == "k8s" || format == "terraform" || format == "xml" || format == "json" || format == "jsonc" || format == "yaml" || format == "toml" || format == "ini" || format == "env" || format == "hcl") {
+            secArtScanConfigFile(sink, work, format, nm)
+            secArtScanSecretsV4Text(sink, work, nm, format)
+            if ((format == "terraform" || format == "hcl")) {
+                sink.addTechnology("Terraform/HCL")
+            } else if (format == "compose" || format == "dockerfile") {
+                sink.addTechnology("Docker")
+            } else if (format == "k8s") {
+                sink.addTechnology("Kubernetes")
+            }
+        } else {
+            secArtScanGenericText(sink, work, nm, format)
+            secArtScanSecretsV4Text(sink, work, nm, format)
+        }
+        // Se scanner adicionou limitação para este arquivo, atualiza status
+        if ((sink.limitations.size() > limBefore && status == "ANALYZED")) {
+            status = "PARTIAL"
+            limitedFiles = true
+        }
+        var limText = ""
+        if ((status != "ANALYZED")) {
+            for (var lx in sink.limitations) {
+                if ((lx.startsWith(nm + ":") && limText.length() == 0)) {
+                    limText = lx
+                }
+            }
+        }
+        var techStr = ""
+        var ti = techBefore
+        while ((ti < sink.technologies.size())) {
+            if ((techStr.length() > 0)) {
+                techStr = techStr + ","
+            }
+            techStr = techStr + sink.technologies[ti]
+            ti = ti + 1
+        }
+        if (partialOrigin && work.length() == 0) {
+            status = "PARTIAL"
+            parsed = false
+            limitedFiles = true
+            sink.addLimitation(nm + ": arquivo grande sem prefixo legível; nenhum byte examinado de " + String.valueOf(originalTotal))
+        }
+        var p = SecArtifactProfile(nm, format, language, work.length(), secArtCountLines(work), status,
+            truncated, parsed, limText, crypto.sha256(raw).substring(0, 16), techStr, secSanitizeText(declared, 40), originalTotal)
+        sink.addProfile(p)
+    }
+    // Dependências e correlações antes do grafo
+    secArtEvaluateDependencies(sink)
+    secArtCorrelateDependencyManifests(sink)
+    // Grafo do projeto + correlações entre artefatos
+    var graph = secArtBuildProjectGraph(sink, home, pid, sink.profiles)
+    // Structured findings
+    var structured: List<SecurityStructuredFinding> = listOf()
+    for (var ind in sink.indicators) {
+        structured.add(secArtIndicatorToStructured(ind))
+    }
+    // Active learning
+    var active = secArtSelectActiveLearning(sink)
+    // KB citations
+    var qparts: List<String> = listOf()
+    for (var ind2 in sink.indicators) {
+        if ((qparts.size() < 6)) {
+            qparts.add(ind2.category)
+        }
+    }
+    for (var tech in sink.technologies) {
+        if ((qparts.size() < 10)) {
+            qparts.add(tech)
+        }
+    }
+    var query = "security review " + secJoin(qparts, " ")
+    if ((kb != null)) {
+        var hits = kb.search(query, "", 5)
+        for (var h in hits) {
+            sink.addCitation(secKbCitation(h))
+        }
+    }
+    // Coverage
+    var analyzedCount = 0
+    var partialCount = 0
+    var skippedCount = 0
+    for (var pf in sink.profiles) {
+        if ((pf.status == "ANALYZED")) {
+            analyzedCount = analyzedCount + 1
+        } else if (pf.status == "PARTIAL") {
+            analyzedCount = analyzedCount + 1
+            partialCount = partialCount + 1
+        } else {
+            skippedCount = skippedCount + 1
+        }
+    }
+    var inputCount = inputs.size()
+    var ratio = 0.0
+    if ((inputCount > 0)) {
+        ratio = math.roundTo(analyzedCount * 1.0 / inputCount, 4)
+    }
+    var covLimited = limitedFiles || sink.limitations.size() > 0
+    var coverage = SecArtifactCoverage(inputCount, analyzedCount, partialCount, skippedCount, covLimited, ratio, sink.limitations)
+    var summary = "Revisão passiva de " + String.valueOf(inputCount) + " artefato(s): " + String.valueOf(analyzedCount)
+        + " analisado(s), " + String.valueOf(partialCount) + " parcial(is), " + String.valueOf(skippedCount)
+        + " não analisado(s); " + String.valueOf(sink.endpoints.size()) + " endpoint(s), "
+        + String.valueOf(sink.secrets.size()) + " segredo(s) candidato(s), " + String.valueOf(sink.indicators.size())
+        + " indicador(es), " + String.valueOf(sink.correlations.size()) + " correlação(ões) entre artefatos. Nada foi executado nem confirmado automaticamente."
+    var base = SecArtifactReviewResult(pid, reviewId, stamp, summary, sink.profiles, sink.endpoints, sink.secrets,
+        sink.indicators, structured, sink.correlations, sink.dependencies, sink.references, sink.technologies,
+        sink.citations, coverage, sink.limitations, active, graph.nodes, graph.edges, "", "")
+    var md = secArtReviewMarkdown(base)
+    var withMd = SecArtifactReviewResult(pid, reviewId, stamp, summary, sink.profiles, sink.endpoints, sink.secrets,
+        sink.indicators, structured, sink.correlations, sink.dependencies, sink.references, sink.technologies,
+        sink.citations, coverage, sink.limitations, active, graph.nodes, graph.edges, md, "")
+    var js = secArtReviewJson(withMd)
+    var finalRes = SecArtifactReviewResult(pid, reviewId, stamp, summary, sink.profiles, sink.endpoints, sink.secrets,
+        sink.indicators, structured, sink.correlations, sink.dependencies, sink.references, sink.technologies,
+        sink.citations, coverage, sink.limitations, active, graph.nodes, graph.edges, md, js)
+    // Persiste apenas resumo sanitizado (sem conteúdo/segredos) no histórico do projeto
+    var histLine = "{\"review_id\":\"" + secJsonEscape(reviewId) + "\",\"timestamp\":\"" + secJsonEscape(stamp)
+        + "\",\"project_id\":\"" + secJsonEscape(pid) + "\",\"summary\":\"" + secJsonEscape(summary)
+        + "\",\"profiles\":" + String.valueOf(sink.profiles.size()) + ",\"partial\":" + String.valueOf(partialCount)
+        + ",\"skipped\":" + String.valueOf(skippedCount) + ",\"endpoints\":" + String.valueOf(sink.endpoints.size())
+        + ",\"secrets\":" + String.valueOf(sink.secrets.size()) + ",\"indicators\":" + String.valueOf(sink.indicators.size())
+        + ",\"correlations\":" + String.valueOf(sink.correlations.size()) + "}\n"
+    secAppendFile(home + "/security/artifacts/" + pid + "/reviews.jsonl", histLine)
+    // Fila de active learning persistida (apenas metadados sanitizados, sem
+    // valores de segredo) para permitir feedback humano rastreavel por case id.
+    var activeLines = ""
+    var ai = 0
+    while (ai < active.size() && ai < 50) {
+        var ac = active[ai]
+        activeLines += "{\"review_id\":\"" + secJsonEscape(reviewId) + "\",\"timestamp\":\"" + secJsonEscape(stamp)
+            + "\",\"id\":\"" + secJsonEscape(ac.id) + "\",\"file\":\"" + secJsonEscape(secSanitizeText(ac.file, 200))
+            + "\",\"category\":\"" + secJsonEscape(ac.category) + "\",\"reason\":\""
+            + secJsonEscape(secSanitizeText(ac.reason, 200)) + "\",\"status\":\"" + secJsonEscape(ac.status)
+            + "\",\"priority\":\"" + secJsonEscape(ac.priority) + "\",\"likelihood\":"
+            + String.valueOf(math.roundTo(ac.likelihood, 3)) + ",\"analysis_confidence\":"
+            + String.valueOf(math.roundTo(ac.analysisConfidence, 3)) + ",\"provenance\":\"artifact-review\"}\n"
+        ai = ai + 1
+    }
+    if (activeLines.length() > 0) {
+        secAppendFile(home + "/security/artifacts/" + pid + "/active_learning.jsonl", activeLines)
+    }
+    return finalRes
+}
+
+SecArtifactReviewResult secRunArtifactReviewDefault(String home, String projectId, List<SecArtifactInput> inputs) {
+    var kb = SecurityKnowledgeBase("knowledge")
+    kb.loadLearned(home + "/security/kb/learned.jsonl")
+    return secRunArtifactReview(home, projectId, inputs, kb)
+}
+
+
+String secArtJsonLeafValue(List<SecArtifactKv> leaves, String path) {
+    return secArtGetLeaf(leaves, path)
+}
+
+String secArtProjectFromRequest(String raw) {
+    if (raw == null || raw.trim().length() == 0) {
+        return ""
+    }
+    var jp = SecArtJsonParser(raw)
+    var leaves = jp.parse()
+    return secArtGetLeaf(leaves, "project_id").trim()
+}
+
+List<SecArtifactInput> secArtInputsFromRequest(String raw) {
+    var out: List<SecArtifactInput> = listOf()
+    if (raw == null || raw.trim().length() == 0) {
+        return out
+    }
+    var jp = SecArtJsonParser(raw)
+    var leaves = jp.parse()
+    var i = 0
+    while (i < 80) {
+        var nm = secArtGetLeaf(leaves, "artifacts[" + String.valueOf(i) + "].name")
+        var content = secArtGetLeaf(leaves, "artifacts[" + String.valueOf(i) + "].content")
+        var kind = secArtGetLeaf(leaves, "artifacts[" + String.valueOf(i) + "].kind")
+        if (nm.length() == 0 && content.length() == 0) {
+            if (i == 0) {
+                nm = secArtGetLeaf(leaves, "name")
+                content = secArtGetLeaf(leaves, "content")
+                kind = secArtGetLeaf(leaves, "kind")
+                if (nm.length() == 0) {
+                    nm = secArtGetLeaf(leaves, "asset")
+                }
+                if (content.length() == 0) {
+                    content = secArtGetLeaf(leaves, "text")
+                }
+                if (nm.length() == 0 && content.length() == 0) {
+                    break
+                }
+                if (nm.length() == 0) {
+                    nm = "artefato"
+                }
+                out.add(SecArtifactInput(nm, content, kind))
+            }
+            break
+        }
+        if (nm.length() == 0) {
+            nm = "artefato-" + String.valueOf(i + 1)
+        }
+        out.add(SecArtifactInput(nm, content, kind))
+        i = i + 1
+    }
+    return out
+}
+
+void secArtCollectPathInputs(String path, List<SecArtifactInput> acc, Int depth) {
+    if (path == null || path.trim().length() == 0 || depth > 5) {
+        return
+    }
+    if (acc.size() >= secArtMaxFiles() * 2) {
+        return
+    }
+    if (Path(path).isSymlink() || File(path).isSymlink()) {
+        return
+    }
+    if (Path(path).isDirectory()) {
+        var entries = Directory(path).list()
+        for (var e in entries) {
+            var nm = e.name
+            if (nm == ".git" || nm == "node_modules" || nm == ".venv" || nm == "dist" || nm == "build") {
+                continue
+            }
+            secArtCollectPathInputs(path + "/" + nm, acc, depth + 1)
+        }
+    } else if (Path(path).isFile()) {
+        // Confere tamanho antes da leitura: arquivos acima do teto de leitura
+        // (2 MB) são ignorados em vez de carregados integralmente; o corte
+        // analítico de secArtMaxBytes continua sendo aplicado no sink.
+        var readCap = secArtMaxBytes()
+        if (readCap < 2000000) {
+            readCap = 2000000
+        }
+        var f = File(path)
+        var size = f.size()
+        if (size > readCap) {
+            // Arquivo acima do teto: lê um prefixo limitado (análise parcial)
+            // em vez de descartar silenciosamente; metadados de tamanho total
+            // seguem para o relatório (total_bytes/bytes_examined/status).
+            var realBefore = f.realPath()
+            var mtBefore = f.modifiedTime()
+            var head = shell.runWith(listOf("head", "-c", String.valueOf(readCap), "--", path), "/", mapOf())
+            var f2 = File(path)
+            var stablePath = f2.exists() && f2.isSymlink() == false && Path(path).isSymlink() == false && Path(path).isFile() && f2.size() == size && f2.modifiedTime() == mtBefore
+            var realAfter = f2.realPath()
+            if (stablePath && realBefore != null && realAfter != null) {
+                stablePath = security.constantTimeEquals(realBefore, realAfter)
+            } else {
+                stablePath = false
+            }
+            if (head.exitCode == 0 && stablePath) {
+                acc.add(SecArtifactInput(path, head.stdout, "large-partial:" + String.valueOf(size)))
+            } else {
+                acc.add(SecArtifactInput(path, "", "large-partial:" + String.valueOf(size)))
+            }
+            return
+        }
+        var stable = secReadFileStableBounded(path, readCap)
+        if (stable.ok) {
+            acc.add(SecArtifactInput(path, stable.content, ""))
+        }
+    }
+}
+
+List<SecArtifactInput> secArtInputsFromPaths(List<String> paths) {
+    var out: List<SecArtifactInput> = listOf()
+    if (paths == null) {
+        return out
+    }
+    for (var p in paths) {
+        secArtCollectPathInputs(p, out, 0)
+    }
+    return out
+}

@@ -54,7 +54,7 @@ class WebReaderTool implements MindTool {
             "webreader",
             "le o trecho inicial de um artigo da wikipedia",
             mapOf("query", "string"),
-            "readonly"
+            "network"
         )
     }
 

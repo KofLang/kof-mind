@@ -1,9 +1,6 @@
 package kofmind.neural
 
 
-import kofmind.neural.WordVocab
-import kofmind.neural.AttnSeq2Seq
-import kofmind.neural.SeqPair
 
 
 // Mesmo conjunto que a versão SEM atenção acertou 0-33%:

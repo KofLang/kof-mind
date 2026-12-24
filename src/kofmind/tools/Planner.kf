@@ -251,7 +251,7 @@ class Planner {
             var params = fillResult(step.params, lastOutput())
             var res = this.registry.execute(step.tool, params)
             this.executed.add(step)
-            this.audit.logCall(step.tool, res.ok, res.output + res.error)
+            this.audit.logCall(step.tool, res.ok, "ok=" + String.valueOf(res.ok) + " output_chars=" + String.valueOf(res.output.length()) + " error_chars=" + String.valueOf(res.error.length()))
             this.state = PlanState.OBSERVE
             var out = ""
             if (res.ok) {

@@ -3,16 +3,16 @@ package kofmind.neural
 
 import kofmind.neural.Classifier
 import kofmind.neural.Dataset
-import kofmind.neural.Split
 import kofmind.neural.Corpus
 import kofmind.neural.Word2Vec
-import kofmind.neural.Example
 
 
 // Treino reproduzível: seed fixa, mesmo dataset, mesmo número de épocas.
 record TrainingReport(Int epochs, Double finalTrainLoss, Double trainAccuracy, Double devAccuracy, Int paramCount, String snapshotPath)
 
-TrainingReport trainIntentModel(String datasetPath, Int embDim, Int hidden, Int epochs, Double lr, Int seed) {
+record FittedIntentClassifier(IntentClassifier classifier, Double finalLoss)
+
+FittedIntentClassifier fitIntentClassifier(String datasetPath, Int embDim, Int hidden, Int epochs, Double lr, Int seed) {
     var ds = loadIntentDataset(datasetPath)
     var split = splitDataset(ds.examples, 5)
     var c = IntentClassifier(embDim, hidden, seed)
@@ -23,9 +23,48 @@ TrainingReport trainIntentModel(String datasetPath, Int embDim, Int hidden, Int 
         loss = c.trainEpoch(split.train, lr)
         e = e + 1
     }
+    return FittedIntentClassifier(c, loss)
+}
+
+TrainingReport trainIntentModel(String datasetPath, Int embDim, Int hidden, Int epochs, Double lr, Int seed) {
+    var ds = loadIntentDataset(datasetPath)
+    var split = splitDataset(ds.examples, 5)
+    var fitted = fitIntentClassifier(datasetPath, embDim, hidden, epochs, lr, seed)
+    var c = fitted.classifier
     var trainAcc = c.accuracy(split.train)
     var devAcc = c.accuracy(split.dev)
-    return TrainingReport(epochs, loss, trainAcc, devAcc, c.paramCount(), "")
+    return TrainingReport(epochs, fitted.finalLoss, trainAcc, devAcc, c.paramCount(), "")
+}
+
+// Treina e persiste o modelo em snapshotPath (checksum/versionado). Retorna
+// snapshotPath preenchido somente quando a gravação foi bem-sucedida.
+TrainingReport trainIntentModelToFile(String datasetPath, Int embDim, Int hidden, Int epochs, Double lr, Int seed, String snapshotPath) {
+    var ds = loadIntentDataset(datasetPath)
+    var split = splitDataset(ds.examples, 5)
+    var fitted = fitIntentClassifier(datasetPath, embDim, hidden, epochs, lr, seed)
+    var c = fitted.classifier
+    var trainAcc = c.accuracy(split.train)
+    var devAcc = c.accuracy(split.dev)
+    var saved = ""
+    if (snapshotPath != null && snapshotPath.trim().length() > 0 && saveIntentModel(c, snapshotPath)) {
+        saved = snapshotPath
+    }
+    return TrainingReport(epochs, fitted.finalLoss, trainAcc, devAcc, c.paramCount(), saved)
+}
+
+// Carrega do arquivo se válido; senão treina e grava no caminho informado.
+IntentClassifier loadOrTrainIntentClassifier(String datasetPath, String modelPath, Int embDim, Int hidden, Int epochs, Double lr, Int seed) {
+    if (modelPath != null && modelPath.trim().length() > 0) {
+        var loaded = loadIntentModel(modelPath)
+        if (loaded != null) {
+            return loaded
+        }
+    }
+    var fitted = fitIntentClassifier(datasetPath, embDim, hidden, epochs, lr, seed)
+    if (modelPath != null && modelPath.trim().length() > 0) {
+        saveIntentModel(fitted.classifier, modelPath)
+    }
+    return fitted.classifier
 }
 
 // Monta a representação de modelo pronto para o REPL: classificador treinado

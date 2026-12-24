@@ -1,5 +1,6 @@
 package kofmind.tools
 
+import kof.shell
 import kofmind.core.*
 
 // RepoFsTool (Fase B): operações de repositório confinadas a um root.
@@ -52,7 +53,75 @@ class RepoFsTool implements MindTool {
         if (rel.length() == 0) {
             return this.root
         }
-        return this.root + "/" + rel
+        if (pathHasSymlink(this.root, rel)) {
+            return ""
+        }
+        var full = this.root + "/" + rel
+        if (Path(this.root).isSymlink() || File(this.root).isSymlink()) {
+            return ""
+        }
+        if (this.safePath(full) == false) {
+            return ""
+        }
+        return full
+    }
+
+    // Verificação de contenção por realPath (mitiga symlinks trocados entre
+    // checagem e uso; não substitui openat2/O_NOFOLLOW indisponível no Kof).
+    Bool safePath(String full) {
+        if (full == null || full.length() == 0) {
+            return false
+        }
+        if (Path(full).isSymlink() || File(full).isSymlink()) {
+            return false
+        }
+        var rootReal = File(this.root).realPath()
+        if (rootReal == null || rootReal.length() == 0) {
+            return false
+        }
+        var targetExists = File(full).exists() || Path(full).isDirectory()
+        if (targetExists == false) {
+            return true
+        }
+        var real = File(full).realPath()
+        if (real == null || real.length() == 0) {
+            return false
+        }
+        return security.constantTimeEquals(real, rootReal) || real.startsWith(rootReal + "/")
+    }
+
+    Bool stableExisting(String full, Long mtime, Long size) {
+        if (this.safePath(full) == false) {
+            return false
+        }
+        var f = File(full)
+        if (f.exists() == false || Path(full).isFile() == false) {
+            return false
+        }
+        return f.size() == size && f.modifiedTime() == mtime
+    }
+
+    // Escrita atômica via tmp exclusivo + rename -f (não segue symlink no
+    // destino). Falha é fail-closed.
+    Bool atomicWriteSafe(String full, String content) {
+        if (this.safePath(full) == false) {
+            return false
+        }
+        var tmp = full + ".tmp." + String.valueOf(time.now()) + "." + String.valueOf(random.int(1000000))
+        var tf = File(tmp)
+        if (tf.createNew() == false) {
+            return false
+        }
+        if (tf.writeText(content) == false) {
+            deleteIfExists(tmp)
+            return false
+        }
+        var r = shell.runWith(listOf("mv", "-f", tmp, full), this.root, mapOf())
+        if (r.exitCode != 0) {
+            deleteIfExists(tmp)
+            return false
+        }
+        return this.safePath(full)
     }
 
     ToolResult run(Map<String, String> params) {
@@ -175,6 +244,9 @@ class RepoFsTool implements MindTool {
                 childRel = rel + "/" + n
             }
             var childFull = dirFull + "/" + n
+            if (Path(childFull).isSymlink() || File(childFull).isSymlink()) {
+                continue
+            }
             if (Path(childFull).isDirectory()) {
                 if (skipDir(n) == false) {
                     walkFiles(childFull, childRel, ext, acc, depth + 1)
@@ -198,12 +270,17 @@ class RepoFsTool implements MindTool {
             return toolFail("path fora do root: " + p)
         }
         var f = File(full)
-        if (f.exists() == false) {
-            return toolFail("arquivo nao existe: " + p)
+        if (f.exists() == false || this.safePath(full) == false || Path(full).isFile() == false) {
+            return toolFail("arquivo nao existe ou caminho inseguro: " + p)
         }
+        var mtBefore = f.modifiedTime()
+        var sizeBefore = f.size()
         var txt = f.readText()
         if (txt == null) {
             return toolFail("nao foi possivel ler " + p)
+        }
+        if (this.stableExisting(full, mtBefore, sizeBefore) == false) {
+            return toolFail("arquivo alterado durante a leitura: " + p)
         }
         var offset = optInt(params, "offset", 1)
         var limit = optInt(params, "limit", 200)
@@ -245,13 +322,15 @@ class RepoFsTool implements MindTool {
                 continue
             }
             var f = File(full)
-            if (f.exists() == false) {
-                out += "=== " + p + " (nao existe) ===\n"
+            if (f.exists() == false || this.safePath(full) == false) {
+                out += "=== " + p + " (nao existe ou caminho inseguro) ===\n"
                 continue
             }
+            var mtM = f.modifiedTime()
+            var szM = f.size()
             var t = f.readText()
-            if (t == null) {
-                out += "=== " + p + " (ilegivel) ===\n"
+            if (t == null || this.stableExisting(full, mtM, szM) == false) {
+                out += "=== " + p + " (ilegivel ou alterado) ===\n"
                 continue
             }
             out += "=== " + p + " ===\n" + t + "\n"
@@ -312,8 +391,15 @@ class RepoFsTool implements MindTool {
         var out = ""
         var hits = 0
         for (var f in all) {
-            var txt = File(this.root + "/" + f).readText()
-            if (txt == null) {
+            var fullF = this.root + "/" + f
+            if (this.safePath(fullF) == false) {
+                continue
+            }
+            var fileF = File(fullF)
+            var mtF = fileF.modifiedTime()
+            var szF = fileF.size()
+            var txt = fileF.readText()
+            if (txt == null || this.stableExisting(fullF, mtF, szF) == false) {
                 continue
             }
             if (txt.contains(pat)) {
@@ -344,12 +430,16 @@ class RepoFsTool implements MindTool {
             return toolFail("path fora do root: " + p)
         }
         var f = File(full)
-        if (f.exists() == false) {
-            return toolFail("arquivo nao existe: " + p)
+        if (f.exists() == false || this.safePath(full) == false) {
+            return toolFail("arquivo nao existe ou caminho inseguro: " + p)
         }
         var size = f.size()
-        var mt = 0L
+        var mt = f.modifiedTime()
+        var sz0 = size
         var txt = f.readText()
+        if (txt != null && this.stableExisting(full, mt, sz0) == false) {
+            return toolFail("arquivo alterado durante metadados: " + p)
+        }
         var lines = 0
         if (txt != null) {
             lines = txt.split("\n").length
@@ -375,17 +465,8 @@ class RepoFsTool implements MindTool {
         if (parent != null) {
             parent.createDirectories()
         }
-        // escrita atômica: escreve em tmp e move (quando o destino não existe)
-        var tmp = full + ".tmp-" + String.valueOf(time.now())
-        if (File(tmp).writeText(content) == false) {
-            return toolFail("falha ao escrever " + p)
-        }
-        if (File(tmp).moveTo(full) == false) {
-            // destino já existe: remove tmp e escreve direto
-            File(tmp).delete()
-            if (File(full).writeText(content) == false) {
-                return toolFail("falha ao escrever " + p)
-            }
+        if (this.atomicWriteSafe(full, content) == false) {
+            return toolFail("falha ao escrever " + p + " (caminho inseguro ou IO)")
         }
         return toolOk("escrito: " + p + " (" + String.valueOf(content.length()) + " chars)")
     }
@@ -402,8 +483,8 @@ class RepoFsTool implements MindTool {
             return toolFail("path fora do root: " + p)
         }
         var f = File(full)
-        if (f.exists() == false) {
-            return toolFail("arquivo nao existe: " + p)
+        if (f.exists() == false || this.safePath(full) == false || Path(full).isFile() == false) {
+            return toolFail("arquivo nao existe ou caminho inseguro: " + p)
         }
         var old = params.get("content")
         if (old == null || old.length() == 0) {
@@ -415,9 +496,11 @@ class RepoFsTool implements MindTool {
         }
         var from = old.substring(0, arrow)
         var to = old.substring(arrow + 2)
+        var mtEdit = f.modifiedTime()
+        var szEdit = f.size()
         var txt = f.readText()
-        if (txt == null) {
-            return toolFail("nao foi possivel ler " + p)
+        if (txt == null || this.stableExisting(full, mtEdit, szEdit) == false) {
+            return toolFail("nao foi possivel ler com estabilidade " + p)
         }
         var count = countSubstr(txt, from)
         if (count == 0) {
@@ -427,7 +510,7 @@ class RepoFsTool implements MindTool {
             return toolFail("edit_file: trecho ambíguo (" + String.valueOf(count) + " ocorrencias) em " + p)
         }
         var replaced = replaceFirst(txt, from, to)
-        if (File(full).writeText(replaced) == false) {
+        if (this.atomicWriteSafe(full, replaced) == false) {
             return toolFail("falha ao gravar " + p)
         }
         return toolOk("editado: " + p + " (1 substituicao)")

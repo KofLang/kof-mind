@@ -88,15 +88,22 @@ O Kof-Mind é proativo **intelectualmente**, não operacionalmente autônomo.
 | Investigação assistida | Testes priorizados, ferramentas e sintaxe sugeridas por categoria; sempre “validar manualmente”/escopo autorizado. |
 | Sem autonomia sobre endpoints admin | Matriz só levanta BFLA quando há resposta 2xx observada para identidade não-admin + hipótese pede confirmação de papel; nunca conclui pela rota. |
 | HEXRA coleta / Kof-Mind interpreta | HEXRA envia contexto passivo/digest para `/security/analyze|differential|feedback`; novas rotas `/security/secrets|sequence|matrix|evaluate|benchmark` são recomendações/avaliação local, sem recon ativo. |
-| Evolução mensurável | `Eval.kf` mede raciocínio, KB, aprendizagem, Secret Intelligence (F1 + redação) e memória; `SecurityBenchmark` roda em cópia descartável; histórico em `docs/EVOLUTION_LOG.md`. |
+| Evolução mensurável | `Eval.kf` mede raciocínio, KB, aprendizagem, Secret Intelligence (F1 + redação), memória e `artifact_review` (indicadores/segredos/redação/correlação/limites); `SecurityBenchmark` roda em cópia descartável; histórico em `docs/EVOLUTION_LOG.md`. |
+| Universal Artifact Intelligence | Módulos `Artifact*.kf`: parsers passivos (JSON/YAML/TOML/INI/ENV/HCL/XML/source maps), análise contextual de código/HTML/config/infra, dependências/advisories locais, Secret Intelligence v4, grafo por projeto (`security/artifacts/<projeto>/graph.jsonl`) com evidência redigida e fila de active learning; nunca executa o artefato. |
+| Integração HEXRA opt-in | `hexra intelligence artifacts ... --opt-in` e `/api/intelligence/artifacts` exigem opt-in explícito, limites locais, rejeição de symlink, saída redigida e `project_id` isolado; `artifact-graph` lê apenas o grafo do projeto. |
 
 ## 6. Limites conhecidos
 
 - O raciocínio é determinístico/baseado em regras e vocabulário; não é um LLM
-  nem prova generalização semântica ampla.
-- As métricas de avaliação são autorais e pequenas (42 casos de raciocínio, 49
-  de KB, 6 de Secret Intelligence); servem para regressão, não como benchmark
-  independente.
+  nem prova generalização semântica ampla. A análise de artefatos é lexical/
+  estrutural e não faz fluxo interprocedural nem confirma exploração.
+- As métricas de avaliação são autorais/sintéticas e pequenas no ciclo atual
+  (51 casos de raciocínio, 63 de KB, 10 de Secret Intelligence, 13 de revisão
+  de artefatos); servem para regressão e comparação entre ciclos, não como
+  benchmark independente. O dataset de artefatos declara
+  `authored_synthetic=true`.
+- Conectores externos de benchmark/KB (OSV/NVD/OpenAPI remoto etc.) não foram
+  implementados; nenhum artefato privado é enviado a serviços externos.
 - Recomendações de ferramentas/sintaxe são ilustrativas para validação manual;
   o Kof-Mind não as executa nem garante que um payload específico seja seguro
   fora de laboratório descartável.

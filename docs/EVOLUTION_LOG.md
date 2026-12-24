@@ -739,3 +739,232 @@ continuam `CANDIDATE`, `validated=false`, sem teste de credencial.
   autoral não é generalização. O `85_protobuf` não foi executado localmente
   pelo runner (externo). A interface HEXRA continua passiva e nunca testa
   credenciais; `VALIDATION` é sempre humana.
+
+---
+
+## 10. Ciclo 4 (23/12/2026) — Universal Artifact Intelligence, Secret Intelligence v4, Reasoning explicável, KB ampliada e HEXRA opt-in
+
+### 10.1 Escopo e garantias preservadas
+
+O Kof-Mind continua passivo: recebe artefatos já coletados (código, configs,
+HTML, source maps, documentos/logs, HAR/HTTP, OpenAPI/GraphQL, manifests e
+infraestrutura), interpreta/correlaciona/recomenda e nunca executa o artefato,
+não faz recon, não dispara payloads/requisições, não valida credenciais e não
+inicia pentest. HEXRA continua responsável pela coleta; o pentester pela
+validação manual. Nenhum achado de artefato é promovido a `CONFIRMED`
+automaticamente; segredos permanecem `CANDIDATE`/`validated=false`.
+
+### 10.2 Camada Universal Artifact Intelligence (`src/kofmind/security/Artifact*.kf`)
+
+- **Modelos e limites** (`ArtifactModels.kf`): formatos, perfis, endpoints,
+  indicadores, correlação, dependências, referências, cobertura e fila de
+  active learning; limites configuráveis por ambiente
+  (`KOFMIND_ARTIFACT_MAX_FILES`, `KOFMIND_ARTIFACT_MAX_BYTES`,
+  `KOFMIND_ARTIFACT_MAX_TOTAL_BYTES`, `KOFMIND_ARTIFACT_MAX_DEPS`); detecção
+  binária, normalização/redação de URL/evidência e supressão de material
+  público/placeholders.
+- **Parsers nativos** (`ArtifactParsers.kf`): JSON/JSONC recursivo, YAML, TOML,
+  INI, ENV, HCL/Terraform, XML e source maps; formatos legíveis recebem
+  varredura contextual. Conteúdo é tratado como não confiável (comentários,
+  logs e documentação não viram instruções para o analisador).
+- **Código e web** (`ArtifactCode.kf`, `ArtifactWeb.kf`): lexer e regras
+  contextuais para JS/TS/JSX/TSX, PHP, Python, Go, Java, C/C++, C#, Ruby, Shell
+  e SQL; HTML/SVG, Dockerfile/compose/Kubernetes/Terraform, CORS, XXE, debug,
+  bind público, TLS desabilitado, storage web, sinks DOM, eval, URLs dinâmicas e
+  referências internas; source maps analisam `sourcesContent` com limite de
+  tamanho e redação.
+- **Dependências** (`ArtifactDependencies.kf`): package.json/package-lock,
+  requirements, pyproject, go.mod/go.sum; advisories locais com CVE/fonte/versão
+  corrigida; distingue versão exata vulnerável conhecida (hipótese apoiada),
+  faixa potencialmente vulnerável (evidência insuficiente) e configuração
+  suspeita (unpinned/external/install script/mismatch manifest-lock).
+- **Secret Intelligence v4** (`ArtifactSecretsV4.kf` + extensão de
+  `SecretIntel.kf`): provedores adicionais, caminhos aninhados, Base64/
+  Base64url/hex, fragmentos de segredo reconstruídos apenas em memória,
+  headers/HAR, JWT com assinatura vazia normalizado, detecção de chave privada
+  PGP/OpenSSH, hints de serviço e supressão de chaves públicas/placeholders.
+- **Correlação multi-artefato** (`ArtifactCorrelation.kf`): grafo persistente
+  por projeto em `<home>/security/artifacts/<project>/graph.jsonl` (nós/arestas
+  com evidência redigida; nunca valor bruto); relações só com referência
+  explícita (endpoint compartilhado, env definido/usado, source map↔bundle,
+  HTML↔script, dependência); isolamento estrito por `project_id`.
+- **Orquestrador e relatório** (`ArtifactReview.kf`, `ArtifactEval.kf`):
+  perfis/cobertura/limitações, indicadores, achados estruturados, fila de
+  active learning persistida (`active_learning.jsonl`) com proveniência,
+  feedback `artifact-active` pelo fluxo de supressão/contradição existente,
+  relatório Markdown com seções obrigatórias (resumo, arquivos, cobertura,
+  tecnologias, endpoints, segredos candidatos, indicadores, hipóteses,
+  correlações, evidências favoráveis/contrárias, probabilidade×confiança,
+  impacto, falsos positivos, validações manuais, KB citada) e JSON equivalente.
+
+### 10.3 Reasoning explicável e avaliação
+
+- `ReasoningEvidence.kf` separa confiança da análise, probabilidade heurística
+  da hipótese, impacto potencial, evidência favorável/contrária, alternativas
+  benignas e abstenção; `securityResultJson` expõe esses campos e
+  `structured_findings[]` (além de `evidence_state`) sem promover `CONFIRMED`.
+- **Avaliação de artefatos** (`ArtifactEval.kf` + `ArtifactTrainingData.kf`):
+  dataset sintético/autoral de 13 casos (8 `dev`, 5 `holdout`), com positivos,
+  benignos, contrastivos, malformados/binário e multiartefato; métricas
+  independentes de indicadores/segredos, endpoints, correlações, limites e
+  redação. Resultado atual: **13/13 casos**, indicadores P/R/F1=1.0 (26 TP),
+  segredos P/R/F1=1.0 (11 TP), redação **13/13**, endpoints **9/9**,
+  correlações **3/3**, limites **13/13**. Integrado ao `kof eval --json` em
+  `artifact_review`.
+- **KB ampliada** (`knowledge/index.jsonl` + 4 novos documentos em
+  `knowledge/artifact-intelligence/` e `knowledge/api-security/api-artifacts.md`):
+  **40 documentos / 175 chunks**, com fonte, URL, licença, versão,
+  confiabilidade e hash SHA-256 do conteúdo; citações incluem proveniência
+  (`license`, `version`, `hash`, `reliability`). Casos de KB subiram de 59 para
+  **63/63** (Top1/MRR/Recall@3=1.0). Nenhum artefato privado é enviado a
+  serviços externos; embeddings/recuperação continuam locais e determinísticos.
+
+### 10.4 CLI, HTTP e integração HEXRA opt-in
+
+- **CLI Kof-Mind**: `kof sec review [projeto] <arquivo|diretório|texto>...`,
+  alias `artifacts`/`artifact-review`; `kof sec artifact-graph [projeto]`;
+  `kof sec artifact-eval`; `--json` em todos.
+- **HTTP Kof-Mind**: `POST /security/artifacts/review` (aceita `artifacts[]` ou
+  `name`/`content`, `project_id`) e `GET /security/artifacts/graph?project=`;
+  sujeito ao token/sessão existente; resposta redigida.
+- **HEXRA**: cliente `KofMindClient.SecurityArtifactsReview` (recusa sem
+  `OptIn=true`), `SecurityArtifactGraph`; registry de inferência; CLI
+  `hexra intelligence artifacts <arquivo|diretório>... --opt-in [--project]
+  [--json]` (somente arquivos regulares, sem symlink, limites locais 25
+  arquivos/200k por arquivo/1MB total), `hexra intelligence artifact-graph
+  [--project] [--json]`; backend GUI `POST /api/intelligence/artifacts`
+  (exige `opt_in=true` e aplica limites) e `GET /api/intelligence/artifact-graph`.
+  Saídas exibem somente evidências redigidas e mantêm project_id isolado.
+
+### 10.5 Verificação
+
+- `kof sec eval --json` / `kof eval --json`: raciocínio **51/51** (F1=1.0),
+  KB **63/63**, aprendizagem antes/depois preservada, Secret Intelligence
+  **10/10** (redação **16/16**), memória **8/8**, calibração Platt inalterada
+  (`fit_cases=20`, `fit_exact=20`, `leakage_free=true`, holdout 14/14) e
+  `artifact_review` 13/13 com redação 13/13.
+- `kof sec artifact-eval --json`: 13/13 casos; redação 13/13; correlações 3/3.
+- HEXRA: `go test ./...` **PASS** (exit 0, incluindo novos testes de
+  integração/CLI/backend) e `go vet ./...` **PASS** (exit 0); o código de
+  artefatos é opt-in e não altera rotas existentes.
+- `SecurityBenchmark` (`kof sec benchmark`): **PASS** em 50,81 s (6/6
+  confirmados, FP suprimido após feedback, remediação validada, 0 regressões,
+  isolamento 0 violações, auto-treinamento e avaliação preservados).
+- Smoke HTTP local: `GET /security/health` ok; `POST /security/artifacts/review`
+  retornou `ok=true` com indicador redigido; `GET /security/artifacts/graph`
+  retornou grafo do projeto `http-smoke` (2 nós/1 aresta).
+- Suite Kof offline (`kof test src --tests-only --tag unit`, primeira suíte
+  completa do módulo): **443 testes, 1 falha** — todos os testes de
+  segurança/artefatos passaram; a única falha é a expectativa antiga de
+  `CoverageBenchTest` (`intent=abstention` para perguntas sem fonte vs `ask`
+  esperado, comportamento intencional da Fase 3 já presente no commit base,
+  não alterado neste ciclo). O `AgenticBenchTest` usava caminho fixo
+  `/home/mel/kof-mind` e foi corrigido para `KOFMIND_TEST_ROOT`/raiz atual,
+  passando a executar no repositório; o teste de rede `CitationTest` fica
+  fora do perfil `--tag unit` (depende de Wikipédia ao vivo). O runner de
+  diretório do Kof 0.8.1 prossegue abrindo arquivos isolados após a suíte do
+  módulo; esses arquivos sem imports completos falham por compilação
+  isolada (limitação conhecida do runner, não regressão de segurança).
+- `kof sec eval --json` pós-mudanças finais: raciocínio 51/51, KB 63/63
+  (Top1/MRR/Recall@3=1.0), Secret Intelligence 10/10 (redação 16/16),
+  `artifact_review` 13/13 (redação 13/13, indicadores/segredos F1=1.0),
+  calibração `fit_cases=20`/`fit_exact=20`/`leakage_free=true` e holdout 14/14.
+- `scripts/test-cli.sh`: **56 PASS, 0 FAIL** (inclui `sec review --json`,
+  `sec artifact-graph --json`, `sec artifact-eval --json`, `sec review` em
+  Markdown, `sec eval --json` com `artifact_review` e `eval --format json`).
+- Limite de profundidade JSON (`maxDepth=64`) validado por smoke: 100 níveis
+  resultam em `PARTIAL` + limitação "profundidade maxima excedida", sem stack
+  overflow e sem execução.
+
+### 10.6 Limitações honestas e próximos passos
+
+- A varredura de artefatos é determinística/lexical e heurística; não é
+  análise de fluxo interprocedural nem prova exploração. F1=1.0 no dataset
+  sintético de 13 casos mede regressão/redação, não generalização universal.
+- O dataset de artefatos é pequeno e autoral; ampliar com casos reais
+  anonimizados e laboratórios descartáveis mantendo splits e auditoria.
+- Conectores externos de benchmark/KB (OSV/NVD/OpenAPI externo) permanecem
+  não implementados por decisão de privacidade; qualquer integração futura deve
+  ser opt-in, com cache local, licença/versão/hash e sem enviar artefatos
+  privados.
+- Limites de source map (`sourcesContent`/nós), dependências, linhas e bytes
+  são explícitos no relatório; ampliar limites exige medição de custo e
+  preservação das garantias.
+
+---
+
+## 11. Ciclo 5 (23/12/2026) — UX da CLI Kof-Mind e revisão SHINOBI no Kof-Mind
+
+- **CLI mais descobrível**: manual por áreas (`kof manual [overview|security|
+  artifacts|secrets|reasoning|research|learning|training|evaluation|benchmark|
+  memory|reports|api|legacy|examples|completion|env|shinobi]`, `--json`),
+  ajuda contextual (`kof sec review --help`, `kof manual artifacts --json`),
+  aliases top-level (`kof review|artifacts|artifact-graph|artifact-eval|
+  secrets|status|red|blue|purple|forensic|remediation|sequence|matrix|
+  projects|shinobi`), sugestão de erros de digitação (`kof secu` sugere
+  `kof sec`, exit 2) e exportação de autocompletar (`kof completion bash|zsh|fish`).
+- Scripts de completion Bash/Zsh/Fish atualizados (novos comandos, tópicos,
+  opção `--opt-in`, `--asset`, `--provider`, shells).
+- **SHINOBI no Kof-Mind**: `kof sec shinobi analyze|relations|history|report
+  <arquivo|json|texto> [--json]` revisa digest público exportado pelo HEXRA
+  SHINOBI MODE com `analyzeContext` passivo; `kof manual shinobi` documenta o
+  fluxo e a fronteira (sem coleta direta, sem ação ativa, sem CONFIRMED
+  automático). O HEXRA continua responsável pela coleta passiva/Castle Map.
+- Documentação: `docs/CLI_REFERENCE.md`, `README.md`, `docs/EVOLUTION_LOG.md`;
+  testes de integração CLI ampliados (`scripts/test-cli.sh` cobre manual,
+  help contextual, aliases, completion, sugestão de typo e shinobi).
+- Limitações: `kof sec shinobi` no Kof-Mind não acessa o SQLite do HEXRA;
+  recebe arquivo/digest exportado (ou use `hexra shinobi analyze <id>` para o
+  fluxo integrado). A revisão continua heurística/passiva e requer validação
+  humana; não há alegação de generalização além dos conjuntos avaliados.
+
+---
+
+## 12. Ciclo 6 (23/12/2026) — Analistas especializados do ecossistema (`EcosystemAnalysts`)
+
+### 12.1 Entregue
+
+- **`src/kofmind/security/EcosystemAnalysts.kf`**: oito analistas
+  determinísticos e passivos (`finding-reviewer`, `relationship-analyst`,
+  `api-analyst`, `javascript-analyst`, `vulnerability-analyst`,
+  `historical-analyst`, `report-analyst`, `confidence-calibrator`), com
+  normalização de aliases, sumarização de digest/JSON/linhas, contagem de
+  sinais, extração conservadora de entidades/achados, prompt injection tratada
+  como dado, separação observação/correlação/hipótese/lacuna/recomendação,
+  notas de confiança/limitações e renderização JSON e Markdown. Sempre
+  `confirmed_vulnerability:false` e `autonomous:false`; nenhuma política,
+  peso ou memória é alterado automaticamente.
+- **CLI (`src/kofmind/cli/Main.kf`, `bin/kof`)**: `kof sec ecosystem <analista>
+  <arquivo|json|texto|-> [--json]`, `kof sec <analista> ...`, `kof <analista>
+  ...`, atalhos top-level (`kof ecosystem ...`, `kof analyst ...`, `kof
+  analysts ...`) e tópico de manual `analysts`/`ecosystem`/`analistas`;
+  entradas por arquivo, JSON inline, texto ou stdin (`-`).
+- **Completions**: Bash/Zsh/Fish ampliados com `ecosystem`, `analyst`,
+  `analysts` e os nomes dos analistas.
+- **Testes**: `src/kofmind/security/EcosystemAnalystsTest.kf` cobre normalização
+  de aliases, revisão de cada analista, JSON/Markdown, entrada inválida e
+  garantia de `confirmed_vulnerability:false`/`autonomous:false`; o arquivo é
+  executado no catálogo da suíte do módulo (`kof test src --tests-only
+  --module-root src`), pois execuções isoladas do pacote de segurança falham
+  por padrão preexistente do runner (SEM015).
+
+### 12.2 Verificação
+
+- **Smokes CLI:** `kof sec ecosystem api-analyst '{"summary":"teste","api_operations":[{"method":"GET","path":"/admin"}]}' --json` → JSON válido com `ok:true`, `analyst:"api-analyst"`, `confirmed_vulnerability:false`, `autonomous:false`; `kof confidence-calibrator 'vulnerabilidade confirmada 100% guaranteed' --json` → `analyst:"confidence-calibrator"`, alerta `overconfidence`, `autonomous:false`, `confirmed_vulnerability:false`; `printf ... | kof sec historical-analyst - --json` → `ok:true`, `confirmed_vulnerability:false`; `kof manual analysts` → tópico PT-BR com os 8 analistas, comandos e exemplos; `kof api-analyst ... --json` e `kof sec <analista>` verificados.
+- **Suíte Kof:** `kof sec eval --json` **PASS** — raciocínio 51/51 (F1=1.0), KB 63/63 (Top1/MRR/Recall@3=1.0), aprendizagem antes/depois 0.6667→0.9 F1, memória 8/8, Secret Intelligence 10/10 (redação 16/16), `artifact_review` 13/13 (indicadores/segredos F1=1.0) e calibração Platt `leakage_free=true` (holdout 14/14).
+- **Benchmark:** `kof sec benchmark --json` **PASS** — 6/6 confirmados, FP suprimido após feedback, remediação validada sem regressão, isolamento entre projetos 0 violações, auto-treinamento e aprendizagem com feedback melhorando F1/Brier/FPR.
+- **Testes do módulo:** `kof test src --tests-only --module-root src` executou a suíte do módulo `src/Main.kf` com **467 testes, 466 PASS** e única falha no preexistente `CoverageBenchTest` (expectativas antigas de intenção `abstention` vs `ask`, comportamento intencional da Fase 3 já presente no commit base); o novo `EcosystemAnalystsTest.kf` **PASS**. O runner Kof 0.8.1 prossegue reabrindo arquivos individuais e repetindo o catálogo (limitação conhecida), então a execução longa foi interrompida após 3 suítes adicionais idênticas com o mesmo resultado; não houve regressão atribuível às mudanças.
+- **Integração CLI:** `scripts/test-cli.sh` ampliado com `manual analysts`, `sec ecosystem api-analyst`, atalho `confidence-calibrator` e `sec historical-analyst -` via stdin → **70 PASS, 0 FAIL** (exit 0), incluindo a correção da saída de `kof sec help` (linha `kof sec red|...` e anúncio de `kof sec ecosystem`).
+- **Limitações:** revisão determinística/qualitativa sobre o digest fornecido; não acessa o SQLite do HEXRA, não coleta, não testa credenciais, não confirma vulnerabilidades e não substitui validação humana/benchmark independente. O dataset de calibração/avaliação é autoral/pequeno e não prova generalização universal.
+
+## Evolução avançada — hardening, memória, neural e integração (23/12/2026)
+
+- **API HTTP:** token obrigatório (`KOFMIND_API_TOKEN` ou `<KOFMIND_HOME>/api.token` 600), `ApiGuard` com rate limit (120/min, janela 60s) e limite de corpo (4 MB, 413); rotas de segurança/memória/chat protegidas; HEXRA gera/persiste/propaga token no auto-start. Ver `docs/ADVANCED_EVOLUTION_AUDIT.md`.
+- **JSON:** `runtime/Json.kf` reescrito para leitura top-level com escapes completos/Unicode/surrogate pairs e proteção contra chaves aninhadas; `HttpApi`/`Support.secJsonField` delegam.
+- **Memória:** consolidação mantém maior confiança/recente (origem preservada); gravação atômica (`tmp`+`mv -f`) e lock de diretório em append/save/forget/consolidate.
+- **Arquivos/manifesto:** symlink por componente em FileSystem/RepoFs/CodeTool; `walkFiles` ignora links; leitura limitada/regular em `secReadFileBounded`/ArtifactReview/ModelStore; manifesto explícito restrito a `<KOFMIND_HOME>/security/labs`.
+- **Ferramentas:** ShellTool sem intérpretes (`bash/sh/python3/node/java/...`) + timeout GNU 30s; CodeTool com cwd/timeout; ToolRuntime retorna `TIMEOUT` (real em processos/HTTP; pós-hoc em customizadas).
+- **`kof sec shinobi`:** analistas stateless (sem `analyzeContext`/persistência/auto-treino).
+- **Neural:** `ModelStore.kf` v1 com checksum SHA-256, versões/rollback; `loadOrTrainBridge` e boot com `KOFMIND_NEURAL_MODEL`; medido load 47ms vs treino 8965ms, holdout 19/20 idêntico.
+- **Testes:** canônico 480 testes (1 falha intermitente de rede sob carga; `--tag network` 8/8 PASS); novos testes de guard/JSON/memória/symlink/manifesto/timeout/modelo; smoke HTTP real; `kof sec shinobi` sem criar estado.
+- **Limitações:** ver `docs/REMAINING_LIMITATIONS.md`; benchmarks em `docs/ADVANCED_EVOLUTION_BENCHMARKS.md`.

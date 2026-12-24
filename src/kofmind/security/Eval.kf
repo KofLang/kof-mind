@@ -770,7 +770,11 @@ List<SecKbEvalCase> secEvalKbCases() {
         SecKbEvalCase("Active Directory SMB LDAP Kerberos WinRM segmentacao", "cloud-container-cloud-ad"),
         SecKbEvalCase("padroes laboratorio vhost fuzzing backup .git upload webshell", "methodology-lab-training-patterns"),
         SecKbEvalCase("cadeia exploracao lab XXE RFI traversal log poisoning privesc", "methodology-lab-training-patterns"),
-        SecKbEvalCase("laboratorio Docker evidencia hipotese validacao manual", "methodology-lab-training-patterns")
+        SecKbEvalCase("laboratorio Docker evidencia hipotese validacao manual", "methodology-lab-training-patterns"),
+        SecKbEvalCase("source map sourcesContent bundle revisao artefatos redacao", "artifact-review-universal"),
+        SecKbEvalCase("lockfile advisory dependencia conhecida supply chain install script", "artifact-dependencies-supply-chain"),
+        SecKbEvalCase("Dockerfile Kubernetes privileged Terraform IAM bucket publico", "artifact-containers-iac"),
+        SecKbEvalCase("OpenAPI GraphQL HAR Authorization redacao artefatos API", "api-artifacts-openapi-graphql-har")
     )
 }
 
@@ -1371,6 +1375,7 @@ SecurityEvaluationReport secRunEvaluation(String home) {
         }
     }
 
+    var ar = secRunArtifactEval(home)
     var report = "# Kof-Mind Security Evaluation\n\n"
     report += "- Timestamp: " + stamp + "\n"
     report += "- Casos de raciocinio: " + String.valueOf(rc.cases) + " (aprovados exatos=" + String.valueOf(rc.passed)
@@ -1411,6 +1416,15 @@ SecurityEvaluationReport secRunEvaluation(String home) {
         + " precision=" + String.valueOf(sc.precision()) + " recall=" + String.valueOf(sc.recall()) + " F1=" + String.valueOf(sc.f1())
         + " redacao_ok=" + String.valueOf(sc.redactionOk) + "/" + String.valueOf(sc.redactionChecks)
         + " material_publico/placeholders nao viram segredo\n"
+    report += "- Revisao de artefatos (dataset sintetico/autoral): casos=" + String.valueOf(ar.cases) + " aprovados=" + String.valueOf(ar.passed)
+        + " dev=" + String.valueOf(ar.devPassed) + "/" + String.valueOf(ar.devCases)
+        + " holdout=" + String.valueOf(ar.holdoutPassed) + "/" + String.valueOf(ar.holdoutCases)
+        + " indicadores_P=" + String.valueOf(ar.precision) + " R=" + String.valueOf(ar.recall) + " F1=" + String.valueOf(ar.f1)
+        + " segredos_P=" + String.valueOf(ar.secretPrecision) + " R=" + String.valueOf(ar.secretRecall) + " F1=" + String.valueOf(ar.secretF1)
+        + " redacao=" + String.valueOf(ar.redactionOk) + "/" + String.valueOf(ar.redactionChecks)
+        + " endpoints=" + String.valueOf(ar.endpointOk) + "/" + String.valueOf(ar.endpointChecks)
+        + " correlacoes=" + String.valueOf(ar.correlationOk) + "/" + String.valueOf(ar.correlationChecks)
+        + " limites=" + String.valueOf(ar.limitationOk) + "/" + String.valueOf(ar.limitationChecks) + "\n"
     if (hasPrev) {
         report += "- Comparacao com avaliacao anterior (" + prevStamp + "): dF1_raciocinio=" + String.valueOf(dReasF1)
             + " dTop1_KB=" + String.valueOf(dKbTop1) + " dF1_aprendizagem=" + String.valueOf(dLearnF1)
@@ -1518,7 +1532,7 @@ SecurityEvaluationReport secRunEvaluation(String home) {
         + ",\"reasoning_f1_delta\":" + String.valueOf(dReasF1) + ",\"kb_top1_delta\":" + String.valueOf(dKbTop1)
         + ",\"learning_f1_after_delta\":" + String.valueOf(dLearnF1)
         + ",\"learning_brier_after_delta\":" + String.valueOf(dLearnBrier)
-        + ",\"regression\":" + secBool(regression) + "}}"
+        + ",\"regression\":" + secBool(regression) + "},\"artifact_review\":" + ar.json + "}"
 
     secWriteFile(home + "/security/reports/eval-latest.md", report)
     secAppendFile(home + "/security/reports/eval-history.jsonl", json + "\n")
@@ -1588,6 +1602,7 @@ test "security evaluation quality gates", "unit" {
     assert(r.json.contains("\"secret_intel\":{\"cases\":10,\"passed\":10") && md.contains("redacao_ok="), "Secret Intelligence sem FP de chave publica/placeholders e sem vazamento")
     assert(r.json.contains("\"calibration\":{\"method\":\"platt\"") && r.json.contains("\"leakage_free\":true"), "calibracao independente sem leakage")
     assert(r.json.contains("\"lab_holdout\":{\"cases\":14") && r.json.contains("\"passed\":14"), "holdout derivado dos labs")
+    assert(r.json.contains("\"artifact_review\":{") && r.json.contains("\"cases\":13") && r.json.contains("\"redaction_ok\":13"), "avaliacao de artefatos integrada com redacao")
     assert(secJsonRawDouble(r.json, "calibrated_ece") < secJsonRawDouble(r.json, "raw_ece"), "Platt reduz ECE autoral")
     assert(secJsonRawDouble(r.json, "calibrated_brier") < secJsonRawDouble(r.json, "raw_brier"), "Platt reduz Brier autoral")
     var json = secReadFile(home + "/security/reports/eval-history.jsonl")

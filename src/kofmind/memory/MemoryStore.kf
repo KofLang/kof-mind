@@ -1,7 +1,186 @@
 package kofmind.memory
 
+import kof.shell
 import kofmind.core.*
 import kofmind.runtime.*
+
+// Escrita atômica: cria arquivo temporário exclusivo (createNew), grava e
+// troca via `mv -f` (rename POSIX atômico). Sem fallback inseguro de escrita
+// direta: se o rename falhar, o estado antigo é preservado e o tmp é removido.
+Bool memAtomicWrite(String path, String content, String dirPath) {
+    var tmp = path + ".tmp." + String.valueOf(time.now()) + "." + String.valueOf(random.int(1000000))
+    var tmpFile = File(tmp)
+    if (tmpFile.createNew() == false) {
+        return false
+    }
+    if (tmpFile.writeText(content) == false) {
+        deleteIfExists(tmp)
+        return false
+    }
+    memSyncFile(tmp, dirPath)
+    var r = shell.runWith(listOf("mv", "-f", tmp, path), dirPath, mapOf())
+    if (r.exitCode != 0) {
+        deleteIfExists(tmp)
+        return false
+    }
+    memSyncFile(path, dirPath)
+    return true
+}
+
+void memSyncFile(String path, String dirPath) {
+    if (File("/usr/bin/sync").exists()) {
+        shell.runWith(listOf("/usr/bin/sync", "-f", path), dirPath, mapOf())
+    }
+}
+
+String memCurrentPid() {
+    try {
+        var raw = File("/proc/self/stat").readText()
+        if (raw != null && raw.trim().length() > 0) {
+            var parts = raw.trim().split(" ")
+            if (parts.length > 0 && parts[0].trim().length() > 0) {
+                return parts[0].trim()
+            }
+        }
+    } catch (String e) {
+    }
+    return "0"
+}
+
+String memLockField(String raw, String key) {
+    if (raw == null) {
+        return ""
+    }
+    for (var line in raw.split("\n")) {
+        var t = line.trim()
+        if (t.startsWith(key + "=")) {
+            return t.substring(key.length() + 1).trim()
+        }
+    }
+    return ""
+}
+
+Long memLockTimestamp(String lockPath) {
+    if (File(lockPath).exists()) {
+        var raw = File(lockPath).readText()
+        if (raw != null) {
+            var ts = math.parseLongOrDefault(memLockField(raw, "started"), 0L)
+            if (ts > 0L) {
+                return ts
+            }
+        }
+        try {
+            return File(lockPath).modifiedTime()
+        } catch (String e) {
+            return 0L
+        }
+    }
+    return 0L
+}
+
+Bool memPidAlive(String pid) {
+    var p = math.parseIntOrDefault(pid, 0)
+    if (p <= 0) {
+        return false
+    }
+    return File("/proc/" + String.valueOf(p)).exists()
+}
+
+// Detecta lock órfão: dono morto (via /proc), lease expirado (>10s), formato
+// inválido ou lock-legado em diretório com dono numérico antigo.
+Bool memLockIsStale(String lockPath) {
+    var isDir = Path(lockPath).isDirectory()
+    if (isDir) {
+        var owner = File(lockPath + "/owner").readText()
+        if (owner == null || owner.trim().length() == 0) {
+            return true
+        }
+        var oldTs = math.parseLongOrDefault(owner.trim(), 0L)
+        return oldTs <= 0L || time.now() - oldTs > 10000L
+    }
+    if (File(lockPath).isSymlink() == true) {
+        return true
+    }
+    var raw = File(lockPath).readText()
+    if (raw == null || raw.trim().length() == 0) {
+        var mt = memLockTimestamp(lockPath)
+        return mt <= 0L || time.now() - mt > 2000L
+    }
+    var pid = memLockField(raw, "pid")
+    var started = math.parseLongOrDefault(memLockField(raw, "started"), 0L)
+    if (started <= 0L) {
+        // Metadado ainda não escrito (janela de criação): usa mtime e só
+        // recupera após lease curto para não roubar lock recém-criado.
+        var mt2 = memLockTimestamp(lockPath)
+        return mt2 <= 0L || time.now() - mt2 > 2000L
+    }
+    if (time.now() - started > 10000L) {
+        return true
+    }
+    if (pid.length() > 0 && pid != "0" && memPidAlive(pid) == false) {
+        return true
+    }
+    return false
+}
+
+// Lock cooperativo entre processos via createNew() atômico (POSIX O_CREAT|O_EXCL)
+// + lease com PID/timestamp/token. Lock órfão é recuperado somente após
+// comprovar PID morto ou lease expirado (>10s). A remoção usa File.delete()
+// nativo; o release só apaga o lock se o PID dono ainda for este processo.
+Bool memAcquireLock(String dirPath) {
+    Directory(dirPath).createDirectories()
+    var lockPath = dirPath + "/memory.lock"
+    var deadline = time.now() + 2500
+    var myPid = memCurrentPid()
+    var myToken = String.valueOf(time.now()) + "-" + String.valueOf(random.int(1000000))
+    while (time.now() < deadline) {
+        var lockFile = File(lockPath)
+        if (lockFile.createNew()) {
+            var content = "pid=" + myPid + "\nstarted=" + String.valueOf(time.now()) + "\ntoken=" + myToken + "\n"
+            if (lockFile.writeText(content) == false) {
+                deleteIfExists(lockPath)
+                return false
+            }
+            return true
+        }
+        if (memLockIsStale(lockPath)) {
+            if (Path(lockPath).isDirectory()) {
+                Directory(lockPath).delete()
+            } else if (File(lockPath).isSymlink() == true) {
+                deleteIfExists(lockPath)
+            } else {
+                File(lockPath).delete()
+            }
+            continue
+        }
+        // espera curta ocupada (Kof não expõe sleep nativo)
+        var w = time.now()
+        while (time.now() - w < 5) {
+        }
+    }
+    return false
+}
+
+void memReleaseLock(String dirPath) {
+    var lockPath = dirPath + "/memory.lock"
+    if (File(lockPath).exists() == false && Path(lockPath).isSymlink() == false) {
+        return
+    }
+    if (Path(lockPath).isDirectory()) {
+        return
+    }
+    var raw = File(lockPath).readText()
+    if (raw == null) {
+        deleteIfExists(lockPath)
+        return
+    }
+    var pid = memLockField(raw, "pid")
+    if (pid.length() > 0 && pid != memCurrentPid()) {
+        // Lock foi recuperado por outro processo; não removê-lo.
+        return
+    }
+    deleteIfExists(lockPath)
+}
 
 // Memória de longo prazo: entrada imutável com procedência.
 // kinds: episodic (interações) | declarative (fatos) | semantic (conceitos)
@@ -61,6 +240,10 @@ class MemoryStore {
     }
 
     void load() {
+        this.loadFromDisk()
+    }
+
+    void loadFromDisk() {
         this.items = listOf()
         this.postings = mapOf()
         this.docs = listOf()
@@ -114,16 +297,57 @@ class MemoryStore {
 
     Bool persistAppend(MemoryEntry e) {
         Directory(this.dirPath).createDirectories()
-        return File(this.path).appendText(json.encode(e) + "\n")
+        var locked = memAcquireLock(this.dirPath)
+        if (locked == false) {
+            return false
+        }
+        var ok = File(this.path).appendText(json.encode(e) + "\n")
+        if (ok) {
+            memSyncFile(this.path, this.dirPath)
+        }
+        memReleaseLock(this.dirPath)
+        return ok
     }
 
-    Bool saveAll() {
+    Bool saveAllUnlocked() {
         Directory(this.dirPath).createDirectories()
         var out = ""
         for (var e in this.items) {
             out += json.encode(e) + "\n"
         }
-        return File(this.path).writeText(out)
+        return memAtomicWrite(this.path, out, this.dirPath)
+    }
+
+    Bool saveAll() {
+        var locked = memAcquireLock(this.dirPath)
+        if (locked == false) {
+            return false
+        }
+        // Merge multi-processo: preserva entradas do disco que este processo
+        // ainda não conhece (ex.: outro processo fez remember).
+        if (File(this.path).exists()) {
+            var diskRaw = File(this.path).readText()
+            if (diskRaw != null) {
+                var knownIds: List<String> = listOf()
+                for (var e0 in this.items) {
+                    knownIds.add(e0.id)
+                }
+                for (var line in diskRaw.split("\n")) {
+                    if (line.trim().length() == 0) {
+                        continue
+                    }
+                    var de = decodeEntry(line)
+                    if (de != null && knownIds.contains(de.id) == false) {
+                        this.items.add(de)
+                        knownIds.add(de.id)
+                    }
+                }
+                this.reindex()
+            }
+        }
+        var ok = this.saveAllUnlocked()
+        memReleaseLock(this.dirPath)
+        return ok
     }
 
     String nextId() {
@@ -150,7 +374,11 @@ class MemoryStore {
             }
         }
         this.docs.add(uniq)
-        this.persistAppend(e)
+        if (this.persistAppend(e) == false) {
+            // Garante persistência mesmo se o append falhar (ex.: diretório
+            // recriado): faz gravação atômica do estado em memória.
+            this.saveAll()
+        }
         return e
     }
 
@@ -159,6 +387,12 @@ class MemoryStore {
     }
 
     Bool forget(String id) {
+        var locked = memAcquireLock(this.dirPath)
+        if (locked == false) {
+            return false
+        }
+        // Recarrega sob lock para não perder atualizações de outros processos.
+        this.loadFromDisk()
         var kept: List<MemoryEntry> = listOf()
         var removed = false
         for (var e in this.items) {
@@ -171,8 +405,9 @@ class MemoryStore {
         if (removed) {
             this.items = kept
             this.reindex()
-            this.saveAll()
+            this.saveAllUnlocked()
         }
+        memReleaseLock(this.dirPath)
         return removed
     }
 
@@ -264,21 +499,38 @@ class MemoryStore {
         return out
     }
 
-    // Consolidação: dedup por texto normalizado (mantém maior confiança),
-    // e marca como hipótese as variantes contraditórias de menor confiança.
+    // Consolidação: dedup por texto normalizado mantendo a entrada de MAIOR
+    // confiança (empate: mais recente) e preservando a origem/ID vencedores;
+    // marca como hipótese as variantes contraditórias de menor confiança.
     Map<String, String> consolidate() {
-        var seen: Map<String, String> = mapOf()
+        var locked = memAcquireLock(this.dirPath)
+        if (locked == false) {
+            var failed: Map<String, String> = mapOf("dropped", "0", "downgraded", "0", "total", String.valueOf(this.items.size), "error", "lock indisponivel")
+            return failed
+        }
+        // Recarrega sob lock para consolidar o estado mais recente do disco
+        // (merge multi-processo em vez de sobrescrever com cópia stale).
+        this.loadFromDisk()
+        var seen: Map<String, Int> = mapOf()
         var kept: List<MemoryEntry> = listOf()
         var dropped = 0
         var downgraded = 0
         for (var e in this.items) {
             var key = normalize(e.text)
-            var prevId = seen.get(key)
-            if (prevId == null) {
-                seen.put(key, e.id)
+            var idx = seen.get(key)
+            if (idx == null) {
+                seen.put(key, kept.size)
                 kept.add(e)
             } else {
                 dropped = dropped + 1
+                var prev = kept[idx]
+                var prefer = e.confidence > prev.confidence
+                if (e.confidence == prev.confidence && e.ts > prev.ts) {
+                    prefer = true
+                }
+                if (prefer) {
+                    kept.set(idx, e)
+                }
             }
         }
         this.items = kept
@@ -314,7 +566,8 @@ class MemoryStore {
                 this.items = fixed
             }
         }
-        this.saveAll()
+        this.saveAllUnlocked()
+        memReleaseLock(this.dirPath)
         var report: Map<String, String> = mapOf("dropped", String.valueOf(dropped), "downgraded", String.valueOf(downgraded), "total", String.valueOf(this.items.size))
         return report
     }
@@ -413,6 +666,64 @@ test "busca sem match devolve vazio", "unit" {
     assert(hits.size == 0, "sem falso positivo")
 }
 
+test "memoria: merge multi-processo preserva escritas concorrentes", "unit" {
+    var dir = "/tmp/kofmind-mem-mp-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    var a = MemoryStore(dir)
+    a.load()
+    var b = MemoryStore(dir)
+    b.load()
+    var ea = a.remember("declarative", "entrada do processo A", "mp", "a", 0.9, "a", false)
+    var eb = b.remember("declarative", "entrada do processo B", "mp", "b", 0.9, "b", false)
+    // B consolidava a própria cópia em memória e perdia A; agora recarrega sob lock.
+    var rep = b.consolidate()
+    assert(rep.get("error") == null, "sem erro de lock")
+    var c = MemoryStore(dir)
+    c.load()
+    assert(c.count() == 2, "ambas as entradas preservadas no disco")
+    var ids: List<String> = listOf()
+    for (var e in c.items) {
+        ids.add(e.id)
+    }
+    assert(ids.contains(ea.id) && ids.contains(eb.id), "ids de A e B presentes")
+    // forget recarrega sob lock e não apaga entradas de outro processo.
+    var b2 = MemoryStore(dir)
+    b2.load()
+    var tmpStore = MemoryStore(dir)
+    tmpStore.load()
+    // B2 esquece apenas sua entrada; a de A permanece no disco.
+    assert(b2.forget(eb.id), "removeu B")
+    var c2 = MemoryStore(dir)
+    c2.load()
+    assert(c2.count() == 1 && c2.items[0].id == ea.id, "A preservado após forget concorrente")
+    shell.runWith(listOf("rm", "-rf", dir), "/tmp", mapOf())
+}
+
+test "memoria: lock orfao antigo e recuperado", "unit" {
+    var dir = "/tmp/kofmind-mem-lock-" + String.valueOf(time.now())
+    Directory(dir).createDirectories()
+    // Lock legado em diretório com owner numérico antigo.
+    Directory(dir + "/memory.lock").createDirectories()
+    File(dir + "/memory.lock/owner").writeText("1")
+    assert(memAcquireLock(dir), "lock legado antigo removido e readquirido")
+    var lockRaw = File(dir + "/memory.lock").readText()
+    var lr = ""
+    if (lockRaw != null) {
+        lr = lockRaw
+    }
+    assert(lr.contains("pid="), "novo lease com PID gravado")
+    assert(lr.contains("started="), "lease com timestamp")
+    assert(memLockIsStale(dir + "/memory.lock") == false, "lock vivo nao e stale")
+    memReleaseLock(dir)
+    assert(File(dir + "/memory.lock").exists() == false, "lock liberado")
+    // PID morto/inexistente + lease expirado sao recuperados.
+    File(dir + "/memory.lock").createNew()
+    File(dir + "/memory.lock").writeText("pid=999999\nstarted=" + String.valueOf(time.now()) + "\ntoken=x\n")
+    assert(memAcquireLock(dir), "PID morto recuperado")
+    memReleaseLock(dir)
+    shell.runWith(listOf("rm", "-rf", dir), "/tmp", mapOf())
+}
+
 test "consolidacao resolve contradição", "unit" {
     var dir = "/tmp/kofmind-mem-test2"
     Directory(dir).createDirectories()
@@ -432,4 +743,46 @@ test "consolidacao resolve contradição", "unit" {
     }
     assert(facts.size == 1, "um fato final")
     assert(facts[0].text.contains("esferica"), "maior confiança venceu")
+}
+
+test "consolidacao mantém a maior confiança mesmo se a duplicata vier depois", "unit" {
+    var dir = "/tmp/kofmind-mem-test4"
+    Directory(dir).createDirectories()
+    File(dir + "/memory.jsonl").delete()
+    var store = MemoryStore(dir)
+    store.load()
+    store.remember("declarative", "servidor usa TLS 1.2", "tls", "rumor", 0.35, "tls", false)
+    store.remember("declarative", "servidor usa TLS 1.2", "tls", "manual-oficial", 0.96, "tls", false)
+    var report = store.consolidate()
+    assert(report.get("dropped") == "1", "duplicata descartada")
+    assert(store.items.size == 1, "uma entrada")
+    assert(store.items[0].confidence == 0.96, "maior confiança preservada")
+    assert(store.items[0].source == "manual-oficial", "origem vencedora preservada")
+    var reload = MemoryStore(dir)
+    reload.load()
+    assert(reload.items.size == 1 && reload.items[0].source == "manual-oficial", "persistiu vencedora")
+}
+
+test "memoria grava atomicamente e recarrega escapes", "unit" {
+    var dir = "/tmp/kofmind-mem-test5"
+    Directory(dir).createDirectories()
+    File(dir + "/memory.jsonl").delete()
+    var store = MemoryStore(dir)
+    store.load()
+    var original = "linha \"x\" \\ e acucar com acento: ação"
+    store.remember("declarative", original, "escape", "test", 0.9, "x", false)
+    var reload = MemoryStore(dir)
+    reload.load()
+    assert(reload.items.size == 1, "uma entrada")
+    assert(reload.items[0].text == original, "escapes preservados")
+    var names = Directory(dir).list()
+    for (var en in names) {
+        assert(en.name.endsWith(".tmp") == false && en.name.contains(".tmp.") == false, "sem temporario sobrando")
+        assert(en.name != "memory.lock", "lock liberado")
+    }
+    assert(File(dir + "/memory.lock").exists() == false, "lock removido")
+    store.forget(reload.items[0].id)
+    var reload2 = MemoryStore(dir)
+    reload2.load()
+    assert(reload2.items.size == 0, "forget persistiu")
 }

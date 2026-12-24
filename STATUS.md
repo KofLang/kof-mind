@@ -1,6 +1,6 @@
 # kof-mind — status, auditoria e evolução
 
-> branch `lab` · HEAD `e8f7f5b` · atualizado 23/12/2026
+> branch `lab` · HEAD `510f219` · atualizado 24/12/2026
 > Todos os números abaixo foram medidos executando o código; nada foi inferido.
 
 ---
@@ -134,11 +134,22 @@ Missão pesquisa/recuperação (12/18)
 
 ## 5. O que falta para o critério de sucesso completo
 
-1. Detecção de contradição entre fontes e retomada de pesquisa.
-2. Mais domínios especializados além de engenharia (o generalista cobre o resto por pesquisa).
-3. Provedor de pesquisa adicional (hoje só Wikipédia PT-BR).
-4. Suíte completa estável sem depender da rede (mover testes ao vivo para um perfil opcional).
-5. Benchmark multidisciplinar de 150 perguntas (existem 15 + 16 + métricas; falta o volume pedido).
+> **Atualização 24/12** — os 5 itens desta lista foram entregues na missão
+> Evolução de Conhecimento (`docs/evolucao-conhecimento-fase0.md`):
+> 1. contradição entre fontes e retomada de pesquisa → `learning/Evolution.kf`
+>    (ContradictionAnalyzer) + `learning/ResearchCheckpoint.kf` (✓);
+> 2. mais domínios → `learning/domains/Core.kf` (matemática, física, biologia) (✓);
+> 3. provedor adicional → `research/ResearchProvider.kf` (`MdnResearchProvider`) (✓);
+> 4. testes sem rede → perfis `offline` (tag `unit`) e `live` (tag `network`)
+>    (`scripts/test-profile.sh`; `docs/perfis-de-teste.md`) (✓);
+> 5. benchmark de 150 → `data/bench/multidisciplinar-150.jsonl` + `bench/MultidisciplinaryBench.kf` (✓).
+
+O que continua aberto (limites honestos, ver `docs/REMAINING_LIMITATIONS.md`
+e fins de `docs/evolucao-conhecimento-fase0.md`): contradição é lexical;
+independência de fontes é domínio + Jaccard; calibração tem 14 casos
+rotulados (brier=0.079 ece=0.186); benchmark 150 sem pesquisa responde 1 e
+abstém 149; suíte completa leva ~17 h (~6 min/arquivo, catálogo re-executado
+por arquivo); `qemu`/native cross e TLS são limitações de ambiente/runtime.
 
 ---
 

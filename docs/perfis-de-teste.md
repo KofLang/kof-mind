@@ -25,13 +25,14 @@ Perfis:
 
 | perfil | comando | o que roda |
 |---|---|---|
-| **offline** (padrão, gate de CI) | `scripts/test-profile.sh offline` | `--tag unit` → 531 testes, sem rede |
+| **offline** (padrão, gate de CI) | `scripts/test-profile.sh offline` | `--tag unit` → 533 testes, sem rede |
 | **slow** | `scripts/test-profile.sh slow` | `--tag slow` → os 2 benchmarks pesados (150 perguntas, learning com oráculo), opt-in |
 | **live** | `scripts/test-profile.sh live` | `--tag network` → os 8 de rede (Wikipédia/MDN/CWE ao vivo) |
 | **sandbox** | `scripts/test-profile.sh sandbox` | `--tag sandboxcompile` → o teste que compila um `.kf` real dentro do sandbox (`CodeTool.kf`) |
 | **all** | `scripts/test-profile.sh all` | tudo |
+| **file** (loop de dev) | `scripts/test-profile.sh file src/kofmind/bench/Perf.kf` | um arquivo só, `--tag unit` (ou a tag passada como 3º argumento); valida que o arquivo existe |
 
-Contagem medida em 24/12: 549 `test` declarados em `src/` — 531 `unit`,
+Contagem medida em 24/12: 551 `test` declarados em `src/` — 533 `unit`,
 8 `network` (CitationTest 2, ResearchProvider 2, SearchTools 2, WebReader 2),
 2 `slow` e 1 `sandboxcompile` (CodeTool: compila um `.kf` real no sandbox).
 
@@ -56,7 +57,9 @@ passa de 15 h. O ganho da Fase 7 é que ela **não depende mais de rede** e
 que o perfil live isola os 8 testes de rede.
 
 Para desenvolver sem pagar esse custo, use o arquivo diretamente e só a
-tag `unit`: `kof test <arquivo> --module-root src --tag unit`. A suíte
+tag `unit`: `scripts/test-profile.sh file <arquivo.kf>` (equivale a
+`kof test <arquivo> --module-root src --tests-only --tag unit`) — medido em
+`runtime/Fs.kf`: 2 testes, 0 failed, 3 s. A suíte
 completa fica para o fechamento de unidade (ver `docs/coordenacao/FRENTES.md`
 sobre não rodar dois `kof test` ao mesmo tempo no mesmo `/tmp`).
 

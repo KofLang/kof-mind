@@ -6,6 +6,9 @@
 #   live        — testes que falam com a rede de verdade (Wikipédia/MDN, instável).
 #   sandbox     — teste que compila um .kf real dentro do sandbox (opt-in).
 #   all         — tudo, inclusive rede.
+#   file <arq> [tag] — um arquivo só (padrão tag unit): o loop rápido de dev.
+#                 (o runner re-executa o catálogo do módulo por arquivo;
+#                  ~6 min por arquivo em 24/12 — ver docs/perfis-de-teste.md)
 #
 # Implementação: o runner do Kof filtra por TAG POR INCLUSÃO (--tag a,b = união).
 # Cada teste declarado carrega uma tag: "unit" (offline), "network" (rede),
@@ -49,8 +52,30 @@ case "$PROFILE" in
     echo "[profile] all: tudo, inclusive rede"
     exec "$KOF" test src --tests-only --module-root src
     ;;
+  file)
+    FILE="${2:-}"
+    TAG="${3:-unit}"
+    if [ -z "$FILE" ]; then
+      echo "uso: scripts/test-profile.sh file <arquivo.kf> [unit|network|slow|sandboxcompile|all]" >&2
+      exit 2
+    fi
+    case "$FILE" in
+      /*) ABS="$FILE" ;;
+      *) ABS="$ROOT/$FILE" ;;
+    esac
+    if [ ! -f "$ABS" ]; then
+      echo "[profile] file: nao existe: $FILE" >&2
+      exit 2
+    fi
+    if [ "$TAG" = "all" ]; then
+      echo "[profile] file: $FILE (todas as tags)"
+      exec "$KOF" test "$FILE" --module-root src --tests-only
+    fi
+    echo "[profile] file: $FILE (tag $TAG)"
+    exec "$KOF" test "$FILE" --module-root src --tests-only --tag "$TAG"
+    ;;
   *)
-    echo "uso: scripts/test-profile.sh [offline|slow|live|sandbox|all]" >&2
+    echo "uso: scripts/test-profile.sh [offline|slow|live|sandbox|all|file <arquivo.kf> [tag]]" >&2
     exit 2
     ;;
 esac

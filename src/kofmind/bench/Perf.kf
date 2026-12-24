@@ -89,8 +89,32 @@ Long usedHeapBytes() {
     return 0L
 }
 
+// CPU do processo em ticks de clock (utime+stime, campos 14 e 15 de
+// /proc/self/stat; Linux). O nome do processo entre parênteses pode ter
+// espaços — por isso a contagem parte do último ')'. Degrada para 0 fora do
+// Linux ou se o arquivo não existir (não inventa).
+Long processCpuTicks() {
+    var t = File("/proc/self/stat").readText()
+    if (t == null) {
+        return 0L
+    }
+    var close = t.lastIndexOf(")")
+    if (close < 0) {
+        return 0L
+    }
+    var rest = t.substring(close + 1).trim()
+    var fields = rest.split(" ")
+    // rest[0] = estado (campo 3); utime=14 -> index 11, stime=15 -> index 12
+    if (fields.length < 13) {
+        return 0L
+    }
+    var ut = math.parseLongOrDefault(fields[11].trim(), 0L)
+    var st = math.parseLongOrDefault(fields[12].trim(), 0L)
+    return ut + st
+}
+
 // ---------------- cenário real: conversação ----------------
-record ConversationPerf(Int calls, Int p50, Int p95, Int p99, Int max, Int mean, Int total)
+record ConversationPerf(Int calls, Int p50, Int p95, Int p99, Int max, Int mean, Int total, Long cpuTicks)
 
 ConversationPerf measureConversation(String dir) {
     Directory(dir).createDirectories()
@@ -104,6 +128,7 @@ ConversationPerf measureConversation(String dir) {
         "calcule 2 mais 2", "o que você sabe?", "quem é você?", "obrigado", "tchau")
     var samples: List<Int> = listOf()
     var total = 0L
+    var cpu0 = processCpuTicks()
     for (var t in turns) {
         var t0 = time.now()
         e.respond(t)
@@ -111,16 +136,17 @@ ConversationPerf measureConversation(String dir) {
         samples.add(dt)
         total = total + dt
     }
+    var cpuDelta = processCpuTicks() - cpu0
     var mean = 0
     if (samples.size() > 0) {
         mean = (total / samples.size()) as Int
     }
     return ConversationPerf(samples.size(), percentile(samples, 50), percentile(samples, 95),
-        percentile(samples, 99), percentile(samples, 100), mean, total as Int)
+        percentile(samples, 99), percentile(samples, 100), mean, total as Int, cpuDelta)
 }
 
 // ---------------- cenário real: pesquisa adaptativa (provider fake) ----------------
-record ResearchPerf(Int queries, Int sourcesAccepted, Int redundant, Int totalMs, Int meanMs, Long heapBefore, Long heapAfter)
+record ResearchPerf(Int queries, Int sourcesAccepted, Int redundant, Int totalMs, Int meanMs, Long heapBefore, Long heapAfter, Long cpuTicks)
 
 ResearchPerf measureResearch(String dir, String subject) {
     Directory(dir).createDirectories()
@@ -130,16 +156,18 @@ ResearchPerf measureResearch(String dir, String subject) {
     var r = AdaptiveResearcher()
     r.useProvider(prov)
     var h0 = usedHeapBytes()
+    var c0 = processCpuTicks()
     var t0 = time.now()
     r.research(subject, defaultResearchConfig())
     var total = (time.now() - t0) as Int
+    var c1 = processCpuTicks() - c0
     var h1 = usedHeapBytes()
     var q = prov.queries.size()
     var mean = 0
     if (q > 0) {
         mean = total / q
     }
-    return ResearchPerf(q, 0, redundantCount(stringList(prov.queries)), total, mean, h0, h1)
+    return ResearchPerf(q, 0, redundantCount(stringList(prov.queries)), total, mean, h0, h1, c1)
 }
 
 List<String> stringList(List<String> xs) {
@@ -163,11 +191,12 @@ String formatPerf(ConversationPerf c, ResearchPerf r) {
     var out = "Perf conversa: calls=" + String.valueOf(c.calls)
         + " p50=" + String.valueOf(c.p50) + "ms p95=" + String.valueOf(c.p95)
         + "ms p99=" + String.valueOf(c.p99) + "ms max=" + String.valueOf(c.max)
-        + "ms mean=" + String.valueOf(c.mean) + "ms\n"
+        + "ms mean=" + String.valueOf(c.mean) + "ms cpuTicks=" + String.valueOf(c.cpuTicks) + "\n"
     out += "Perf pesquisa: queries=" + String.valueOf(r.queries)
         + " redundantes=" + String.valueOf(r.redundant)
         + " total=" + String.valueOf(r.totalMs) + "ms mean=" + String.valueOf(r.meanMs) + "ms"
-        + " heap=" + String.valueOf(r.heapBefore) + "->" + String.valueOf(r.heapAfter) + "\n"
+        + " heap=" + String.valueOf(r.heapBefore) + "->" + String.valueOf(r.heapAfter)
+        + " cpuTicks=" + String.valueOf(r.cpuTicks) + "\n"
     return out
 }
 
@@ -185,6 +214,19 @@ test "perf: operacoes redundantes contadas", "unit" {
     assert(redundantCount(listOf("x", "y")) == 0, "nenhuma")
 }
 
+test "perf: cpu do processo (ticks do /proc/self/stat) nao decresce", "unit" {
+    var t0 = processCpuTicks()
+    var acc = 0L
+    var i = 0
+    while (i < 200000) {
+        acc = acc + i
+        i = i + 1
+    }
+    var t1 = processCpuTicks()
+    println("CPU ticks t0=" + String.valueOf(t0) + " t1=" + String.valueOf(t1))
+    assert(t0 >= 0L && t1 >= t0, "cpu ticks monotonico")
+}
+
 test "perf: cenarios reais medem e reportam", "unit" {
     var c = measureConversation("/tmp/km-perf-conv-" + String.valueOf(time.now()))
     var r = measureResearch("/tmp/km-perf-res-" + String.valueOf(time.now()), "prompt injection")
@@ -193,4 +235,5 @@ test "perf: cenarios reais medem e reportam", "unit" {
     assert(c.calls == 8, "8 chamadas de conversa")
     assert(c.p99 >= c.p50, "p99 >= p50")
     assert(r.queries >= 1, "consultas de pesquisa")
+    assert(out.contains("cpuTicks="), "cpu reportado")
 }

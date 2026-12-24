@@ -319,10 +319,22 @@ tree está limpo em `492eb17`.
     total 3ms, RSS 87.588 → 87.620 kB.
 - Medido agora, não herda número de relatório anterior.
 
+### Fase 8+ — CPU do processo via `/proc/self/stat` (24/12)
+
+`processCpuTicks()` lê utime+stime (campos 14/15 de `/proc/self/stat`, Linux;
+contagem a partir do último `)` porque o nome do processo pode ter espaços;
+degrada para 0 fora do Linux). Medido nos dois cenários reais do `bench/Perf`:
+conversação `cpuTicks=21` (8 turnos), pesquisa `cpuTicks=1` (8 consultas).
+`formatPerf` passou a reportar `cpuTicks=` em ambos; teste novo
+"perf: cpu do processo (ticks do /proc/self/stat) nao decresce" — **0 failed
+of 496** no arquivo `bench/Perf.kf`.
+
 ### Limites honestos da Fase 8
 
 - RSS via `/proc` é Linux; em outros alvos devolve 0 (não inventa).
-- CPU por consulta não tem API Kof; o tooling `kof profile` mede o processo.
+- CPU por consulta é medida em ticks do processo inteiro (delta entre início
+  e fim do cenário, não por chamada isolada — o runtime Kof não expõe CPU por
+  thread); granularidade do clock do kernel (tipicamente 100 Hz).
 - Os cenários usam provider fake para determinismo; o tempo real da pesquisa
   externa (Wikipédia) varia com a rede.
 

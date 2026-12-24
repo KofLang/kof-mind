@@ -73,7 +73,7 @@ SandboxCapabilities probeSandboxCapabilitiesWithBins(String bwrapBin, String tim
     if (probe.exitCode != 0) {
         return SandboxCapabilities(false, true, false, true, true, "bwrap/unshare-net indisponivel neste host (exit=" + String.valueOf(probe.exitCode) + ")")
     }
-    var rp = process.run(prlimitBin, "--nproc=1024", "--nofile=256", "--", "/bin/true")
+    var rp = process.run(prlimitBin, "--nproc=" + String.valueOf(sandboxNproc()), "--nofile=256", "--", "/bin/true")
     if (rp.exitCode != 0) {
         return SandboxCapabilities(false, true, true, false, true, "prlimit nao aplicavel neste host (exit=" + String.valueOf(rp.exitCode) + ")")
     }
@@ -131,6 +131,54 @@ Long sandboxMemBytes() {
         n = 8589934592L
     }
     return n
+}
+
+// RLIMIT_NPROC é por usuário (soma de threads de todos os processos da
+// sessão) e o kernel conta a própria criação de namespace (CLONE_NEWUSER)
+// como tarefa; com o usuário já perto de 1024 threads (JVM do `kof test`),
+// --nproc=1024 faz bwrap falhar com EAGAIN ("Creating new namespace failed").
+// O piso sobe para o total atual do usuário + 1024, com override por env.
+Int sandboxUserThreads() {
+    var uidRun = process.run("id", "-u")
+    var uid = uidRun.stdout.trim()
+    if (uidRun.exitCode != 0 || uid.length() == 0) {
+        return 0
+    }
+    var psRun = process.run("ps", "-u", uid, "-o", "nlwp=")
+    if (psRun.exitCode != 0) {
+        return 0
+    }
+    var total = 0
+    for (var line in psRun.stdout.split("\n")) {
+        var t = line.trim()
+        if (t.length() > 0) {
+            total = total + math.parseIntOrDefault(t, 0)
+        }
+    }
+    return total
+}
+
+Int sandboxNproc() {
+    var raw = config.env("KOFMIND_SANDBOX_NPROC")
+    if (raw != null && raw.trim().length() > 0) {
+        var n = math.parseIntOrDefault(raw.trim(), 1024)
+        if (n < 256) {
+            n = 256
+        }
+        if (n > 65536) {
+            n = 65536
+        }
+        return n
+    }
+    var limit = 1024
+    var threads = sandboxUserThreads()
+    if (threads + 1024 > limit) {
+        limit = threads + 1024
+    }
+    if (limit > 65536) {
+        limit = 65536
+    }
+    return limit
 }
 
 SandboxCommand sandboxCommandWithBins(List<String> argv, String workspace, String cwd, Int timeoutMs, List<String> extraRoBinds, String bwrapBin, String timeoutBin, String prlimitBin) {
@@ -199,7 +247,7 @@ SandboxCommand sandboxCommandWithBinsEnv(List<String> argv, String workspace, St
     out.add(prlimitBin)
     out.add("--as=" + String.valueOf(mem))
     out.add("--cpu=" + String.valueOf(secs))
-    out.add("--nproc=1024")
+    out.add("--nproc=" + String.valueOf(sandboxNproc()))
     out.add("--nofile=256")
     out.add("--fsize=104857600")
     out.add("--core=0")

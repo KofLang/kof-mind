@@ -152,9 +152,13 @@ String formatMultidisciplinary(List<BenchScore> scores) {
         }
         sum = sum + s.overlap
     }
+    var meanOverlap = 0.0
+    if (total > 0) {
+        meanOverlap = sum / (total * 1.0)
+    }
     var out = "Benchmark multidisciplinar: " + String.valueOf(total) + " perguntas\n"
     out += "respondidas=" + String.valueOf(answered) + " abstidas=" + String.valueOf(abstained)
-        + " sobreposicao_media=" + String.valueOf(math.roundTo(sum / (total * 1.0), 3)) + "\n"
+        + " sobreposicao_media=" + String.valueOf(math.roundTo(meanOverlap, 3)) + "\n"
     for (var ds in byDomain(scores)) {
         out += "- " + ds.domain + ": n=" + String.valueOf(ds.n) + " resp=" + String.valueOf(ds.answered)
             + " abst=" + String.valueOf(ds.abstained) + " parcial=" + String.valueOf(ds.partial)
@@ -179,4 +183,10 @@ test "bench13: mede acerto por sobreposicao e abstencao", "unit" {
     assert(good.overlap > 0.5, "resposta boa tem sobreposicao alta")
     assert(good.outcome == "answered", "respondida")
     assert(bad.outcome == "abstained", "abstencao detectada")
+}
+
+test "bench13: lista vazia nao divide por zero", "unit" {
+    var out = formatMultidisciplinary(listOf())
+    assert(out.contains("0 perguntas"), "total zero")
+    assert(out.contains("sobreposicao_media=0.0"), "media zero")
 }

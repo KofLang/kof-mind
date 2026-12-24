@@ -2,6 +2,7 @@ package kofmind.tools
 
 import kofmind.tools.ToolSpec
 import kof.shell
+import kofmind.tools.Runtime
 
 // GitTool (Fase B): estado do repositório e operações git por argv direto.
 // Regras de segurança (requisito 2):

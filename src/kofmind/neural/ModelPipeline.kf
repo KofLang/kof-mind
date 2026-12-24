@@ -1,5 +1,9 @@
 package kofmind.neural
 
+import kofmind.neural.Classifier
+import kofmind.neural.Dataset
+import kofmind.neural.Holdout
+import kofmind.neural.ModelStore
 import kof.shell
 
 // Pipeline de promoção de modelos guiado por holdout (P1 §11).

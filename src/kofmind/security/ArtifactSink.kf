@@ -1,5 +1,9 @@
 package kofmind.security
 
+import kofmind.security.ArtifactModels
+import kofmind.security.SecretIntel
+import kofmind.security.Support
+
 // Acumulador de evidências da revisão de artefatos (por review; não persiste
 // segredos brutos). As listas são heterogêneas e serializadas no relatório.
 class SecArtifactSink {

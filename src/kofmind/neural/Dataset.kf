@@ -1,6 +1,7 @@
 package kofmind.neural
 
 import kofmind.runtime.*
+import kofmind.neural.Classifier
 
 // Carregador do dataset JSON Lines (text/label/fonte/licenca).
 record DatasetRow(String text, String label, String fonte, String licenca)

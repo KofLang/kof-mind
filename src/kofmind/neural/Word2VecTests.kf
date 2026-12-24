@@ -1,5 +1,8 @@
 package kofmind.neural
 
+import kofmind.neural.Vec
+import kofmind.neural.Word2Vec
+
 
 
 

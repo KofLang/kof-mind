@@ -3,6 +3,10 @@ package kofmind.security
 import kofmind.security.Support
 
 import kof.shell
+import kofmind.security.Engine
+import kofmind.security.Knowledge
+import kofmind.security.Manifest
+import kofmind.security.Models
 
 // Análise de segurança determinística sobre o laboratório autorizado e sobre
 // contexto passivo (por exemplo, um resumo de campanha recebido de fora).

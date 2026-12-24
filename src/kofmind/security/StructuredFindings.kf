@@ -1,6 +1,8 @@
 package kofmind.security
 
 import kofmind.security.Support
+import kofmind.security.KnowledgeBase
+import kofmind.security.Reasoning
 
 // Investigation Assistant / achados estruturados.
 //

@@ -1,5 +1,11 @@
 package kofmind.security
 
+import kofmind.security.ArtifactCode
+import kofmind.security.ArtifactModels
+import kofmind.security.ArtifactSink
+import kofmind.security.SecretIntel
+import kofmind.security.Support
+
 // Grafo de conhecimento por projeto para correlação multi-artefato.
 // Persistido em <home>/security/artifacts/<project>/graph.jsonl com evidências
 // redigidas e proveniência; nunca persiste conteúdo bruto nem segredos.

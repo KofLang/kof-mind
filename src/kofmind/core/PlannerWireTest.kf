@@ -3,6 +3,7 @@ package kofmind.core
 import kofmind.memory.*
 import kofmind.tools.*
 import kofmind.runtime.*
+import kofmind.core.DialogueEngine
 
 DialogueEngine wireEngine(String d) {
     var dir = "/tmp/" + d

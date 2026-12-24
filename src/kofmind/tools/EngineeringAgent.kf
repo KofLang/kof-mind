@@ -1,6 +1,14 @@
 package kofmind.tools
 
 import kofmind.memory.*
+import kofmind.tools.AgentLoop
+import kofmind.tools.AgentPlan
+import kofmind.tools.Git
+import kofmind.tools.RepoFs
+import kofmind.tools.Runtime
+import kofmind.tools.Shell
+import kofmind.tools.ToolSpec
+import kofmind.tools.Workspace
 
 // EngineeringAgent (Fase F+G): o agente de engenharia que o usuário aciona
 // em linguagem natural. Liga o AgentLoop (Fase D), a memória operacional

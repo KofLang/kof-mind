@@ -4,6 +4,8 @@ package kofmind.neural
 import kofmind.neural.Corpus
 import kofmind.neural.Word2Vec
 import kofmind.neural.Dataset
+import kofmind.neural.Classifier
+import kofmind.neural.Trainer
 
 
 List<String> corpusForTest() {

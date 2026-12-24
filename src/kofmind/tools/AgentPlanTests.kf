@@ -2,6 +2,10 @@ package kofmind.tools
 
 
 import kofmind.tools.AgentPlan
+import kofmind.tools.RepoFs
+import kofmind.tools.Runtime
+import kofmind.tools.Shell
+import kofmind.tools.ToolSpec
 
 
 // Testes da Fase C: Tool Selector determinístico e Planner estruturado.

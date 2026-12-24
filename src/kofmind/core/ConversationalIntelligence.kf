@@ -3,6 +3,7 @@ package kofmind.core
 
 import kofmind.core.Text
 import kofmind.core.Intent
+import kofmind.core.Coverage
 
 
 // Conversational Intelligence (missão de inteligência conversacional, Fase B).

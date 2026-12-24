@@ -1,5 +1,11 @@
 package kofmind.security
 
+import kofmind.security.ArtifactCorrelation
+import kofmind.security.ArtifactModels
+import kofmind.security.ArtifactReview
+import kofmind.security.ArtifactTrainingData
+import kofmind.security.Support
+
 // Avaliação determinística da revisão universal de artefatos.
 // O dataset é sintético e autoral (sem credenciais reais); F1 e acurácia medem
 // regressão dos rótulos esperados e redação, não generalização ampla.

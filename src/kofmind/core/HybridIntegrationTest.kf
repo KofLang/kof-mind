@@ -4,6 +4,7 @@ import kofmind.learning.*
 import kofmind.memory.*
 import kofmind.tools.*
 import kofmind.runtime.*
+import kofmind.core.DialogueEngine
 
 // B8 — integração: recuperação híbrida no caminho de resposta e pesquisa
 // adaptativa acionada pelo pedido explícito ("pesquise sobre X").

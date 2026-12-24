@@ -3,6 +3,7 @@ package kofmind.core
 import kofmind.memory.*
 import kofmind.tools.*
 import kofmind.runtime.*
+import kofmind.core.DialogueEngine
 
 // Fase H — suíte de regressão conversacional multi-turno.
 // Cada teste valida a interpretação CONSIDERANDO os turnos anteriores, como

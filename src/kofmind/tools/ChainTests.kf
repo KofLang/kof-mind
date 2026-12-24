@@ -1,6 +1,11 @@
 package kofmind.tools
 
 import kofmind.runtime.*
+import kofmind.tools.Audit
+import kofmind.tools.Calculator
+import kofmind.tools.FileSystem
+import kofmind.tools.Planner
+import kofmind.tools.ToolSpec
 
 // Tarefas encadeadas (prompt original): "calcule X e salve no arquivo Y"
 // deve EXECUTAR os dois passos, passando o resultado do anterior para o

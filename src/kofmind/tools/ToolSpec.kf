@@ -2,6 +2,7 @@ package kofmind.tools
 
 
 import kofmind.tools.Runtime
+import kofmind.tools.Audit
 
 // Contrato unificado de ferramenta. Toda ferramenta expõe:
 //   name, description (para descoberta/planejamento), inputSchema (mapa

@@ -1,6 +1,8 @@
 package kofmind.research
 
 import kofmind.tools.*
+import kofmind.research.Provider
+import kofmind.research.Safety
 
 // Ferramenta websearch: provedor Wikipédia PT-BR real (medido 13/12) com
 // sanitização. Saída em linhas "- título: trecho (url)" que o agente cita.

@@ -1,6 +1,18 @@
 package kofmind.security
 
 import kof.shell
+import kofmind.security.ArtifactCode
+import kofmind.security.ArtifactCorrelation
+import kofmind.security.ArtifactDependencies
+import kofmind.security.ArtifactModels
+import kofmind.security.ArtifactParsers
+import kofmind.security.ArtifactSecretsV4
+import kofmind.security.ArtifactSink
+import kofmind.security.ArtifactWeb
+import kofmind.security.KnowledgeBase
+import kofmind.security.SecretIntel
+import kofmind.security.StructuredFindings
+import kofmind.security.Support
 
 // Orquestrador da revisão universal de artefatos (passivo).
 // Recebe arquivos/textos já coletados, aplica parsers por formato, Secret
@@ -671,7 +683,7 @@ String secArtReviewMarkdown(SecArtifactReviewResult r) {
     return out
 }
 
-SecArtifactReviewResult secRunArtifactReview(String home, String projectId, List<SecArtifactInput> inputs, SecurityKnowledgeBase kb) {
+SecArtifactReviewResult secRunArtifactReview(String home, String projectId, List<SecArtifactInput> inputs, SecurityKnowledgeBase? kb) {
     var pid = secSafeId(projectId)
     if ((pid.length() == 0)) {
         pid = "projeto"

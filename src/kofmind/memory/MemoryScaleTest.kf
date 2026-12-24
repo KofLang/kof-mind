@@ -1,6 +1,7 @@
 package kofmind.memory
 
 import kofmind.runtime.*
+import kofmind.memory.MemoryStore
 
 // Mede o custo real do load() hoje: com N entradas o arquivo é relido inteiro
 // e todas as linhas são parseadas. Este teste trava a escala para a troca por

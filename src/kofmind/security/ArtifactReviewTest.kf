@@ -1,5 +1,11 @@
 package kofmind.security
 
+import kofmind.security.ArtifactCorrelation
+import kofmind.security.ArtifactModels
+import kofmind.security.ArtifactReview
+import kofmind.security.Engine
+import kofmind.security.Support
+
 // Testes da camada Universal Artifact Intelligence: formatos, segredos v4,
 // dependências, correlação/grafo, limites, redação, isolamento e API passiva.
 

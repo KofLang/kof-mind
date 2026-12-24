@@ -2,6 +2,7 @@ package kofmind.neural
 
 
 import kofmind.neural.Dataset
+import kofmind.neural.Classifier
 
 
 // Ablação controlada do G2: MESMO dataset, MESMA seed, MESMA divisão,

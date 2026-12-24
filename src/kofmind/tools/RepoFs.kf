@@ -2,6 +2,8 @@ package kofmind.tools
 
 import kof.shell
 import kofmind.core.*
+import kofmind.tools.Runtime
+import kofmind.tools.ToolSpec
 
 // RepoFsTool (Fase B): operações de repositório confinadas a um root.
 // Amplia o FileSystemTool sem alterá-lo (aditivo):

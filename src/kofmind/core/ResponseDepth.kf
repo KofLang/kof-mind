@@ -1,6 +1,8 @@
 package kofmind.core
 
 import kofmind.core.Text
+import kofmind.core.Facts
+import kofmind.core.Intent
 
 
 

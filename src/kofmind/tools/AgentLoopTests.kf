@@ -7,6 +7,7 @@ import kofmind.tools.RepoFs
 import kofmind.tools.Git
 import kofmind.tools.Shell
 import kof.shell
+import kofmind.tools.ToolSpec
 
 // Testes da Fase D: Agent Loop com limites, detecção de ciclo e relatório.
 

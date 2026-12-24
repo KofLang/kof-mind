@@ -1,6 +1,7 @@
 package kofmind.tools
 
 import kofmind.tools.Editor
+import kofmind.tools.CodeIndex
 
 
 // Testes da Fase E: Editor cirúrgico + CodeIndex incremental.

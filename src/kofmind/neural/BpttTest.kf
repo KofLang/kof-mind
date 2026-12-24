@@ -5,6 +5,7 @@ import kofmind.neural.Corpus
 import kofmind.neural.Word2Vec
 import kofmind.neural.Gru
 import kofmind.neural.Dataset
+import kofmind.neural.Classifier
 
 
 // Fase 8 G2: hoje trainEpoch atualiza wOut/bOut/embeddings; os pesos da GRU

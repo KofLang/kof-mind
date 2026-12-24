@@ -3,6 +3,9 @@ package kofmind.neural
 
 import kofmind.neural.Vec
 import kofmind.neural.Gru
+import kofmind.neural.Classifier
+import kofmind.neural.Seq2Seq
+import kofmind.neural.Vocab
 
 
 // ATENÇÃO ADITIVA (Bahdanau 2014), Kof puro, sem Transformer.

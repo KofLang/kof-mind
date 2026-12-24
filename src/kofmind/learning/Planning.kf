@@ -2,6 +2,7 @@ package kofmind.learning
 
 import kofmind.core.*
 import kofmind.research.*
+import kofmind.learning.Profile
 
 // Fase C+D: planejamento de pesquisa e avaliação de RELEVÂNCIA REAL.
 //

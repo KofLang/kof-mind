@@ -2,6 +2,10 @@ package kofmind.learning
 
 import kofmind.core.*
 import kofmind.research.*
+import kofmind.learning.Independence
+import kofmind.learning.Planning
+import kofmind.learning.Profile
+import kofmind.learning.ResearchCheckpoint
 
 // B6 — pesquisa ADAPTATIVA por lacuna.
 //

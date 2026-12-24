@@ -1,5 +1,12 @@
 package kofmind.security
 
+import kofmind.security.ArtifactCode
+import kofmind.security.ArtifactModels
+import kofmind.security.ArtifactParsers
+import kofmind.security.ArtifactSecretsV4
+import kofmind.security.ArtifactSink
+import kofmind.security.Support
+
 // Análise de HTML, source maps, configurações e arquivos de infraestrutura.
 // Tudo é tratado como dado não confiável; nenhum script/markup é executado.
 

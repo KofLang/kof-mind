@@ -5,6 +5,7 @@ import kofmind.memory.*
 import kofmind.tools.*
 import kofmind.research.*
 import kofmind.runtime.*
+import kofmind.core.DialogueEngine
 
 DialogueEngine learnEng(String d) {
     var dir = "/tmp/" + d + "-" + String.valueOf(time.now())

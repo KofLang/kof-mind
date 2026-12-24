@@ -1,6 +1,14 @@
 package kofmind.security
 
 import kofmind.security.Support
+import kofmind.security.Analysis
+import kofmind.security.Eval
+import kofmind.security.Knowledge
+import kofmind.security.KnowledgeBase
+import kofmind.security.Manifest
+import kofmind.security.Models
+import kofmind.security.Reasoning
+import kofmind.security.SelfImprove
 
 // SecurityBenchmark (kof.md §12 + missão de benchmarks): mede raciocínio e
 // aprendizado em laboratório descartável (cópia temporária): detecção,

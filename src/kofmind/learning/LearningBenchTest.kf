@@ -2,6 +2,9 @@ package kofmind.learning
 
 import kofmind.memory.*
 import kofmind.research.*
+import kofmind.learning.Consolidation
+import kofmind.learning.Engine
+import kofmind.learning.Profile
 
 // Fase I: benchmark de aprendizagem autônoma com coletor DETERMINÍSTICO.
 // Nada aqui depende de rede: o FakeProvider devolve conteúdo fixo, então os

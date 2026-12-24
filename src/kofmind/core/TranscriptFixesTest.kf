@@ -3,6 +3,9 @@ package kofmind.core
 import kofmind.memory.*
 import kofmind.tools.*
 import kofmind.runtime.*
+import kofmind.core.DialogueEngine
+import kofmind.core.Intent
+import kofmind.core.Text
 
 DialogueEngine trEngine(String d) {
     var dir = "/tmp/" + d

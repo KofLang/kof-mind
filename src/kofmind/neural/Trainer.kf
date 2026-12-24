@@ -5,6 +5,7 @@ import kofmind.neural.Classifier
 import kofmind.neural.Dataset
 import kofmind.neural.Corpus
 import kofmind.neural.Word2Vec
+import kofmind.neural.ModelStore
 
 
 // Treino reproduzível: seed fixa, mesmo dataset, mesmo número de épocas.

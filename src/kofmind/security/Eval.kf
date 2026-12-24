@@ -1,6 +1,14 @@
 package kofmind.security
 
 import kofmind.security.Support
+import kofmind.security.ArtifactEval
+import kofmind.security.ConfidenceCalibration
+import kofmind.security.Knowledge
+import kofmind.security.KnowledgeBase
+import kofmind.security.LabTrainingData
+import kofmind.security.Reasoning
+import kofmind.security.SecretIntel
+import kofmind.security.SelfImprove
 
 // SecurityEvaluation v2 — bateria de avaliação com gabaritos, métricas reais,
 // holdout determinístico, calibração por classe/faixa, abstenção, comparação

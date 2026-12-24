@@ -1,6 +1,8 @@
 package kofmind.security
 
 import kofmind.security.Support
+import kofmind.security.Knowledge
+import kofmind.security.KnowledgeBase
 
 
 // Pipeline opcional de fine-tuning (kof.md / missão §8.4). Não treina nem

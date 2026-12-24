@@ -1,6 +1,8 @@
 package kofmind.core
 
 import kofmind.neural.*
+import kofmind.core.Intent
+import kofmind.core.Text
 
 // Ponte neural: o classificador treinável decide a intenção quando está
 // confiante; abaixo do limiar cai nas regras audíveis (sem resposta falsa).

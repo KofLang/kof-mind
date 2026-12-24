@@ -3,6 +3,8 @@ package kofmind.security
 import kofmind.security.Support
 
 import kofmind.research.*
+import kofmind.security.Knowledge
+import kofmind.security.KnowledgeBase
 
 // Auto-aprendizagem e pesquisa autônoma da especialização de segurança.
 //

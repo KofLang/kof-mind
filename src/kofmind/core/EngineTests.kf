@@ -4,6 +4,7 @@ import kofmind.memory.*
 import kofmind.tools.*
 
 import kofmind.runtime.*
+import kofmind.core.DialogueEngine
 
 String testDir(String d) {
     return "/tmp/" + d

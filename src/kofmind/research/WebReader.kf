@@ -1,6 +1,8 @@
 package kofmind.research
 
 import kofmind.tools.*
+import kofmind.research.Provider
+import kofmind.research.Safety
 
 // WebReader: busca (DuckDuckGo HTML, sem chave) + leitura de páginas.
 // Todo conteúdo externo passa por sanitizeExternalText + looksLikeInjection;

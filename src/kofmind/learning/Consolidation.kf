@@ -3,6 +3,7 @@ package kofmind.learning
 import kofmind.core.*
 import kofmind.memory.*
 import kofmind.research.*
+import kofmind.learning.Planning
 
 // Fase E+F: evidências, unidades de conhecimento estruturadas e persistência.
 //

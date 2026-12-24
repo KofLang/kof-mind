@@ -3,6 +3,8 @@ package kofmind.core
 import kofmind.memory.*
 import kofmind.tools.*
 import kofmind.runtime.*
+import kofmind.core.AutonomousAgent
+import kofmind.core.DialogueEngine
 
 AutonomousAgent agentFor(String d, Bool network) {
     var dir = "/tmp/" + d

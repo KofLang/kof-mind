@@ -3,6 +3,8 @@ package kofmind.neural
 
 import kofmind.neural.Gru
 import kofmind.neural.Dataset
+import kofmind.neural.Classifier
+import kofmind.neural.Vec
 
 
 Bool isFinite(Double x) {

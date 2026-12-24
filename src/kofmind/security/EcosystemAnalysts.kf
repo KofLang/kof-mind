@@ -1,5 +1,6 @@
 package kofmind.security
 
+import kofmind.security.Support
 // EcosystemAnalysts — especializações de revisão passiva do Kof-Mind sobre
 // digests/relatórios exportados pelo HEXRA Recon (API, Identity, Cloud, Supply
 // Chain, JS, Secrets, Vulnerability, History, Differential, Evidence, WebMap,

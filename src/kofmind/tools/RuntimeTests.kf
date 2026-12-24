@@ -2,6 +2,7 @@ package kofmind.tools
 
 
 import kofmind.tools.Runtime
+import kofmind.tools.ToolSpec
 
 
 // Testes do Tool Runtime (Fase A): contrato, validação tipada, permissão no

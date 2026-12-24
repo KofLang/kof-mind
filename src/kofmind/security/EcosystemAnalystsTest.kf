@@ -1,5 +1,6 @@
 package kofmind.security
 
+import kofmind.security.EcosystemAnalysts
 // Testes dos analistas especializados passivos do ecossistema.
 test "ecosystem analysts: digest com overconfidence e inferencias", "unit" {
     var digest = "{\n\"ok\":true,\n\"attack_paths\":{\"paths\":[{\"priority\":\"high\",\"hypothesis\":true,\"confirmed\":true}]},\n\"relations\":[{\"inferred\":true,\"evidence_ids\":[1]},{\"inferred\":false}],\n\"potential_matches\":[{\"validated\":true,\"kev\":true,\"package\":\"lodash\"}],\n\"history\":{\"changes\":[{\"change_type\":\"not_observed_coverage_gap\"},{\"change_type\":\"removed\"}]},\n\"api\":{\"operations\":[{\"undocumented\":true,\"sensitive\":true,\"auth_state\":\"unknown\"}]},\n\"jshunter\":{\"routes\":[\"/api/a\"],\"calls\":[{\"method\":\"GET\"}],\"secret_refs\":[\"L1:token\"],\"source_map\":true}\n}"

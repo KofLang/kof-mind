@@ -3,6 +3,8 @@ package kofmind.tools
 
 import kofmind.tools.ToolSpec
 import kofmind.tools.RepoFs
+import kofmind.tools.Audit
+import kofmind.tools.Runtime
 
 
 // Fase A+: autorização CENTRAL no ToolRegistry — chamadas diretas a execute()

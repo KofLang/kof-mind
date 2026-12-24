@@ -1,6 +1,8 @@
 package kofmind.neural
 
 import kofmind.core.*
+import kofmind.neural.Classifier
+import kofmind.neural.Dataset
 
 // Holdout EXTERNO: frases escritas para medir generalização e NÃO usadas no
 // treino (não estão em data/train/intents-ptbr.jsonl). Se uma frase daqui

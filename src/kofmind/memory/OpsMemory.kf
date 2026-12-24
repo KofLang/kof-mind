@@ -2,6 +2,7 @@ package kofmind.memory
 
 
 import kofmind.memory.MemoryStore
+import kofmind.memory.Episodes
 
 
 // Fase F — memória operacional: aprende com as próprias execuções.

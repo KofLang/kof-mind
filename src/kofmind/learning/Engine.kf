@@ -4,6 +4,10 @@ import kofmind.core.*
 import kofmind.memory.*
 import kofmind.research.*
 import kofmind.tools.*
+import kofmind.learning.Consolidation
+import kofmind.learning.Evolution
+import kofmind.learning.Planning
+import kofmind.learning.Profile
 
 // AutonomousLearningEngine: orquestra a aquisição de conhecimento por inteiro,
 // centrada no classificador de intenção e nas ferramentas existentes — sem LLM.

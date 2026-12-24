@@ -1,7 +1,7 @@
 package kofmind.tools
 
-
-
+import kofmind.tools.Shell
+import kofmind.tools.Sandbox
 
 // Testes do ShellTool (Fase B): allowlist, argv direto, cwd confinado,
 // classificação de risco e execução real no workspace.

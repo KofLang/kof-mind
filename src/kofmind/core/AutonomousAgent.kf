@@ -3,6 +3,9 @@ package kofmind.core
 import kofmind.memory.*
 import kofmind.tools.*
 import kofmind.runtime.*
+import kofmind.core.DialogueEngine
+import kofmind.core.Facts
+import kofmind.core.Text
 
 // Agente autônomo: recebe um OBJETIVO em linguagem natural e decide sozinho
 // os passos (sem pedir ao usuário para guiar cada ação).

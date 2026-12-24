@@ -1,5 +1,9 @@
 package kofmind.security
 
+import kofmind.security.SecretIntel
+import kofmind.security.StructuredFindings
+import kofmind.security.Support
+
 // Modelos e helpers da camada Universal Artifact Intelligence.
 // Esta camada é estritamente passiva: recebe artefatos já coletados, analisa
 // como dado não confiável e nunca executa código, comandos, payloads ou

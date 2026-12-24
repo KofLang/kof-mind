@@ -3,6 +3,7 @@ package kofmind.core
 import kofmind.memory.*
 import kofmind.tools.*
 import kofmind.runtime.*
+import kofmind.core.DialogueEngine
 
 // B2/B3 no motor real: os defeitos medidos na auditoria não podem voltar.
 

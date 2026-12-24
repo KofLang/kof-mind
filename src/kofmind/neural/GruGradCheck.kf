@@ -2,6 +2,7 @@ package kofmind.neural
 
 
 import kofmind.neural.Gru
+import kofmind.neural.Vec
 
 
 // VALIDAÇÃO NUMÉRICA DA GRU (checkpoint de gradiente)

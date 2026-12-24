@@ -2,6 +2,8 @@ package kofmind.memory
 
 
 import kofmind.memory.OpsMemory
+import kofmind.memory.Episodes
+import kofmind.memory.MemoryStore
 
 
 // Testes da Fase F: memória operacional (episódio completo e recall).

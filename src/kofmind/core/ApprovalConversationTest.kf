@@ -5,6 +5,7 @@ import kofmind.memory.*
 import kofmind.tools.*
 import kofmind.research.*
 import kofmind.runtime.*
+import kofmind.core.DialogueEngine
 
 // Fluxo conversacional de aprovacao: assisted pausa, mostra a sintese e espera
 // "sim"/"nao"; nada e gravado sem a decisao.

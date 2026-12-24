@@ -2,6 +2,9 @@ package kofmind.tools
 
 
 import kofmind.tools.Planner
+import kofmind.tools.Audit
+import kofmind.tools.Calculator
+import kofmind.tools.ToolSpec
 
 
 ToolRegistry planRegistry() {

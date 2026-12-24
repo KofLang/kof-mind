@@ -1,6 +1,7 @@
 package kofmind.tools
 
 import kofmind.core.*
+import kofmind.tools.ToolSpec
 
 // ---------- Calculator: parser de expressões (v1) ----------
 // Suporta: + - * / % ^ ( ) e funções sqrt abs min max.

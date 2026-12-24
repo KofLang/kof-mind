@@ -1,5 +1,11 @@
 package kofmind.security
 
+import kofmind.security.ArtifactCode
+import kofmind.security.ArtifactModels
+import kofmind.security.ArtifactParsers
+import kofmind.security.ArtifactSink
+import kofmind.security.Support
+
 // Revisão de manifests/dependências e correlação com advisories locais.
 // Diferencia: versão exata + advisory conhecido (evidência forte, ainda
 // hipótese manual), faixa que pode resolver para versão vulnerável

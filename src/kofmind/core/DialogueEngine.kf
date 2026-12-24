@@ -27,6 +27,15 @@ import kofmind.learning.domains.Core
 import kofmind.memory.HybridRecall
 import kofmind.core.TeachingEngine
 import kofmind.security.*
+import kofmind.core.ConversationalIntelligence
+import kofmind.core.Coverage
+import kofmind.core.KnowledgeCoverage
+import kofmind.core.LongSession
+import kofmind.core.Mode
+import kofmind.core.NeuralBridge
+import kofmind.core.ResponseComposer
+import kofmind.core.ResponseDepth
+import kofmind.core.Reviewer
 
 // Motor de diálogo: interpreta a mensagem, consulta a memória, decide se
 // usa uma ferramenta e compõe a resposta em PT-BR. Toda decisão é explícita

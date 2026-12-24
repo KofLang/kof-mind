@@ -2,6 +2,9 @@ package kofmind.learning
 
 import kofmind.memory.*
 import kofmind.research.*
+import kofmind.learning.AdaptiveResearch
+import kofmind.learning.AdaptiveResearchTests
+import kofmind.learning.ResearchCheckpoint
 
 // Fase 5: retomada de pesquisa sem repetir etapas concluídas.
 

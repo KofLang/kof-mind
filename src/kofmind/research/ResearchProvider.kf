@@ -1,6 +1,9 @@
 package kofmind.research
 
 import kofmind.core.*
+import kofmind.research.Provider
+import kofmind.research.Safety
+import kofmind.research.WebReader
 
 // Fase 2 da missão Evolução de Conhecimento: pesquisa MULTIPROVEDOR.
 //

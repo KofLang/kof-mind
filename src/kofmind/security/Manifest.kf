@@ -2,6 +2,7 @@ package kofmind.security
 
 import kof.shell
 import kofmind.security.Support
+import kofmind.security.Models
 
 // Manifesto de autorização por projeto (kof.md §3.2). Toda ferramenta de
 // segurança consulta este manifesto antes de agir. Sem manifesto válido e

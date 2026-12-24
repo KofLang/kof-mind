@@ -1,5 +1,9 @@
 package kofmind.security
 
+import kofmind.security.ArtifactModels
+import kofmind.security.Reasoning
+import kofmind.security.Support
+
 // Parsers passivos para artefatos técnicos. Nenhum parser executa código do
 // conteúdo recebido; todos apenas extraem estrutura/valores como dados.
 

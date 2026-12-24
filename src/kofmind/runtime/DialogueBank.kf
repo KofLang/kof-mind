@@ -1,6 +1,7 @@
 package kofmind.runtime
 
 import kofmind.core.*
+import kofmind.runtime.Json
 
 // Banco de diálogos (chatterbot-corpus) como memória de RESPOSTA:
 // indexado por similaridade, devolve a resposta do par mais próximo quando

@@ -3,6 +3,7 @@ package kofmind.tools
 import kof.shell
 
 import kofmind.tools.ToolSpec
+import kofmind.tools.Runtime
 
 
 // Ferramenta de sistema de arquivos confinada a um root.

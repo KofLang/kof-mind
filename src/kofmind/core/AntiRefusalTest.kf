@@ -3,6 +3,7 @@ package kofmind.core
 import kofmind.memory.*
 import kofmind.tools.*
 import kofmind.runtime.*
+import kofmind.core.DialogueEngine
 
 // Defeito medido: o agente recusava com frequência demais.
 //   "escreva um programa em kof" -> recusa do corpus sem tentar o melhor bloco

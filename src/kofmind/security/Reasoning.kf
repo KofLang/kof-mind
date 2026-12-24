@@ -1,6 +1,10 @@
 package kofmind.security
 
 import kofmind.security.Support
+import kofmind.security.KnowledgeBase
+import kofmind.security.ReasoningEvidence
+import kofmind.security.SecretIntel
+import kofmind.security.StructuredFindings
 
 // Reasoning Engine — análise técnica contextual, diferencial, endpoint, JWT e
 // contexto passivo. O resultado é sempre observação/hipótese com testes

@@ -3,6 +3,8 @@ package kofmind.neural
 
 import kofmind.neural.Vec
 import kofmind.neural.Gru
+import kofmind.neural.Classifier
+import kofmind.neural.Vocab
 
 
 // DECODER seq2seq experimental em Kof puro (encoder-decoder recorrente,

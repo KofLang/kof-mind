@@ -1,5 +1,9 @@
 package kofmind.security
 
+import kofmind.security.ArtifactModels
+import kofmind.security.ArtifactSink
+import kofmind.security.Support
+
 // Lexer/analisadores de código-fonte e HTML. Não executa nada do conteúdo:
 // apenas reconhece strings/comentários, endpoints, sinks e padrões de risco
 // como hipóteses para revisão manual.

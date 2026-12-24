@@ -1,5 +1,8 @@
 package kofmind.neural
 
+import kofmind.neural.Classifier
+import kofmind.neural.Gru
+import kofmind.neural.Vocab
 import kof.shell
 
 // Persistência versionada do classificador de intenções (formato textual

@@ -1,5 +1,8 @@
 package kofmind.security
 
+import kofmind.security.Reasoning
+import kofmind.security.Support
+
 // Dimensões explícitas de qualidade para o Reasoning Engine v2+:
 // - analysis_confianca: qualidade/força da interpretação (não é P(vulnerável))
 // - hypothesis_probability: score heurístico de merecer investigação (raw)

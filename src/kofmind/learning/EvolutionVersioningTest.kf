@@ -1,6 +1,7 @@
 package kofmind.learning
 
 import kofmind.memory.*
+import kofmind.learning.Consolidation
 
 // Fase 1.2 — versionamento com histórico de alterações e estado DISPUTED.
 

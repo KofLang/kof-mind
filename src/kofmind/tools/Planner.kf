@@ -1,6 +1,8 @@
 package kofmind.tools
 
 import kofmind.core.*
+import kofmind.tools.Audit
+import kofmind.tools.ToolSpec
 
 // Planejador multi-etapas com máquina de estados explícita:
 // UNDERSTAND -> PLAN -> SELECT_TOOL -> VALIDATE -> EXECUTE -> OBSERVE

@@ -2,6 +2,7 @@ package kofmind.neural
 
 
 import kofmind.neural.Dataset
+import kofmind.neural.Classifier
 
 
 test "BPTT com clipping: validação acompanha baseline (não degrada)", "unit" {

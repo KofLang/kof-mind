@@ -1,6 +1,9 @@
 package kofmind.core
 
 import kofmind.memory.*
+import kofmind.core.Facts
+import kofmind.core.Intent
+import kofmind.core.Text
 
 // B4 — KnowledgeCoverageAnalyzer.
 //

@@ -1,6 +1,22 @@
 package kofmind.security
 
 import kofmind.security.Support
+import kofmind.security.Analysis
+import kofmind.security.ArtifactCorrelation
+import kofmind.security.ArtifactModels
+import kofmind.security.ArtifactReview
+import kofmind.security.Benchmark
+import kofmind.security.Eval
+import kofmind.security.Finetune
+import kofmind.security.Knowledge
+import kofmind.security.KnowledgeBase
+import kofmind.security.Manifest
+import kofmind.security.Models
+import kofmind.security.Reasoning
+import kofmind.security.ReasoningEvidence
+import kofmind.security.SecretIntel
+import kofmind.security.SelfImprove
+import kofmind.security.StructuredFindings
 
 // SecurityEngineeringEngine — especialização de segurança do Kof Mind.
 // Integra: manifesto de laboratório (escopo), Knowledge Base (RAG local),

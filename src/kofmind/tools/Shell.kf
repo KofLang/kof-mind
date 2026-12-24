@@ -2,6 +2,10 @@ package kofmind.tools
 
 import kofmind.core.*
 import kof.shell
+import kofmind.tools.CodeTool
+import kofmind.tools.Runtime
+import kofmind.tools.Sandbox
+import kofmind.tools.ToolSpec
 
 // ShellTool (Fase B): execução de comandos com política de autorização.
 // Usa kof.shell (argv como lista, cwd explícito, sem shell string) — o

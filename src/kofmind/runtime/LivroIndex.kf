@@ -1,6 +1,7 @@
 package kofmind.runtime
 
 import kofmind.core.*
+import kofmind.runtime.Json
 
 // Índice do livro de engenharia (Melissa M. Santos): consulta por conceito.
 // Não é um LLM — é um índice determinístico sobre 18 capítulos reais, com

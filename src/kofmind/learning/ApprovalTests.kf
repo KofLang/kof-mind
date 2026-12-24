@@ -3,6 +3,9 @@ package kofmind.learning
 import kofmind.memory.*
 import kofmind.research.*
 import kofmind.tools.*
+import kofmind.learning.Engine
+import kofmind.learning.LearningBenchTest
+import kofmind.learning.Profile
 
 // Aprovacao humana na consolidacao (requireHumanApproval / modo assisted).
 // A sintese pendente nunca vira conhecimento sem aprovacao explicita.

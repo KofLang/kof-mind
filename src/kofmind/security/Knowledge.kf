@@ -1,6 +1,8 @@
 package kofmind.security
 
 import kofmind.security.Support
+import kofmind.security.KnowledgeBase
+import kofmind.security.Models
 
 // SecurityLearningEngine (kof.md §9): aprendizagem de segurança com memória
 // isolada por projeto, proveniência, estados explícitos e proteção contra

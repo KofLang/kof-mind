@@ -1,6 +1,8 @@
 package kofmind.learning
 
 import kofmind.research.*
+import kofmind.learning.AdaptiveResearch
+import kofmind.learning.LearningBenchTest
 
 // B6 — pesquisa adaptativa por lacuna, com provedor determinístico.
 // O provedor responde por CONSULTA: devolve só o que cobre o subtema pedido,

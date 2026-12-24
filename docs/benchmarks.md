@@ -246,3 +246,18 @@ Medido em JVM (`kof run` de script temporário, banco/dataset autorais):
 | holdout autoral (20 frases inéditas) | 19/20 (95%) | idêntico no modelo treinado e no carregado |
 
 Ver `docs/ADVANCED_EVOLUTION_BENCHMARKS.md`, `docs/ADVANCED_EVOLUTION_AUDIT.md` e `docs/REMAINING_LIMITATIONS.md`. O modelo continua experimental; a persistência elimina retreino no boot quando configurado, não altera a natureza estatística do classificador.
+
+## Fase 8/8+ — cenários reais de custo (24/12/2026)
+
+Medido por `bench/Perf.kf` (JVM, `--tag unit`, 496 testes no arquivo, 0 failed):
+
+| cenário | p50 | p95 | p99 | mean | CPU (ticks) | heap (kB) |
+|---|---|---|---|---|---|---|
+| conversa (8 turnos com memória) | 5 ms | 24 ms | 24 ms | 9 ms | 21 | — |
+| pesquisa adaptativa (provider fake, 8 consultas, 0 redundantes) | — | — | — | 0 ms | 1 | 98.268 → 98.288 |
+
+- `processCpuTicks()` lê utime+stime de `/proc/self/stat` (Linux; 0 fora dele);
+  o delta é o do cenário inteiro, não por chamada isolada.
+- `formatPerf` reporta `cpuTicks=` em ambos os cenários.
+- Os valores variam com a máquina e a carga (medido na máquina de
+  desenvolvimento, JVM); a forma das estatísticas é determinística.

@@ -223,6 +223,22 @@ MemoryEntry? decodeEntry(String line) {
     )
 }
 
+// Kof4j#1240 (medido no nativo): json.encode(record) devolve "{}" quando o
+// record não está declarado na unidade de compilação da chamada (o backend
+// nativo usa classFieldsOrdered do currentUnit). Linha montada campo a campo,
+// com json.encode(string) para o escape — mesmo formato do JVM.
+String encodeEntry(MemoryEntry e) {
+    return "{\"id\":" + json.encode(e.id)
+        + ",\"kind\":" + json.encode(e.kind)
+        + ",\"text\":" + json.encode(e.text)
+        + ",\"topic\":" + json.encode(e.topic)
+        + ",\"source\":" + json.encode(e.source)
+        + ",\"confidence\":" + json.encode(e.confidence)
+        + ",\"ts\":" + String.valueOf(e.ts)
+        + ",\"entities\":" + json.encode(e.entities)
+        + ",\"hypothesis\":" + json.encode(e.hypothesis) + "}"
+}
+
 class MemoryStore {
     List<MemoryEntry> items
     String path
@@ -301,7 +317,7 @@ class MemoryStore {
         if (locked == false) {
             return false
         }
-        var ok = File(this.path).appendText(json.encode(e) + "\n")
+        var ok = File(this.path).appendText(encodeEntry(e) + "\n")
         if (ok) {
             memSyncFile(this.path, this.dirPath)
         }
@@ -313,7 +329,7 @@ class MemoryStore {
         Directory(this.dirPath).createDirectories()
         var out = ""
         for (var e in this.items) {
-            out += json.encode(e) + "\n"
+            out += encodeEntry(e) + "\n"
         }
         return memAtomicWrite(this.path, out, this.dirPath)
     }
@@ -785,4 +801,27 @@ test "memoria grava atomicamente e recarrega escapes", "unit" {
     var reload2 = MemoryStore(dir)
     reload2.load()
     assert(reload2.items.size == 0, "forget persistiu")
+}
+
+test "memoria: encodeEntry monta a linha campo a campo e decodifica de volta", "unit" {
+    var e = MemoryEntry("id-9", "declarative", "a capital do Brasil é Brasília", "capital brasil", "user", 0.85, 123456L, "brasilia", false)
+    var line = encodeEntry(e)
+    assert(line.contains("\"id\":\"id-9\""), "id presente")
+    assert(line.contains("\"confidence\":0.85"), "confianca presente")
+    assert(line.contains("\"ts\":123456"), "ts presente")
+    assert(line.contains("\"hypothesis\":false"), "hipotese presente")
+    var back = decodeEntry(line)
+    if (back != null) {
+        assert(back.id == e.id && back.text == e.text && back.confidence == e.confidence && back.ts == e.ts && back.topic == e.topic, "roundtrip")
+        assert(back.kind == e.kind && back.source == e.source && back.entities == e.entities && back.hypothesis == e.hypothesis, "campos restantes")
+    } else {
+        assert(false, "decodeEntry devolveu null")
+    }
+    var esc = MemoryEntry("id-10", "declarative", "aspas \" e barra \\ fim", "t", "user", 0.5, 1L, "", true)
+    var back2 = decodeEntry(encodeEntry(esc))
+    if (back2 != null) {
+        assert(back2.text == esc.text, "escapes preservados")
+    } else {
+        assert(false, "decodeEntry de escape devolveu null")
+    }
 }

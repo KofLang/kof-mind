@@ -337,3 +337,22 @@ Missão pesquisa/recuperação (12/18)
   (threads=1041) → bwrap exit=0; **ShellTests 0 failed/492** (antes 4 failed).
 - Testes parciais pós-PR#1: `ArtifactReviewTest` 7/7 (os 4 failures do arquivo
   eram os 4 de Shell/Sandbox acima), `SecurityEngineTest` 0/450.
+
+---
+
+## Nativo: `json.encode(record)` de outro pacote (24/12/2026)
+
+- **Defeito Kof4j #1240** (medido, repro mínimo): no alvo nativo,
+  `json.encode(record)` devolve `{}` quando o record não está declarado na
+  unidade de compilação da chamada (`CompilerDriver.classFieldsOrdered` só
+  olha `currentUnit.declarations()`); no JVM os campos saem corretos. O
+  binário nativo gravava `{}` no `memory.jsonl` (e o `decodeEntry` rejeitava
+  as linhas).
+- **Contorno em kof-mind**: `MemoryStore.encodeEntry(e)` monta a linha campo
+  a campo com `json.encode(string)` para o escape (mesmo formato do JVM);
+  `persistAppend`/`saveAllUnlocked` usam `encodeEntry`. Teste novo
+  "memoria: encodeEntry monta a linha campo a campo e decodifica de volta" —
+  `MemoryStore.kf` **0 failed of 493**.
+- **Medido no nativo** (rebuild de `src/Main.kf` → 4,2 MB): `memory.jsonl`
+  agora tem JSON real (`{"id":...,"kind":"declarative",...}`), RSS máximo
+  **16,3 MB**, wall 1,60 s (4 turnos learn/ask/calculator).

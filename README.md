@@ -108,6 +108,7 @@ Repros medidos em [KofLang/Kof4j](https://github.com/KofLang/Kof4j):
 - [#1231](https://github.com/KofLang/Kof4j/issues/1231) — nativo: `main(args)` recebe lista vazia.
 - [#1232](https://github.com/KofLang/Kof4j/issues/1232) — JVM: `print()` sem newline antes de `readLine()` não aparece.
 - [#1233](https://github.com/KofLang/Kof4j/issues/1233) — JVM: VerifyError com `for` sobre `List<Double>` + helper.
+- [#1240](https://github.com/KofLang/Kof4j/issues/1240) — nativo: `json.encode(record)` de record de outro pacote retorna `{}` (contornado em `MemoryStore.encodeEntry`).
 
 ## Documentos e missões
 

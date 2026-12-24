@@ -16,7 +16,10 @@
 
 - A RAM do **processo de teste** (449 MB) inclui o compilador Kof embutido
   (`kof test --tests-only`) e a JVM; a meta de ≤256 MB refere-se ao agente em
-  execução nativa — pendente de medir no binário nativo (`kof build --target native`).
+  execução nativa. **Medido em 24/12 no binário nativo** (4,2 MB, 4 turnos
+  learn/ask/calculator com `KOFMIND_DIALOGOS=0 KOFMIND_CORPUS=0 KOFMIND_BOOK=0`):
+  **RSS máximo 16,3 MB**, wall **1,60 s**. (Antes da correção do #1240 o
+  nativo gravava `{}` no `memory.jsonl` — ver `MemoryStore.encodeEntry`.)
 - A validação 0.84 vem de 320 frases autorais; o
   treino memoriza (0.99) mas a generalização exige corpus maior. O alvo da
   fase de dados é ampliar com corpus CC BY-SA real e frases autorais.

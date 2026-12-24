@@ -12,6 +12,19 @@
 | acerto no conjunto de treino | 1.00 |
 | acerto em validação (1/5 estratificado) | 0.84 |
 
+## Re-medido em 24/12 (`kof run src/Main.kf --bench`) — estado limpo
+
+- **Defeito achado e corrigido**: `Bench.kf` reusava `/tmp/km-bench` sem limpar
+  a memória entre execuções; o diretório acumulou 25.704 entradas (8,2 MB) e o
+  motor caiu para **687 ms/turno**. `benchEngine` agora faz `deleteIfExists(dir +
+  "/memory.jsonl")` (mesmo padrão dos outros bench helpers) — medido:
+  `memoria_entradas=216`, **motor 6,6 ms/turno**, neural 0,06 ms/turno;
+  `params_rede=31.243`; treino da rede 18,7 s nesta máquina. Teste novo
+  "bench mede com memoria limpa": `Bench.kf` **0 failed of 495**.
+- `kof profile src/Main.kf --bench` (24/12): wall 134,8 s, CPU 147,4/2,1 s
+  (110% do wall), **peak RSS 1.502 MB**, 802 pausas de GC (319 s) — o perfil
+  inclui o compilador Kof embutido na JVM; o nativo medido é 16,3 MB (acima).
+
 ## Leitura honesta
 
 - A RAM do **processo de teste** (449 MB) inclui o compilador Kof embutido

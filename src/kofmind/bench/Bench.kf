@@ -3,6 +3,7 @@ package kofmind.bench
 import kofmind.core.*
 import kofmind.memory.*
 import kofmind.tools.*
+import kofmind.runtime.Fs
 
 // Benchmark executável do Kof Mind: latência do motor (regras+memória),
 // latência da rede neural de intenções e tamanho do modelo.
@@ -11,6 +12,9 @@ import kofmind.tools.*
 
 DialogueEngine benchEngine(String dir) {
     Directory(dir).createDirectories()
+    // mede com memória limpa: sem isto o estado de /tmp/km-bench acumula
+    // entre execuções (25704 entradas / 8 MB medidos → motor 687 ms por turno)
+    deleteIfExists(dir + "/memory.jsonl")
     var store = MemoryStore(dir)
     store.load()
     var reg = ToolRegistry()
@@ -81,4 +85,13 @@ test "bench executa e reporta", "unit" {
     println(report)
     assert(report.contains("motor_ms_medio="), "relatório do motor")
     assert(report.contains("neural_ms_medio="), "relatório da rede")
+}
+
+test "bench mede com memoria limpa (nao acumula entre execucoes)", "unit" {
+    var dir = "/tmp/km-bench-fresh-" + String.valueOf(time.now())
+    // semeia lixo no dir e confirma que o bench descarta (estado determinístico)
+    Directory(dir).createDirectories()
+    File(dir + "/memory.jsonl").writeText("{\"id\":\"velho\",\"kind\":\"declarative\",\"text\":\"fato antigo\",\"topic\":\"velho\",\"source\":\"user\",\"confidence\":0.8,\"ts\":1,\"entities\":\"\",\"hypothesis\":false}\n")
+    var e = benchEngine(dir)
+    assert(e.memory.count() == 0, "estado antigo descartado")
 }

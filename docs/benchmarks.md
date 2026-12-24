@@ -276,10 +276,14 @@ Medido por `bench/Perf.kf` (JVM, `--tag unit`, 496 testes no arquivo, 0 failed):
 | cenário | p50 | p95 | p99 | mean | CPU (ticks) | heap (kB) |
 |---|---|---|---|---|---|---|
 | conversa (8 turnos com memória) | 5 ms | 24 ms | 24 ms | 9 ms | 21 | — |
-| pesquisa adaptativa (provider fake, 8 consultas, 0 redundantes) | — | — | — | 0 ms | 1 | 98.268 → 98.288 |
+| pesquisa adaptativa (provider fake, 8 consultas, 1 aceita, 0 redundantes) | — | — | — | 0 ms | 1 | 97.652 → 97.672 |
 
 - `processCpuTicks()` lê utime+stime de `/proc/self/stat` (Linux; 0 fora dele);
   o delta é o do cenário inteiro, não por chamada isolada.
-- `formatPerf` reporta `cpuTicks=` em ambos os cenários.
+- `formatPerf` reporta `cpuTicks=` em ambos os cenários e `aceitas=` na
+  pesquisa (valor do `ResearchReport.accepted`; antes o campo
+  `ResearchPerf.sourcesAccepted` era fixo em 0 e o relatório era descartado).
+- Re-medido 24/12 (Perf.kf, 497 testes no arquivo, 0 failed): conversa p50=5ms
+  p95=20ms p99=20ms cpuTicks=20; pesquisa 8 consultas, 1 aceita, 0 redundantes.
 - Os valores variam com a máquina e a carga (medido na máquina de
   desenvolvimento, JVM); a forma das estatísticas é determinística.

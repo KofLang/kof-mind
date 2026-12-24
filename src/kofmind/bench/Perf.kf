@@ -158,7 +158,7 @@ ResearchPerf measureResearch(String dir, String subject) {
     var h0 = usedHeapBytes()
     var c0 = processCpuTicks()
     var t0 = time.now()
-    r.research(subject, defaultResearchConfig())
+    var report = r.research(subject, defaultResearchConfig())
     var total = (time.now() - t0) as Int
     var c1 = processCpuTicks() - c0
     var h1 = usedHeapBytes()
@@ -167,7 +167,7 @@ ResearchPerf measureResearch(String dir, String subject) {
     if (q > 0) {
         mean = total / q
     }
-    return ResearchPerf(q, 0, redundantCount(stringList(prov.queries)), total, mean, h0, h1, c1)
+    return ResearchPerf(q, report.accepted, redundantCount(stringList(prov.queries)), total, mean, h0, h1, c1)
 }
 
 List<String> stringList(List<String> xs) {
@@ -193,6 +193,7 @@ String formatPerf(ConversationPerf c, ResearchPerf r) {
         + "ms p99=" + String.valueOf(c.p99) + "ms max=" + String.valueOf(c.max)
         + "ms mean=" + String.valueOf(c.mean) + "ms cpuTicks=" + String.valueOf(c.cpuTicks) + "\n"
     out += "Perf pesquisa: queries=" + String.valueOf(r.queries)
+        + " aceitas=" + String.valueOf(r.sourcesAccepted)
         + " redundantes=" + String.valueOf(r.redundant)
         + " total=" + String.valueOf(r.totalMs) + "ms mean=" + String.valueOf(r.meanMs) + "ms"
         + " heap=" + String.valueOf(r.heapBefore) + "->" + String.valueOf(r.heapAfter)
@@ -238,6 +239,8 @@ test "perf: cenarios reais medem e reportam", "unit" {
     assert(c.p99 >= c.p50, "p99 >= p50")
     assert(r.queries >= 1, "consultas de pesquisa")
     assert(out.contains("cpuTicks="), "cpu reportado")
+    assert(out.contains("aceitas="), "fontes aceitas reportadas")
+    assert(r.sourcesAccepted >= 1, "pesquisa aceitou ao menos uma fonte")
     // limpa os diretorios de medicao (antes acumulavam 190+ /tmp/km-perf-*)
     for (var f in Directory(convDir).list()) {
         File(convDir + "/" + f.name).delete()

@@ -300,3 +300,11 @@ Missão pesquisa/recuperação (12/18)
   `GitTests` 0/442, `AgentLoopTests` 0/442, `ApiSessionTest` 0/460,
   `SecurityEngineTest` 0/450, `CoverageEngineTest`/`TranscriptFixes` 0/442.
 - `lab` sincronizado com `main` (`e8f7f5b` em ambos; push em `23/12`).
+
+- **Suíte offline completa (23/12, HEAD `670076d`, `--tag unit`)**:
+  **155 arquivos passed, 0 failed, 2 skipped** (1/1 em `.`, 13/13 bench,
+  1/1 cli, 34/34 core, 3/3 http, 19/19 learning, 1/1 learning/domains,
+  6/6 memory, 22/22 neural, 7/7 research, 4/4 runtime, 15/15 security,
+  28/28 tools, 1/1 securitytests; 45.7 Ms de parede, `cli/Main.kf` o mais
+  lento com 428 s). Também: 17 testes de `Evolution`/`Independence` que
+  estavam sem tag foram marcados `unit` (`670076d`).

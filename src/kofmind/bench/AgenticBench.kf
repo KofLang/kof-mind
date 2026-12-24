@@ -76,6 +76,12 @@ String runAgenticBench(String root) {
     var ops = store.byKind("episodic_ops")
     cases.add(AgenticCase("memoria operacional gravou episodio", ops.size >= 1, 0,
         "episodios=" + String.valueOf(ops.size())))
+    // limpa o diretorio de estado desta execucao (antes acumulava
+    // /tmp/km-bench-ops-* a cada rodada: 107 medidos em 24/12)
+    for (var f in Directory(benchDir).list()) {
+        File(benchDir + "/" + f.name).delete()
+    }
+    Directory(benchDir).delete()
     return formatBench(cases)
 }
 

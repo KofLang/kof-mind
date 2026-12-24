@@ -25,14 +25,15 @@ Perfis:
 
 | perfil | comando | o que roda |
 |---|---|---|
-| **offline** (padrão, gate de CI) | `scripts/test-profile.sh offline` | `--tag unit` → 530 testes, sem rede |
+| **offline** (padrão, gate de CI) | `scripts/test-profile.sh offline` | `--tag unit` → 531 testes, sem rede |
 | **slow** | `scripts/test-profile.sh slow` | `--tag slow` → os 2 benchmarks pesados (150 perguntas, learning com oráculo), opt-in |
 | **live** | `scripts/test-profile.sh live` | `--tag network` → os 8 de rede (Wikipédia/MDN/CWE ao vivo) |
+| **sandbox** | `scripts/test-profile.sh sandbox` | `--tag sandboxcompile` → o teste que compila um `.kf` real dentro do sandbox (`CodeTool.kf`) |
 | **all** | `scripts/test-profile.sh all` | tudo |
 
-Contagem medida em 24/12: 548 `test` declarados em `src/` — 530 `unit`,
-8 `network` (CitationTest 2, ResearchProvider 2, SearchTools 2, WebReader 2)
-e 2 `slow`.
+Contagem medida em 24/12: 549 `test` declarados em `src/` — 531 `unit`,
+8 `network` (CitationTest 2, ResearchProvider 2, SearchTools 2, WebReader 2),
+2 `slow` e 1 `sandboxcompile` (CodeTool: compila um `.kf` real no sandbox).
 
 ## Medido
 

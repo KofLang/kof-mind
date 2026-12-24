@@ -2,13 +2,16 @@
 # Perfis de teste do kof-mind (Fase 7).
 #
 #   offline     (padrão) — só testes determinísticos, sem rede. É o gate de CI.
-#   integration — testes que usam servidores/integrações controladas (hoje vazio).
-#   live        — testes que falam com a Wikipédia de verdade (rede instável).
+#   slow        — benchmarks pesados (150 perguntas, learning com oráculo), opt-in.
+#   live        — testes que falam com a rede de verdade (Wikipédia/MDN, instável).
+#   sandbox     — teste que compila um .kf real dentro do sandbox (opt-in).
+#   all         — tudo, inclusive rede.
 #
 # Implementação: o runner do Kof filtra por TAG POR INCLUSÃO (--tag a,b = união).
-# Todo teste offline carrega a tag "unit"; os 5 testes de rede carregam "network".
+# Cada teste declarado carrega uma tag: "unit" (offline), "network" (rede),
+# "slow" (benchmark pesado) ou "sandboxcompile" (compilação real no sandbox).
 # Então:
-#   offline -> --tag unit        (exclui network por construção)
+#   offline -> --tag unit        (exclui network/slow por construção)
 #   live    -> --tag network
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -38,12 +41,16 @@ case "$PROFILE" in
     echo "[profile] live: rodando só a tag network (rede real, pode flutuar)"
     exec "$KOF" test src --tests-only --module-root src --tag network
     ;;
+  sandbox)
+    echo "[profile] sandbox: compilacao real .kf dentro do sandbox (opt-in)"
+    exec "$KOF" test src --tests-only --module-root src --tag sandboxcompile
+    ;;
   all)
     echo "[profile] all: tudo, inclusive rede"
     exec "$KOF" test src --tests-only --module-root src
     ;;
   *)
-    echo "uso: scripts/test-profile.sh [offline|slow|live|all]" >&2
+    echo "uso: scripts/test-profile.sh [offline|slow|live|sandbox|all]" >&2
     exit 2
     ;;
 esac

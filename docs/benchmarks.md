@@ -12,6 +12,12 @@
 | acerto no conjunto de treino | 1.00 |
 | acerto em validação (1/5 estratificado) | 0.84 |
 
+> Re-medido em 24/12 com o dataset atual (388 exemplos, BPTT ligado) e a
+> memória do bench limpa: treino da rede **18,7 s**, `params_rede=31.243`,
+> motor **6,6 ms/turno**, neural 0,06 ms/turno, `memoria_entradas=216`. A
+> validação atual com este dataset é **0.877** (seção Fase 8 abaixo). Os
+> números da tabela acima são do dataset de 320 exemplos de 13/12.
+
 ## Re-medido em 24/12 (`kof run src/Main.kf --bench`) — estado limpo
 
 - **Defeito achado e corrigido**: `Bench.kf` reusava `/tmp/km-bench` sem limpar

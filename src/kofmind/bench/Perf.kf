@@ -228,12 +228,23 @@ test "perf: cpu do processo (ticks do /proc/self/stat) nao decresce", "unit" {
 }
 
 test "perf: cenarios reais medem e reportam", "unit" {
-    var c = measureConversation("/tmp/km-perf-conv-" + String.valueOf(time.now()))
-    var r = measureResearch("/tmp/km-perf-res-" + String.valueOf(time.now()), "prompt injection")
+    var convDir = "/tmp/km-perf-conv-" + String.valueOf(time.now())
+    var resDir = "/tmp/km-perf-res-" + String.valueOf(time.now())
+    var c = measureConversation(convDir)
+    var r = measureResearch(resDir, "prompt injection")
     var out = formatPerf(c, r)
     println(out)
     assert(c.calls == 8, "8 chamadas de conversa")
     assert(c.p99 >= c.p50, "p99 >= p50")
     assert(r.queries >= 1, "consultas de pesquisa")
     assert(out.contains("cpuTicks="), "cpu reportado")
+    // limpa os diretorios de medicao (antes acumulavam 190+ /tmp/km-perf-*)
+    for (var f in Directory(convDir).list()) {
+        File(convDir + "/" + f.name).delete()
+    }
+    Directory(convDir).delete()
+    for (var f in Directory(resDir).list()) {
+        File(resDir + "/" + f.name).delete()
+    }
+    Directory(resDir).delete()
 }
